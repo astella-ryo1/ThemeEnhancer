@@ -1,0 +1,2442 @@
+package io.github.notificationglass;
+
+import android.app.Application;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.res.Resources;
+import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PaintFlagsDrawFilter;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.drawable.Drawable;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.LruCache;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.WeakHashMap;
+import java.util.concurrent.Callable;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+final class GlobalIconStyle {
+    static final String LAUNCHER_PACKAGE = "com.android.launcher";
+    private static final String THEME_DIR_PREFIX = "/data/theme/";
+    private static final Set<String> BACKDROP_NAMES = Set.of(
+            "new_iphone_style_bg.png",
+            "iphone_style_bg.png",
+            "big_folder_bg.png",
+            "folder_one_multiply_two_bg.png",
+            "folder_two_multiply_one_bg.png",
+            "ic_launcher_folder.png",
+            "morph_bg_2x2.png",
+            "morph_bg_2x1.png",
+            "morph_bg_1x2.png"
+    );
+    private static final Set<String> FANCY_BG_NAMES = Set.of(
+            "clock_day_bg.png",
+            "day_festival.png"
+    );
+    private static final Set<String> SKIP_NAMES = Set.of(
+            "iphone_style_fg.png",
+            "clock_day_hour.png",
+            "clock_day_minute.png",
+            "clock_day_second.png"
+    );
+
+    private static final AtomicBoolean INSTALLED = new AtomicBoolean();
+    private static final AtomicBoolean CACHE_CHECKED = new AtomicBoolean();
+    private static final AtomicBoolean OBSERVERS_REGISTERED = new AtomicBoolean();
+    private static final AtomicBoolean CONVERT_HOOKS_INSTALLED = new AtomicBoolean();
+    private static final AtomicBoolean CARD_LOADER_HOOKED = new AtomicBoolean();
+    private static final Set<ClassLoader> CARD_SERVICE_LOADERS = Collections.synchronizedSet(
+            Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final AtomicInteger TRANSFORM_LOGS = new AtomicInteger();
+    private static final AtomicInteger BACKDROP_LOGS = new AtomicInteger();
+    private static final AtomicLong REFRESH_SEQ = new AtomicLong();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final long LIVE_REFRESH_DEBOUNCE_MS = 120L;
+    private static final ThreadLocal<Boolean> INTERNAL_READ = new ThreadLocal<>();
+    private static final ThreadLocal<Integer> IN_MASK_BITMAP = new ThreadLocal<>();
+    private static final ThreadLocal<Boolean> IN_CONVERT_GUARD = new ThreadLocal<>();
+    private static final Object BASE_BACKDROP_LOCK = new Object();
+    private static final String ICON_STYLE_SIG_FILE = "ng_icon_style_sig.txt";
+    private static final LruCache<String, byte[]> CACHE = new LruCache<>(128);
+    private static volatile String hookedPackage = "";
+    private static volatile ClassLoader launcherClassLoader;
+    private static volatile String lastAppliedSig = "";
+    private static volatile String lastProcessCacheSig = "";
+    private static volatile String lastBackdropSig = "";
+    private static volatile int[] baseBackdropPixels;
+    private static volatile int baseBackdropWidth;
+    private static volatile int baseBackdropHeight;
+    private static volatile boolean baseBackdropLoadAttempted;
+    private static volatile ThemeGradientOrnaments.BaseBackdropPlan baseBackdropPlan;
+
+    private GlobalIconStyle() {
+    }
+
+    static void install(String packageName) {
+        if (!INSTALLED.compareAndSet(false, true)) {
+            return;
+        }
+        hookedPackage = packageName != null ? packageName : "";
+        installProcessLifecycleHooks(hookedPackage);
+        installThirdPartyScaleHook();
+        installCardServiceLoaderHook();
+        try {
+            Method getInputStream = ZipFile.class.getDeclaredMethod("getInputStream", ZipEntry.class);
+            XposedBridge.hookMethod(getInputStream, new ZipStreamHook());
+            XposedBridge.log("NotificationGlass: global icon style ZipFile hook installed for " + packageName);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: global icon style hooks unavailable for " + packageName);
+            XposedBridge.log(error);
+        }
+    }
+
+    private static void installProcessLifecycleHooks(String packageName) {
+        final boolean isLauncherPkg = LAUNCHER_PACKAGE.equals(packageName);
+        try {
+            if (isLauncherPkg) {
+                Method attach = Application.class.getDeclaredMethod("attach", Context.class);
+                attach.setAccessible(true);
+                XposedBridge.hookMethod(attach, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.hasThrowable() || !(param.args[0] instanceof Context base)) {
+                            return;
+                        }
+                        if (!LAUNCHER_PACKAGE.equals(base.getPackageName()) || !isMainLauncherProcess()) {
+                            return;
+                        }
+                        launcherClassLoader = param.thisObject.getClass().getClassLoader();
+                        invalidateLauncherIconDbIfStyleChanged(base);
+                    }
+                });
+            }
+            Method onCreate = Application.class.getDeclaredMethod("onCreate");
+            onCreate.setAccessible(true);
+            XposedBridge.hookMethod(onCreate, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.hasThrowable() || !(param.thisObject instanceof Application app)) {
+                        return;
+                    }
+                    if (!packageName.equals(app.getPackageName())) {
+                        return;
+                    }
+                    boolean mainLauncher = isLauncherPkg && isMainLauncherProcess();
+                    if (mainLauncher) {
+                        launcherClassLoader = app.getClass().getClassLoader();
+                    }
+                    lastProcessCacheSig = computeSignature(app);
+                    registerProcessObservers(app, mainLauncher);
+                    if (mainLauncher && !computeSignature(app).equals(lastAppliedSig)) {
+                        scheduleLiveRefresh(app);
+                    } else if (mainLauncher) {
+                        // Ensure dynamically bound desktop widgets (e.g. Breeno Suggestions CardService)
+                        // drop any stale cached icons after workspace inflation.
+                        MAIN_HANDLER.postDelayed(() -> refreshCardServiceWidgets(app, launcherClassLoader), 1800L);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static boolean isMainLauncherProcess() {
+        try {
+            String proc = Application.getProcessName();
+            return proc == null || LAUNCHER_PACKAGE.equals(proc);
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static void installThirdPartyScaleHook() {
+        if (!CONVERT_HOOKS_INSTALLED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            Class<?> convertIconCls = Class.forName("com.oplus.theme.OplusConvertIcon");
+            Method convertIconBitmap = convertIconCls.getDeclaredMethod(
+                    "convertIconBitmap", Drawable.class, Resources.class, boolean.class, boolean.class);
+            convertIconBitmap.setAccessible(true);
+            XposedBridge.hookMethod(convertIconBitmap, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (Boolean.TRUE.equals(IN_CONVERT_GUARD.get())) {
+                        return;
+                    }
+                    boolean isThirdPart = Boolean.TRUE.equals(param.args[2]);
+                    boolean isCut = Boolean.TRUE.equals(param.args[3]);
+                    if (!isThirdPart || isCut || !(param.args[1] instanceof Resources res)) {
+                        return;
+                    }
+                    IN_CONVERT_GUARD.set(Boolean.TRUE);
+                    try {
+                        ensureConvertIconInitialized(convertIconCls, res);
+                    } finally {
+                        IN_CONVERT_GUARD.remove();
+                    }
+                }
+            });
+
+            Method maskBitmap = convertIconCls.getDeclaredMethod(
+                    "maskBitmap", Drawable.class, Bitmap.class, Resources.class, Canvas.class);
+            maskBitmap.setAccessible(true);
+            XposedBridge.hookMethod(maskBitmap, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    Integer depth = IN_MASK_BITMAP.get();
+                    IN_MASK_BITMAP.set(depth == null ? 1 : depth + 1);
+                    if (param.args[2] instanceof Resources res) {
+                        ensureMaskBackdropDrawable(convertIconCls, res);
+                    }
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Integer depth = IN_MASK_BITMAP.get();
+                    if (depth == null || depth <= 1) {
+                        IN_MASK_BITMAP.remove();
+                    } else {
+                        IN_MASK_BITMAP.set(depth - 1);
+                    }
+                }
+            });
+
+            Class<?> maskUtilCls = Class.forName("com.oplus.theme.OplusMaskBitmapUtilities");
+            Method scaleAndMask = maskUtilCls.getDeclaredMethod("scaleAndMaskBitmap", Bitmap.class);
+            scaleAndMask.setAccessible(true);
+            XposedBridge.hookMethod(scaleAndMask, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    Integer depth = IN_MASK_BITMAP.get();
+                    if (depth == null || depth <= 0) {
+                        return;
+                    }
+                    if (!(param.args[0] instanceof Bitmap src) || src.isRecycled()) {
+                        return;
+                    }
+                    Context ctx = currentApplication();
+                    if (ctx == null || !ThemePreferences.isModuleEffective(ctx)) {
+                        return;
+                    }
+                    float scale = ThemePreferences.readThirdPartyIconScale(ctx);
+                    if (scale >= 0.999f) {
+                        return;
+                    }
+                    int w = src.getWidth();
+                    int h = src.getHeight();
+                    if (w <= 0 || h <= 0) {
+                        return;
+                    }
+                    Bitmap prepared = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                    prepared.setDensity(src.getDensity());
+                    Canvas c = new Canvas(prepared);
+                    int edgeBg = sampleOpaqueEdgeBackgroundColor(src, w, h);
+                    if (edgeBg != 0) {
+                        c.drawColor(edgeBg);
+                    }
+                    c.scale(scale, scale, w / 2f, h / 2f);
+                    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                    c.drawBitmap(src, 0f, 0f, p);
+                    param.args[0] = prepared;
+                }
+            });
+            XposedBridge.log("NotificationGlass: third-party icon guard & scale hooks installed for " + hookedPackage);
+        } catch (Throwable error) {
+            XposedBridge.log("NotificationGlass: third-party icon guard & scale hooks unavailable for " + hookedPackage);
+            XposedBridge.log(error);
+        }
+    }
+
+    private static void ensureConvertIconInitialized(Class<?> convertIconCls, Resources res) {
+        try {
+            Context ctx = currentApplication();
+            String currentSig = ctx != null ? computeSignature(ctx) : "";
+            Object bgType = getStaticField(convertIconCls, "sIconBgType");
+            Object maskBmpObj = getStaticField(convertIconCls, "sMaskBitmap");
+            boolean maskMissing = maskBmpObj == null
+                    || (maskBmpObj instanceof Bitmap bmp && bmp.isRecycled());
+            boolean bgTypeMissing = bgType == null || "NOTHING".equals(bgType.toString());
+            boolean sigChanged = !currentSig.isEmpty() && !currentSig.equals(lastProcessCacheSig);
+            if (!maskMissing && !bgTypeMissing && !sigChanged) {
+                return;
+            }
+            if (sigChanged && ctx != null) {
+                refreshProcessIconCaches(ctx, true);
+                return;
+            }
+            // Acquire OplusConvertIcon.class monitor first (matching initConvertIconForUser lock order).
+            synchronized (convertIconCls) {
+                bgType = getStaticField(convertIconCls, "sIconBgType");
+                maskBmpObj = getStaticField(convertIconCls, "sMaskBitmap");
+                maskMissing = maskBmpObj == null
+                        || (maskBmpObj instanceof Bitmap bmp && bmp.isRecycled());
+                bgTypeMissing = bgType == null || "NOTHING".equals(bgType.toString());
+                if (!maskMissing && !bgTypeMissing) {
+                    return;
+                }
+                int userId = getStaticIntField(convertIconCls, "mUserId", 0);
+                setStaticField(convertIconCls, "sLastModified", -1L);
+                setStaticField(convertIconCls, "sLastThemePrefix", null);
+                Method initForUser = convertIconCls.getDeclaredMethod(
+                        "initConvertIconForUser", Resources.class, int.class);
+                initForUser.setAccessible(true);
+                initForUser.invoke(null, res, userId);
+                preloadMaskBackdropLocked(convertIconCls, res, userId, currentSig);
+            }
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    // Invoked inside OplusConvertIcon.maskBitmap(), which already holds sCanvas monitor.
+    private static void ensureMaskBackdropDrawable(Class<?> convertIconCls, Resources res) {
+        try {
+            Context ctx = currentApplication();
+            String currentSig = ctx != null ? computeSignature(ctx) : "";
+            Object currentBg = getStaticField(convertIconCls, "sIconBackground");
+            if (currentBg instanceof Drawable && (currentSig.isEmpty() || currentSig.equals(lastBackdropSig))) {
+                return;
+            }
+            String picName = getStaticField(convertIconCls, "sMaskBackgroundPic") instanceof String s && !s.isEmpty()
+                    ? s : "new_iphone_style_bg.png";
+            int userId = getStaticIntField(convertIconCls, "mUserId", 0);
+            Drawable loaded = loadLauncherThemeDrawable(convertIconCls.getClassLoader(), res, picName, userId);
+            if (loaded != null) {
+                setStaticField(convertIconCls, "sIconBackground", loaded);
+                if (!currentSig.isEmpty()) {
+                    lastBackdropSig = currentSig;
+                }
+            }
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static void preloadMaskBackdropLocked(
+            Class<?> convertIconCls, Resources res, int userId, String currentSig) {
+        if (res == null) {
+            return;
+        }
+        try {
+            Object canvasLock = getStaticField(convertIconCls, "sCanvas");
+            if (canvasLock == null) {
+                return;
+            }
+            synchronized (canvasLock) {
+                Object bgType = getStaticField(convertIconCls, "sIconBgType");
+                if (bgType == null || !"MASK".equals(bgType.toString())) {
+                    return;
+                }
+                String picName = getStaticField(convertIconCls, "sMaskBackgroundPic") instanceof String s && !s.isEmpty()
+                        ? s : "new_iphone_style_bg.png";
+                Drawable loaded = loadLauncherThemeDrawable(convertIconCls.getClassLoader(), res, picName, userId);
+                if (loaded != null) {
+                    setStaticField(convertIconCls, "sIconBackground", loaded);
+                    if (currentSig != null && !currentSig.isEmpty()) {
+                        lastBackdropSig = currentSig;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Drawable loadLauncherThemeDrawable(
+            ClassLoader cl, Resources res, String picName, int userId) {
+        try {
+            Class<?> thirdPartCls = Class.forName("com.oplus.theme.OplusThirdPartUtil", false, cl);
+            Method getDrawable = thirdPartCls.getDeclaredMethod(
+                    "getLauncherDrawableByNameForUser", Resources.class, String.class, int.class);
+            getDrawable.setAccessible(true);
+            Object result = getDrawable.invoke(null, res, picName, userId);
+            return result instanceof Drawable d ? d : null;
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+            return null;
+        }
+    }
+
+    private static int sampleOpaqueEdgeBackgroundColor(Bitmap src, int w, int h) {
+        int[] rHist = new int[256];
+        int[] gHist = new int[256];
+        int[] bHist = new int[256];
+        int opaqueCount = collectBorderOpaqueSamples(src, w, h, 0, rHist, gHist, bHist);
+        if (opaqueCount < 0) {
+            int inset = Math.max(4, Math.min(w, h) / 10);
+            if (inset * 2 < Math.min(w, h)) {
+                opaqueCount = collectBorderOpaqueSamples(src, w, h, inset, rHist, gHist, bHist);
+            }
+        }
+        if (opaqueCount <= 0) {
+            return 0;
+        }
+        int mid = opaqueCount / 2;
+        return Color.argb(255,
+                medianChannel(rHist, mid),
+                medianChannel(gHist, mid),
+                medianChannel(bHist, mid));
+    }
+
+    private static int collectBorderOpaqueSamples(
+            Bitmap src, int w, int h, int inset, int[] rHist, int[] gHist, int[] bHist) {
+        java.util.Arrays.fill(rHist, 0);
+        java.util.Arrays.fill(gHist, 0);
+        java.util.Arrays.fill(bHist, 0);
+        int x0 = inset;
+        int x1 = w - 1 - inset;
+        int y0 = inset;
+        int y1 = h - 1 - inset;
+        if (x0 >= x1 || y0 >= y1) {
+            return -1;
+        }
+        int step = Math.max(1, Math.min(w, h) / 48);
+        int total = 0;
+        int opaque = 0;
+        for (int x = x0; x <= x1; x += step) {
+            total += 2;
+            opaque += recordOpaquePixel(src.getPixel(x, y0), rHist, gHist, bHist);
+            opaque += recordOpaquePixel(src.getPixel(x, y1), rHist, gHist, bHist);
+        }
+        for (int y = y0 + step; y < y1; y += step) {
+            total += 2;
+            opaque += recordOpaquePixel(src.getPixel(x0, y), rHist, gHist, bHist);
+            opaque += recordOpaquePixel(src.getPixel(x1, y), rHist, gHist, bHist);
+        }
+        float minRatio = inset == 0 ? 0.40f : 0.70f;
+        return total > 0 && opaque >= total * minRatio ? opaque : -1;
+    }
+
+    private static int recordOpaquePixel(int c, int[] rHist, int[] gHist, int[] bHist) {
+        if (((c >>> 24) & 0xff) < 200) {
+            return 0;
+        }
+        rHist[(c >>> 16) & 0xff]++;
+        gHist[(c >>> 8) & 0xff]++;
+        bHist[c & 0xff]++;
+        return 1;
+    }
+
+    private static int medianChannel(int[] hist, int mid) {
+        int acc = 0;
+        for (int i = 0; i < 256; i++) {
+            acc += hist[i];
+            if (acc > mid) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static String computeSignature(Context ctx) {
+        boolean effective = ThemePreferences.isModuleEffective(ctx);
+        int style = effective ? ThemePreferences.readIconStyle(ctx) : ThemePreferences.ICON_STYLE_DEFAULT;
+        int accent = style == ThemePreferences.ICON_STYLE_GRADIENT ? resolveTileAccent(ctx) : -1;
+        int ornament = style == ThemePreferences.ICON_STYLE_GRADIENT
+                ? LockWallpaper.resolveControlCenterOrnament(ctx)
+                : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
+        int radius = effective
+                ? ThemePreferences.readThirdPartyIconRadius(ctx)
+                : ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT;
+        float crop = effective
+                ? ThemePreferences.readThirdPartyIconCrop(ctx)
+                : ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT;
+        int cropPct = Math.round(crop * 100f);
+        float scale = effective
+                ? ThemePreferences.readThirdPartyIconScale(ctx)
+                : ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT;
+        int scalePct = Math.round(scale * 100f);
+        return "v12|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct;
+    }
+
+    private static File signatureFile(Context ctx) {
+        Context deCtx = ctx.createDeviceProtectedStorageContext();
+        return new File(deCtx.getFilesDir(), ICON_STYLE_SIG_FILE);
+    }
+
+    private static String readSavedSignature(Context ctx) {
+        File sigFile = signatureFile(ctx);
+        if (!sigFile.isFile()) {
+            return "";
+        }
+        try {
+            return new String(Files.readAllBytes(sigFile.toPath()), StandardCharsets.UTF_8).trim();
+        } catch (IOException ignored) {
+            return "";
+        }
+    }
+
+    private static void writeSavedSignature(Context ctx, String signature) {
+        File sigFile = signatureFile(ctx);
+        try {
+            File parent = sigFile.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            Files.write(sigFile.toPath(), signature.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static void invalidateLauncherIconDbIfStyleChanged(Context ctx) {
+        if (ctx == null || !CACHE_CHECKED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            String currentSig = computeSignature(ctx);
+            String prevSig = readSavedSignature(ctx);
+            lastAppliedSig = currentSig;
+            if (currentSig.equals(prevSig)) {
+                return;
+            }
+            Context deCtx = ctx.createDeviceProtectedStorageContext();
+            boolean deleted = deCtx.deleteDatabase("app_icons.db");
+            boolean deletedCe = ctx.deleteDatabase("app_icons.db");
+            writeSavedSignature(ctx, currentSig);
+            XposedBridge.log("NotificationGlass: GlobalIconStyle invalidated launcher app_icons.db ("
+                    + prevSig + " -> " + currentSig + ", de=" + deleted + ", ce=" + deletedCe + ")");
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static void registerProcessObservers(Application app, boolean isMainLauncher) {
+        if (app == null || !OBSERVERS_REGISTERED.compareAndSet(false, true)) {
+            return;
+        }
+        Context appCtx = app.getApplicationContext();
+        Context targetCtx = appCtx != null ? appCtx : app;
+        ContentResolver resolver = targetCtx.getContentResolver();
+        if (resolver == null) {
+            return;
+        }
+        ContentObserver observer = new ContentObserver(MAIN_HANDLER) {
+            @Override
+            public void onChange(boolean selfChange, Uri uri) {
+                // Immediately flush in-process caches (ApplicationPackageManager.sIconCache,
+                // OplusConvertIcon backdrop/mask, OplusThemeHelper) so non-desktop icons
+                // (Recents, SystemUI, Settings, etc.) reflect the new style with zero lag.
+                refreshProcessIconCaches(targetCtx, false);
+                if (isMainLauncher) {
+                    scheduleLiveRefresh(targetCtx);
+                }
+            }
+        };
+        observe(resolver, LockWallpaper.lockVariantSystemUri(), observer);
+        observe(resolver, Settings.Global.getUriFor(LockWallpaper.MIRROR), observer);
+        observe(resolver, Settings.Global.getUriFor(LockWallpaper.PORTRAIT_MIRROR), observer);
+        observe(resolver, RenderOptions.uri(), observer);
+        observe(resolver, ThemePreferences.lockFollowUri(), observer);
+        observe(resolver, ThemePreferences.chibiWallpaperEnabledUri(), observer);
+        observe(resolver, ThemePreferences.chibiWallpaperFollowUri(), observer);
+        observe(resolver, ThemePreferences.iconStyleUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconRadiusUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconCropUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconScaleUri(), observer);
+        observe(resolver, ThemePreferences.moduleUri(), observer);
+        observe(resolver, ThemePreferences.scopesUri(), observer);
+        observe(resolver, ThemePreferences.qsThemeUri(), observer);
+        XposedBridge.log("NotificationGlass: GlobalIconStyle observers registered for "
+                + targetCtx.getPackageName() + (isMainLauncher ? " (launcher)" : " (process)"));
+    }
+
+    static void refreshCurrentProcess(Context ctx) {
+        if (ctx != null) {
+            refreshProcessIconCaches(ctx, false);
+        }
+    }
+
+    private static void refreshProcessIconCaches(Context ctx, boolean force) {
+        if (ctx == null) {
+            return;
+        }
+        try {
+            String nextSig = computeSignature(ctx);
+            if (!force && nextSig.equals(lastProcessCacheSig)) {
+                return;
+            }
+            String prevSig = lastProcessCacheSig;
+            lastProcessCacheSig = nextSig;
+            CACHE.evictAll();
+            TRANSFORM_LOGS.set(0);
+            BACKDROP_LOGS.set(0);
+            ClassLoader cl = launcherClassLoader != null ? launcherClassLoader : ctx.getClassLoader();
+            refreshOplusConvertIconCache(ctx, cl, nextSig);
+            clearApplicationPackageManagerIconCache();
+            resetOplusThemeHelper();
+            clearCardServiceIconLoaderCaches(ctx, CARD_SERVICE_LOADERS);
+            if (!LAUNCHER_PACKAGE.equals(hookedPackage)) {
+                XposedBridge.log("NotificationGlass: GlobalIconStyle refreshed process caches for "
+                        + hookedPackage + " (" + prevSig + " -> " + nextSig + ")");
+            }
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static void observe(ContentResolver resolver, Uri uri, ContentObserver observer) {
+        if (uri == null) {
+            return;
+        }
+        try {
+            resolver.registerContentObserver(uri, false, observer);
+        } catch (RuntimeException unavailable) {
+            XposedBridge.log(unavailable);
+        }
+    }
+
+    private static void scheduleLiveRefresh(Context ctx) {
+        long seq = REFRESH_SEQ.incrementAndGet();
+        MAIN_HANDLER.postDelayed(() -> {
+            if (seq == REFRESH_SEQ.get()) {
+                applyLiveLauncherRefresh(ctx, seq);
+            }
+        }, LIVE_REFRESH_DEBOUNCE_MS);
+    }
+
+    private static void applyLiveLauncherRefresh(Context ctx, long seq) {
+        try {
+            String nextSig = computeSignature(ctx);
+            if (nextSig.equals(lastAppliedSig)) {
+                return;
+            }
+            String prevSig = lastAppliedSig;
+            lastAppliedSig = nextSig;
+            lastProcessCacheSig = nextSig;
+            CACHE.evictAll();
+            TRANSFORM_LOGS.set(0);
+            BACKDROP_LOGS.set(0);
+            writeSavedSignature(ctx, nextSig);
+
+            ClassLoader cl = launcherClassLoader != null ? launcherClassLoader : ctx.getClassLoader();
+            refreshOplusConvertIconCache(ctx, cl, nextSig);
+            clearApplicationPackageManagerIconCache();
+            resetOplusThemeHelper();
+            resetOplusUIEngineCache(cl);
+            boolean reloaded = reloadLauncherAppState(cl);
+            int immediateFolders = refreshLiveFolders(cl);
+            int immediateWidgets = refreshCardServiceWidgets(ctx, cl);
+
+            MAIN_HANDLER.postDelayed(() -> {
+                if (seq == REFRESH_SEQ.get()) {
+                    clearApplicationPackageManagerIconCache();
+                    refreshLiveFolders(cl);
+                    refreshCardServiceWidgets(ctx, cl);
+                }
+            }, 350L);
+            MAIN_HANDLER.postDelayed(() -> {
+                if (seq == REFRESH_SEQ.get()) {
+                    refreshLiveFolders(cl);
+                    refreshCardServiceWidgets(ctx, cl);
+                }
+            }, 900L);
+
+            XposedBridge.log("NotificationGlass: GlobalIconStyle live-refreshed launcher ("
+                    + prevSig + " -> " + nextSig + ", reloaded=" + reloaded
+                    + ", folders=" + immediateFolders + ", widgetIcons=" + immediateWidgets + ")");
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    // Never null OplusConvertIcon.sMaskBitmap outside synchronized re-initialization:
+    // convertIconBitmap() synchronizes on sCanvas and silently falls back to cutAndScaleBitmap()
+    // (dropping new_iphone_style_bg.png completely) whenever sMaskBitmap == null!
+    private static void refreshOplusConvertIconCache(Context ctx, ClassLoader cl, String nextSig) {
+        try {
+            Class<?> cls = Class.forName("com.oplus.theme.OplusConvertIcon", false, cl);
+            Resources res = ctx != null ? ctx.getResources() : null;
+            synchronized (cls) {
+                Object canvasLock = getStaticField(cls, "sCanvas");
+                if (canvasLock != null) {
+                    synchronized (canvasLock) {
+                        setStaticField(cls, "sIconBackground", null);
+                        setStaticField(cls, "sIconForeground", null);
+                        lastBackdropSig = "";
+                    }
+                } else {
+                    setStaticField(cls, "sIconBackground", null);
+                    setStaticField(cls, "sIconForeground", null);
+                    lastBackdropSig = "";
+                }
+                setStaticField(cls, "sLastModified", -1L);
+                setStaticField(cls, "sLastThemePrefix", null);
+                if (res != null) {
+                    int userId = getStaticIntField(cls, "mUserId", 0);
+                    try {
+                        Method initForUser = cls.getDeclaredMethod(
+                                "initConvertIconForUser", Resources.class, int.class);
+                        initForUser.setAccessible(true);
+                        initForUser.invoke(null, res, userId);
+                    } catch (Throwable initError) {
+                        XposedBridge.log(initError);
+                    }
+                    preloadMaskBackdropLocked(cls, res, userId, nextSig);
+                }
+            }
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static void clearApplicationPackageManagerIconCache() {
+        try {
+            Class<?> apmCls = Class.forName("android.app.ApplicationPackageManager");
+            try {
+                Method configChanged = apmCls.getDeclaredMethod("configurationChanged");
+                configChanged.setAccessible(true);
+                configChanged.invoke(null);
+            } catch (NoSuchMethodException ignored) {
+            }
+            try {
+                Field syncField = apmCls.getDeclaredField("sSync");
+                syncField.setAccessible(true);
+                Object sync = syncField.get(null);
+                Field iconCacheField = apmCls.getDeclaredField("sIconCache");
+                iconCacheField.setAccessible(true);
+                Object iconCache = iconCacheField.get(null);
+                if (iconCache != null) {
+                    Method clear = iconCache.getClass().getMethod("clear");
+                    if (sync != null) {
+                        synchronized (sync) {
+                            clear.invoke(iconCache);
+                        }
+                    } else {
+                        clear.invoke(iconCache);
+                    }
+                }
+            } catch (ReflectiveOperationException ignored) {
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void resetOplusThemeHelper() {
+        try {
+            Class<?> helperCls = Class.forName("android.app.OplusThemeHelper");
+            Method getInstance = helperCls.getDeclaredMethod("getInstance");
+            getInstance.setAccessible(true);
+            Object helper = getInstance.invoke(null);
+            if (helper != null) {
+                Field lastMod = findField(helperCls, "mLastModified");
+                if (lastMod != null) {
+                    lastMod.setLong(helper, -1L);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Object getStaticField(Class<?> cls, String name) {
+        try {
+            Field field = cls.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(null);
+        } catch (ReflectiveOperationException ignored) {
+            return null;
+        }
+    }
+
+    private static int getStaticIntField(Class<?> cls, String name, int fallback) {
+        try {
+            Field field = cls.getDeclaredField(name);
+            field.setAccessible(true);
+            return field.getInt(null);
+        } catch (ReflectiveOperationException ignored) {
+            return fallback;
+        }
+    }
+
+    private static void setStaticField(Class<?> cls, String name, Object value) {
+        try {
+            Field field = cls.getDeclaredField(name);
+            field.setAccessible(true);
+            field.set(null, value);
+        } catch (ReflectiveOperationException ignored) {
+        }
+    }
+
+    private static void resetOplusUIEngineCache(ClassLoader cl) {
+        try {
+            Class<?> uiEngineCls = Class.forName("com.android.launcher.theme.OplusUIEngine", false, cl);
+            Method reset = uiEngineCls.getDeclaredMethod("resetAppsIconsCtrl");
+            reset.setAccessible(true);
+            reset.invoke(null);
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static boolean reloadLauncherAppState(ClassLoader cl) {
+        try {
+            Class<?> appStateCls = Class.forName("com.android.launcher3.LauncherAppState", false, cl);
+            Method getInstanceNoCreate = appStateCls.getDeclaredMethod("getInstanceNoCreate");
+            getInstanceNoCreate.setAccessible(true);
+            Object appState = getInstanceNoCreate.invoke(null);
+            if (appState == null) {
+                return false;
+            }
+            try {
+                Method reloadCompat = appStateCls.getDeclaredMethod("refreshAndReloadLauncherCompat", int.class);
+                reloadCompat.setAccessible(true);
+                Object result = reloadCompat.invoke(appState, 2);
+                if (Boolean.TRUE.equals(result)) {
+                    return true;
+                }
+            } catch (NoSuchMethodException ignored) {
+            }
+            Method forceClearAndReload = appStateCls.getDeclaredMethod("W", appStateCls);
+            forceClearAndReload.setAccessible(true);
+            forceClearAndReload.invoke(null, appState);
+            return true;
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+            return false;
+        }
+    }
+
+    private static int refreshLiveFolders(ClassLoader cl) {
+        int refreshed = 0;
+        try {
+            Class<?> launcherCls = Class.forName("com.android.launcher3.Launcher", false, cl);
+            Field trackerField = launcherCls.getDeclaredField("ACTIVITY_TRACKER");
+            trackerField.setAccessible(true);
+            Object tracker = trackerField.get(null);
+            if (tracker == null) {
+                return 0;
+            }
+            Method getCreated = tracker.getClass().getDeclaredMethod("getCreatedActivity");
+            getCreated.setAccessible(true);
+            Object launcher = getCreated.invoke(tracker);
+            if (launcher == null) {
+                return 0;
+            }
+            Class<?> folderIconCls = Class.forName("com.android.launcher3.folder.FolderIcon", false, cl);
+            Set<Object> folders = new LinkedHashSet<>();
+            try {
+                Method getHolder = launcherCls.getMethod("getFolderIconHolder");
+                Object holder = getHolder.invoke(launcher);
+                if (holder != null) {
+                    Method getIcons = holder.getClass().getMethod("getFolderIcons");
+                    if (getIcons.invoke(holder) instanceof Collection<?> items) {
+                        for (Object item : items) {
+                            if (folderIconCls.isInstance(item)) {
+                                folders.add(item);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            collectViewsOfType(invokeView(launcher, launcherCls, "getWorkspace"), folderIconCls, folders);
+            collectViewsOfType(invokeView(launcher, launcherCls, "getHotseat"), folderIconCls, folders);
+            collectViewsOfType(invokeView(launcher, launcherCls, "getDragLayer"), folderIconCls, folders);
+
+            Class<?> activityCtxCls = Class.forName("com.android.launcher3.views.ActivityContext", false, cl);
+            Field mActivityField = findField(folderIconCls, "mActivity");
+            Method getPreviewBg = findMethod(folderIconCls, "getPreviewBackground");
+            Method initBgDrawable = null;
+            Field mBgViewField = null;
+            for (Object folderObj : folders) {
+                try {
+                    if (!(folderObj instanceof View folderView) || getPreviewBg == null) {
+                        continue;
+                    }
+                    Object bg = getPreviewBg.invoke(folderObj);
+                    if (bg == null) {
+                        continue;
+                    }
+                    if (initBgDrawable == null) {
+                        initBgDrawable = findMethod(bg.getClass(), "initBgDrawable",
+                                Context.class, View.class, activityCtxCls);
+                        mBgViewField = findField(bg.getClass(), "mBgView");
+                    }
+                    Object activityCtx = mActivityField != null ? mActivityField.get(folderObj) : null;
+                    if (activityCtx == null && activityCtxCls.isInstance(launcher)) {
+                        activityCtx = launcher;
+                    }
+                    if (initBgDrawable != null && activityCtx != null) {
+                        initBgDrawable.invoke(bg, folderView.getContext(), folderView, activityCtx);
+                        if (mBgViewField != null && mBgViewField.get(bg) instanceof View bgView) {
+                            bgView.invalidate();
+                        }
+                        folderView.invalidate();
+                        refreshed++;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            invalidateView(invokeView(launcher, launcherCls, "getWorkspace"));
+            invalidateView(invokeView(launcher, launcherCls, "getHotseat"));
+            invalidateView(invokeView(launcher, launcherCls, "getDragLayer"));
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+        return refreshed;
+    }
+
+    private static void installCardServiceLoaderHook() {
+        if (!CARD_LOADER_HOOKED.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            XposedBridge.hookAllConstructors(dalvik.system.BaseDexClassLoader.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.hasThrowable() || !(param.thisObject instanceof ClassLoader loader)) {
+                        return;
+                    }
+                    String dexPath = param.args != null && param.args.length > 0 && param.args[0] instanceof String s
+                            ? s : "";
+                    if (dexPath.contains("CardService") || dexPath.contains("instant.card")
+                            || loader.toString().contains("CardService")) {
+                        CARD_SERVICE_LOADERS.add(loader);
+                    }
+                }
+            });
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+    }
+
+    private static int refreshCardServiceWidgets(Context ctx, ClassLoader launcherCl) {
+        int refreshed = 0;
+        Set<ClassLoader> discoveredLoaders = new LinkedHashSet<>();
+        synchronized (CARD_SERVICE_LOADERS) {
+            discoveredLoaders.addAll(CARD_SERVICE_LOADERS);
+        }
+        Set<ImageView> widgetIconViews = new LinkedHashSet<>();
+        Set<View> widgetHosts = new LinkedHashSet<>();
+        try {
+            ClassLoader cl = launcherCl != null ? launcherCl : (ctx != null ? ctx.getClassLoader() : null);
+            if (cl != null) {
+                Class<?> launcherCls = Class.forName("com.android.launcher3.Launcher", false, cl);
+                Field trackerField = launcherCls.getDeclaredField("ACTIVITY_TRACKER");
+                trackerField.setAccessible(true);
+                Object tracker = trackerField.get(null);
+                if (tracker != null) {
+                    Method getCreated = tracker.getClass().getDeclaredMethod("getCreatedActivity");
+                    getCreated.setAccessible(true);
+                    Object launcher = getCreated.invoke(tracker);
+                    if (launcher != null) {
+                        collectCardServiceIconViews(invokeView(launcher, launcherCls, "getWorkspace"),
+                                cl, widgetIconViews, discoveredLoaders, widgetHosts);
+                        collectCardServiceIconViews(invokeView(launcher, launcherCls, "getHotseat"),
+                                cl, widgetIconViews, discoveredLoaders, widgetHosts);
+                        collectCardServiceIconViews(invokeView(launcher, launcherCls, "getDragLayer"),
+                                cl, widgetIconViews, discoveredLoaders, widgetHosts);
+                    }
+                }
+            }
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+        for (ClassLoader loader : discoveredLoaders) {
+            CARD_SERVICE_LOADERS.add(loader);
+        }
+        clearCardServiceIconLoaderCaches(ctx, discoveredLoaders);
+        for (ImageView iconView : widgetIconViews) {
+            if (reloadCardServiceIconView(iconView)) {
+                refreshed++;
+            }
+        }
+        for (View host : widgetHosts) {
+            host.invalidate();
+        }
+        return refreshed;
+    }
+
+    private static void collectCardServiceIconViews(
+            View root, ClassLoader launcherCl, Set<ImageView> outViews,
+            Set<ClassLoader> outLoaders, Set<View> outHosts) {
+        if (root == null) {
+            return;
+        }
+        ClassLoader vcl = root.getClass().getClassLoader();
+        boolean foreignLoader = vcl != null && vcl != launcherCl
+                && vcl != View.class.getClassLoader()
+                && vcl != GlobalIconStyle.class.getClassLoader();
+        if (foreignLoader && isLikelyCardServiceClass(root.getClass())) {
+            outLoaders.add(vcl);
+        }
+        if (root instanceof android.appwidget.AppWidgetHostView
+                || root.getClass().getName().contains("CardDelegator")) {
+            outHosts.add(root);
+        }
+        if (root instanceof ImageView iv && foreignLoader && hasAppIconUriField(iv)) {
+            outViews.add(iv);
+            outLoaders.add(vcl);
+        }
+        if (root instanceof ViewGroup group) {
+            int count = group.getChildCount();
+            for (int i = 0; i < count; i++) {
+                collectCardServiceIconViews(group.getChildAt(i), launcherCl, outViews, outLoaders, outHosts);
+            }
+        }
+    }
+
+    private static boolean isLikelyCardServiceClass(Class<?> cls) {
+        String name = cls.getName();
+        return name.startsWith("a.a.a.v") || name.contains("instant.card") || name.contains("hapjs");
+    }
+
+    private static boolean hasAppIconUriField(ImageView view) {
+        for (Class<?> cur = view.getClass(); cur != null && cur != ImageView.class && cur != Object.class;
+                cur = cur.getSuperclass()) {
+            for (Field f : cur.getDeclaredFields()) {
+                if (!Modifier.isStatic(f.getModifiers()) && f.getType() == Uri.class) {
+                    try {
+                        f.setAccessible(true);
+                        Object val = f.get(view);
+                        if (val instanceof Uri uri && "appicon".equals(uri.getScheme())) {
+                            return true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void clearCardServiceIconLoaderCaches(Context ctx, Collection<ClassLoader> loaders) {
+        if (loaders == null || loaders.isEmpty()) {
+            return;
+        }
+        android.content.res.Configuration cfg = ctx != null && ctx.getResources() != null
+                ? ctx.getResources().getConfiguration() : null;
+        Set<ClassLoader> snapshot;
+        synchronized (CARD_SERVICE_LOADERS) {
+            snapshot = new LinkedHashSet<>(loaders);
+        }
+        for (ClassLoader cardCl : snapshot) {
+            if (cardCl == null) {
+                continue;
+            }
+            try {
+                Class<?> k3 = Class.forName("a.a.a.v110120.K3", false, cardCl);
+                clearStaticMaps(k3);
+                if (cfg != null) {
+                    try {
+                        Method reset = k3.getDeclaredMethod("a", android.content.res.Configuration.class, String.class);
+                        reset.setAccessible(true);
+                        reset.invoke(null, cfg, "NotificationGlass");
+                    } catch (NoSuchMethodException ignored) {
+                    }
+                }
+            } catch (ClassNotFoundException ignored) {
+            } catch (Throwable error) {
+                XposedBridge.log(error);
+            }
+        }
+    }
+
+    private static void clearStaticMaps(Class<?> cls) {
+        for (Field f : cls.getDeclaredFields()) {
+            if (Modifier.isStatic(f.getModifiers()) && Map.class.isAssignableFrom(f.getType())) {
+                try {
+                    f.setAccessible(true);
+                    Object map = f.get(null);
+                    if (map instanceof Map<?, ?> m) {
+                        m.clear();
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static boolean reloadCardServiceIconView(ImageView view) {
+        try {
+            Class<?> cls = view.getClass();
+            ClassLoader vcl = cls.getClassLoader();
+            // Clear cached Callable load task (e.g. H3 b0) and mark image request dirty (boolean J).
+            for (Class<?> cur = cls; cur != null && cur != ImageView.class && cur != Object.class;
+                    cur = cur.getSuperclass()) {
+                for (Field f : cur.getDeclaredFields()) {
+                    if (Modifier.isStatic(f.getModifiers())) {
+                        continue;
+                    }
+                    Class<?> ft = f.getType();
+                    if (Callable.class.isAssignableFrom(ft) && ft.getClassLoader() == vcl) {
+                        try {
+                            f.setAccessible(true);
+                            f.set(view, null);
+                        } catch (Throwable ignored) {
+                        }
+                    } else if (ft == boolean.class && "J".equals(f.getName())) {
+                        try {
+                            f.setAccessible(true);
+                            f.setBoolean(view, true);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }
+            }
+            Method reload = findMethod(cls, "t", String.class);
+            if (reload != null) {
+                reload.invoke(view, "NotificationGlass");
+            }
+            view.invalidate();
+            return true;
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+            return false;
+        }
+    }
+
+    private static View invokeView(Object target, Class<?> cls, String methodName) {
+        try {
+            Method m = cls.getMethod(methodName);
+            Object res = m.invoke(target);
+            return res instanceof View v ? v : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void invalidateView(View view) {
+        if (view != null) {
+            view.invalidate();
+        }
+    }
+
+    private static void collectViewsOfType(View root, Class<?> targetCls, Set<Object> out) {
+        if (root == null) {
+            return;
+        }
+        if (targetCls.isInstance(root)) {
+            out.add(root);
+        }
+        if (root instanceof ViewGroup group) {
+            int count = group.getChildCount();
+            for (int i = 0; i < count; i++) {
+                collectViewsOfType(group.getChildAt(i), targetCls, out);
+            }
+        }
+    }
+
+    private static Field findField(Class<?> type, String name) {
+        for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            try {
+                Field f = cur.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Method findMethod(Class<?> type, String name, Class<?>... params) {
+        for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            try {
+                Method m = cur.getDeclaredMethod(name, params);
+                m.setAccessible(true);
+                return m;
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static void ensureBaseBackdropLoaded() {
+        if (baseBackdropPixels != null || baseBackdropLoadAttempted) {
+            return;
+        }
+        synchronized (BASE_BACKDROP_LOCK) {
+            if (baseBackdropPixels != null || baseBackdropLoadAttempted) {
+                return;
+            }
+            File launcherThemeZip = new File("/data/theme/com.android.launcher");
+            if (!launcherThemeZip.isFile() || !launcherThemeZip.canRead()) {
+                baseBackdropLoadAttempted = true;
+                return;
+            }
+            INTERNAL_READ.set(Boolean.TRUE);
+            try (ZipFile zf = new ZipFile(launcherThemeZip)) {
+                ZipEntry entry = zf.getEntry("res/drawable-xxhdpi/new_iphone_style_bg.png");
+                if (entry == null) {
+                    entry = zf.getEntry("res/drawable-xhdpi/new_iphone_style_bg.png");
+                }
+                if (entry == null) {
+                    baseBackdropLoadAttempted = true;
+                    return;
+                }
+                try (InputStream is = zf.getInputStream(entry)) {
+                    Bitmap bmp = BitmapFactory.decodeStream(is);
+                    if (bmp != null && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
+                        int w = bmp.getWidth();
+                        int h = bmp.getHeight();
+                        int[] px = new int[w * h];
+                        bmp.getPixels(px, 0, w, 0, 0, w, h);
+                        bmp.recycle();
+                        baseBackdropWidth = w;
+                        baseBackdropHeight = h;
+                        baseBackdropPixels = px;
+                        baseBackdropLoadAttempted = true;
+                    }
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                INTERNAL_READ.remove();
+            }
+        }
+    }
+
+    private static final class ZipStreamHook extends XC_MethodHook {
+        @Override
+        protected void afterHookedMethod(MethodHookParam param) {
+            if (param.hasThrowable() || Boolean.TRUE.equals(INTERNAL_READ.get())) {
+                return;
+            }
+            if (!(param.thisObject instanceof ZipFile zipFile)
+                    || !(param.args[0] instanceof ZipEntry entry)
+                    || !(param.getResult() instanceof InputStream in)) {
+                return;
+            }
+            String zipPath = zipFile.getName();
+            if (zipPath == null || !zipPath.contains(THEME_DIR_PREFIX)) {
+                return;
+            }
+            boolean isIconsZip = zipPath.endsWith("/icons");
+            boolean isLauncherZip = zipPath.endsWith("/com.android.launcher");
+            if (!isIconsZip && !isLauncherZip) {
+                return;
+            }
+            String entryName = entry.getName();
+            if (entryName == null || entryName.isEmpty()) {
+                return;
+            }
+            String fileName = basename(entryName).toLowerCase(Locale.ROOT);
+            if (!fileName.endsWith(".png") || fileName.endsWith(".9.png") || SKIP_NAMES.contains(fileName)) {
+                return;
+            }
+            if ("new_iphone_style_mask.png".equals(fileName) && isLauncherZip) {
+                handleThirdPartyMask(param, in, fileName);
+                return;
+            }
+            boolean isBackdrop = BACKDROP_NAMES.contains(fileName);
+            boolean isFancyBg = isIconsZip && FANCY_BG_NAMES.contains(fileName);
+            boolean isAppIcon = !isBackdrop && (isFancyBg
+                    || (isIconsZip && entryName.startsWith("res/drawable")));
+            if (!isBackdrop && !isAppIcon) {
+                return;
+            }
+            Context ctx = currentApplication();
+            if (ctx == null || !ThemePreferences.isModuleEffective(ctx)) {
+                return;
+            }
+            int style = ThemePreferences.readIconStyle(ctx);
+            if (style == ThemePreferences.ICON_STYLE_DEFAULT) {
+                return;
+            }
+            int accent = resolveTileAccent(ctx);
+            if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent < 0) {
+                return;
+            }
+            int ornament = style == ThemePreferences.ICON_STYLE_GRADIENT
+                    ? LockWallpaper.resolveControlCenterOrnament(ctx)
+                    : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
+            String cacheKey = style + "|" + accent + "|" + ornament + "|"
+                    + (isLauncherZip ? "L:" : "I:") + fileName;
+            byte[] cached = CACHE.get(cacheKey);
+            if (cached != null) {
+                closeQuietly(in);
+                param.setResult(new ByteArrayInputStream(cached));
+                return;
+            }
+            byte[] raw;
+            try {
+                raw = readAllBytes(in);
+                closeQuietly(in);
+            } catch (IOException | RuntimeException error) {
+                XposedBridge.log(error);
+                return;
+            }
+            if (raw.length == 0) {
+                param.setResult(new ByteArrayInputStream(raw));
+                return;
+            }
+            try {
+                Bitmap decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+                if (decoded == null || decoded.getWidth() <= 0 || decoded.getHeight() <= 0) {
+                    param.setResult(new ByteArrayInputStream(raw));
+                    return;
+                }
+                int w = decoded.getWidth();
+                int h = decoded.getHeight();
+                int[] pixels = new int[w * h];
+                decoded.getPixels(pixels, 0, w, 0, 0, w, h);
+                decoded.recycle();
+
+                if ("new_iphone_style_bg.png".equals(fileName) && baseBackdropPixels == null) {
+                    synchronized (BASE_BACKDROP_LOCK) {
+                        if (baseBackdropPixels == null) {
+                            baseBackdropWidth = w;
+                            baseBackdropHeight = h;
+                            baseBackdropPixels = pixels.clone();
+                            baseBackdropLoadAttempted = true;
+                        }
+                    }
+                } else if (isAppIcon) {
+                    ensureBaseBackdropLoaded();
+                }
+
+                if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
+                    if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                        if (isBackdrop || isFancyBg) {
+                            ThemeGradientOrnaments.replaceOnPureSurface(
+                                    pixels, w, h, ornament, "clock_day_bg.png".equals(fileName));
+                        } else if (isAppIcon) {
+                            ThemeGradientOrnaments.BaseBackdropPlan plan = ensureBaseBackdropPlan();
+                            if (plan != null) {
+                                ThemeGradientOrnaments.replaceOnAppIcon(pixels, w, h, plan, ornament);
+                            }
+                        }
+                    }
+                    applyTileTint(pixels, w, h, accent, isAppIcon);
+                } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
+                    applyLiquidGlass(pixels, w, h, isAppIcon);
+                    if (isAppIcon && accent >= 0) {
+                        applyIconInnerPinkGradientTint(pixels, w, h, accent);
+                    }
+                }
+
+                Bitmap outBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+                ByteArrayOutputStream baos = new ByteArrayOutputStream(raw.length);
+                boolean ok = outBmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
+                outBmp.recycle();
+                byte[] encoded = ok ? baos.toByteArray() : raw;
+                if (encoded.length == 0) {
+                    encoded = raw;
+                }
+                if (encoded != raw) {
+                    CACHE.put(cacheKey, encoded);
+                }
+                param.setResult(new ByteArrayInputStream(encoded));
+                if (isBackdrop && BACKDROP_LOGS.incrementAndGet() <= 16) {
+                    XposedBridge.log("NotificationGlass: GlobalIconStyle styled backdrop " + fileName
+                            + " (style=" + style + ", " + w + "x" + h + ")");
+                } else if (!isBackdrop && TRANSFORM_LOGS.incrementAndGet() <= 12) {
+                    XposedBridge.log("NotificationGlass: GlobalIconStyle styled " + fileName
+                            + " (style=" + style + ", appIcon=true, " + w + "x" + h + ")");
+                }
+            } catch (Throwable error) {
+                // Never leave the already-closed/drained InputStream on param.result!
+                param.setResult(new ByteArrayInputStream(raw));
+                XposedBridge.log(error);
+            }
+        }
+    }
+
+    private static void handleThirdPartyMask(XC_MethodHook.MethodHookParam param, InputStream in, String fileName) {
+        Context ctx = currentApplication();
+        if (ctx == null || !ThemePreferences.isModuleEffective(ctx)) {
+            return;
+        }
+        int radiusDelta = ThemePreferences.readThirdPartyIconRadius(ctx);
+        float crop = ThemePreferences.readThirdPartyIconCrop(ctx);
+        if (radiusDelta <= 0 && crop >= 0.999f) {
+            return;
+        }
+        int cropPct = Math.round(crop * 100f);
+        String cacheKey = "mask|" + radiusDelta + "|" + cropPct + "|" + fileName;
+        byte[] cached = CACHE.get(cacheKey);
+        if (cached != null) {
+            closeQuietly(in);
+            param.setResult(new ByteArrayInputStream(cached));
+            return;
+        }
+        byte[] raw;
+        try {
+            raw = readAllBytes(in);
+            closeQuietly(in);
+        } catch (IOException | RuntimeException error) {
+            XposedBridge.log(error);
+            return;
+        }
+        if (raw.length == 0) {
+            param.setResult(new ByteArrayInputStream(raw));
+            return;
+        }
+        try {
+            Bitmap decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length);
+            if (decoded == null || decoded.getWidth() <= 0 || decoded.getHeight() <= 0) {
+                param.setResult(new ByteArrayInputStream(raw));
+                return;
+            }
+            int w = decoded.getWidth();
+            int h = decoded.getHeight();
+            Bitmap outBmp;
+            if (radiusDelta > 0) {
+                int[] pixels = new int[w * h];
+                decoded.getPixels(pixels, 0, w, 0, 0, w, h);
+                decoded.recycle();
+                expandMaskCircle(pixels, w, h, radiusDelta);
+                outBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+            } else {
+                outBmp = decoded;
+            }
+            if (crop < 0.999f) {
+                Bitmap cropped = shrinkMaskBitmap(outBmp, crop);
+                outBmp.recycle();
+                outBmp = cropped;
+            }
+            ByteArrayOutputStream baos = new ByteArrayOutputStream(raw.length);
+            boolean ok = outBmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
+            outBmp.recycle();
+            byte[] encoded = ok ? baos.toByteArray() : raw;
+            if (encoded.length == 0) {
+                encoded = raw;
+            }
+            if (encoded != raw) {
+                CACHE.put(cacheKey, encoded);
+            }
+            param.setResult(new ByteArrayInputStream(encoded));
+            if (BACKDROP_LOGS.incrementAndGet() <= 16) {
+                XposedBridge.log("NotificationGlass: GlobalIconStyle adjusted third-party mask +"
+                        + radiusDelta + "px, crop=" + cropPct + "% (" + w + "x" + h + ")");
+            }
+        } catch (Throwable error) {
+            param.setResult(new ByteArrayInputStream(raw));
+            XposedBridge.log(error);
+        }
+    }
+
+    /**
+     * Scales a ColorOS third-party mask around its center while preserving its alpha convention.
+     * ColorOS uses {@code new_iphone_style_mask.png} as a cutout mask where the inner icon window
+     * is transparent/low-alpha and the outer blocked area is opaque (or vice versa in inverted masks).
+     * Simply scaling onto a transparent canvas leaves the shrunk margin transparent instead of
+     * opaque, which fails to shrink the icon crop window on ColorOS standard cutout masks.
+     */
+    private static Bitmap shrinkMaskBitmap(Bitmap src, float crop) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int outerPixel = sampleMaskOuterPixel(src, w, h);
+        Bitmap cropped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(cropped);
+        if (Color.alpha(outerPixel) >= 128) {
+            // ColorOS standard cutout mask: outer region is opaque, inner visible hole is transparent.
+            // Fill outer margin with opaque mask color first, then stamp the scaled cutout using SRC.
+            canvas.drawColor(outerPixel);
+        }
+        float cx = 119.0f * (w / 240f);
+        float cy = 118.5f * (h / 240f);
+        canvas.scale(crop, crop, cx, cy);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        if (Color.alpha(outerPixel) >= 128) {
+            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
+        }
+        canvas.drawBitmap(src, 0f, 0f, paint);
+        return cropped;
+    }
+
+    private static int sampleMaskOuterPixel(Bitmap mask, int w, int h) {
+        if (mask == null || w <= 0 || h <= 0) {
+            return 0;
+        }
+        int[] samples = {
+                mask.getPixel(0, 0),
+                mask.getPixel(w - 1, 0),
+                mask.getPixel(0, h - 1),
+                mask.getPixel(w - 1, h - 1)
+        };
+        int opaqueCount = 0;
+        int chosen = 0;
+        for (int p : samples) {
+            if (Color.alpha(p) >= 128) {
+                opaqueCount++;
+                chosen = p;
+            }
+        }
+        return opaqueCount >= 2 ? (chosen | 0xff000000) : 0;
+    }
+
+    private static boolean isCutoutMask(Bitmap mask) {
+        if (mask == null || mask.isRecycled()) {
+            return false;
+        }
+        int w = mask.getWidth();
+        int h = mask.getHeight();
+        if (w <= 0 || h <= 0) {
+            return false;
+        }
+        int outerA = Color.alpha(sampleMaskOuterPixel(mask, w, h));
+        int centerA = Color.alpha(mask.getPixel(w / 2, h / 2));
+        return outerA >= 128 && centerA < 128;
+    }
+
+    private static void expandMaskCircle(int[] pixels, int w, int h, int radiusDelta) {
+        float scaleX = w / 240f;
+        float cx = 119.0f * scaleX;
+        float cy = 118.5f * (h / 240f);
+        float targetR = (65.0f + radiusDelta) * scaleX;
+        float outerR = targetR + 0.5f;
+        float innerR = targetR - 0.5f;
+        // Detect whether mask is cutout (outer opaque, center transparent) or standard DST_IN (outer transparent, center opaque).
+        int cornerOpaque = 0;
+        if (Color.alpha(pixels[0]) >= 128) cornerOpaque++;
+        if (Color.alpha(pixels[w - 1]) >= 128) cornerOpaque++;
+        if (Color.alpha(pixels[(h - 1) * w]) >= 128) cornerOpaque++;
+        if (Color.alpha(pixels[h * w - 1]) >= 128) cornerOpaque++;
+        boolean cutout = cornerOpaque >= 2 && Color.alpha(pixels[(h / 2) * w + (w / 2)]) < 128;
+        for (int y = 0; y < h; y++) {
+            float dy = y - cy;
+            int rowOffset = y * w;
+            for (int x = 0; x < w; x++) {
+                float dx = x - cx;
+                float dist = (float) Math.hypot(dx, dy);
+                if (dist >= outerR) {
+                    continue;
+                }
+                int c = pixels[rowOffset + x];
+                int origA = (c >>> 24) & 0xff;
+                if (cutout) {
+                    int targetA = dist <= innerR ? 0 : Math.round((dist - innerR) * 255f);
+                    int newA = Math.min(origA, Math.max(0, Math.min(255, targetA)));
+                    pixels[rowOffset + x] = (newA << 24) | (c & 0x00ffffff);
+                } else {
+                    int targetA = dist <= innerR ? 255 : Math.round((outerR - dist) * 255f);
+                    int newA = Math.max(origA, Math.max(0, Math.min(255, targetA)));
+                    pixels[rowOffset + x] = (newA << 24) | (c & 0x00ffffff);
+                }
+            }
+        }
+    }
+
+    private static void closeQuietly(InputStream in) {
+        if (in == null) {
+            return;
+        }
+        try {
+            in.close();
+        } catch (IOException ignored) {
+        }
+    }
+
+    private static int resolveTileAccent(Context ctx) {
+        return LockWallpaper.resolveControlCenterAccent(ctx);
+    }
+
+    private static ThemeGradientOrnaments.BaseBackdropPlan ensureBaseBackdropPlan() {
+        ThemeGradientOrnaments.BaseBackdropPlan plan = baseBackdropPlan;
+        if (plan != null) {
+            return plan;
+        }
+        int[] raw = baseBackdropPixels;
+        int w = baseBackdropWidth;
+        int h = baseBackdropHeight;
+        if (raw == null || w <= 0 || h <= 0) {
+            return null;
+        }
+        synchronized (BASE_BACKDROP_LOCK) {
+            if (baseBackdropPlan == null && baseBackdropPixels != null) {
+                baseBackdropPlan = ThemeGradientOrnaments.buildBaseBackdropPlan(
+                        baseBackdropPixels, baseBackdropWidth, baseBackdropHeight);
+            }
+            return baseBackdropPlan;
+        }
+    }
+
+    /**
+     * Styles a blue-purple gradient theme lockscreen widget bitmap to follow Global Icon Style
+     * (gradient synced with Control Center / lockscreen accent, or liquid glass) while preserving
+     * gloss, white foreground text/icons, and (for composite sprites) mascots/glyphs, and swapping
+     * corner snowflake ornaments according to the active theme variant.
+     */
+    static Bitmap styleLockWidgetBitmap(
+            Bitmap src, int style, int accent, boolean compositeSprite, boolean hasNeutralRing) {
+        return styleLockWidgetBitmap(src, style, accent, ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE,
+                compositeSprite, hasNeutralRing);
+    }
+
+    static Bitmap styleLockWidgetBitmap(
+            Bitmap src, int style, int accent, int ornament,
+            boolean compositeSprite, boolean hasNeutralRing) {
+        if (src == null || src.isRecycled() || src.getWidth() <= 0 || src.getHeight() <= 0) {
+            return src;
+        }
+        if (style == ThemePreferences.ICON_STYLE_DEFAULT) {
+            return src;
+        }
+        if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent < 0
+                && ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+            return src;
+        }
+        Bitmap readable = src.getConfig() == Bitmap.Config.HARDWARE
+                ? src.copy(Bitmap.Config.ARGB_8888, false)
+                : src;
+        if (readable == null) {
+            return src;
+        }
+        int w = readable.getWidth();
+        int h = readable.getHeight();
+        int[] pixels = new int[w * h];
+        try {
+            readable.getPixels(pixels, 0, w, 0, 0, w, h);
+        } finally {
+            if (readable != src) {
+                readable.recycle();
+            }
+        }
+        if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
+            if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE && compositeSprite) {
+                ThemeGradientOrnaments.replaceOnCompositeLockWidget(pixels, w, h, ornament);
+            }
+            if (accent >= 0) {
+                applyLockWidgetTileTint(pixels, w, h, accent, compositeSprite);
+            }
+        } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
+            applyLockWidgetLiquidGlass(pixels, w, h, compositeSprite, hasNeutralRing);
+        } else {
+            return src;
+        }
+        Bitmap out = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+        out.setDensity(src.getDensity());
+        return out;
+    }
+
+    private static float bluePurpleHueWeight(float origH) {
+        if (origH >= 175f && origH <= 285f) {
+            return 1f;
+        }
+        if (origH >= 162f && origH < 175f) {
+            return (origH - 162f) / 13f;
+        }
+        if (origH > 285f && origH <= 302f) {
+            return (302f - origH) / 17f;
+        }
+        return 0f;
+    }
+
+    private static void applyLockWidgetTileTint(
+            int[] pixels, int w, int h, int accent, boolean compositeSprite) {
+        float[] accHsl = new float[3];
+        rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
+        boolean ultraPale = ThemeColors.isUltraPalePastel(accent);
+        float accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
+        float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
+        float baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+        float[] hsl = new float[3];
+        for (int i = 0; i < pixels.length; i++) {
+            int c = pixels[i];
+            int a = (c >>> 24) & 0xff;
+            if (a == 0) {
+                continue;
+            }
+            int r = (c >>> 16) & 0xff;
+            int g = (c >>> 8) & 0xff;
+            int b = c & 0xff;
+            rgbToHsl(r, g, b, hsl);
+            float origH = hsl[0];
+            float origS = hsl[1];
+            float origL = hsl[2];
+            if (origS < 0.06f) {
+                continue;
+            }
+            float mask = compositeSprite ? bluePurpleHueWeight(origH) : 1f;
+            if (mask <= 0.001f) {
+                continue;
+            }
+            float highlightKeep = origL > 0.88f
+                    ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
+                    : 1f;
+            float newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
+            float newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
+            int recolored = hslToArgb(a, newH, newS, origL);
+            float adjL = ThemeColors.computeTileLightness(r, g, b, recolored, origL, ultraPale);
+            if (adjL != origL) {
+                recolored = hslToArgb(a, newH, newS, adjL);
+            }
+            if (mask >= 0.999f) {
+                pixels[i] = recolored;
+            } else {
+                int nr = (recolored >>> 16) & 0xff;
+                int ng = (recolored >>> 8) & 0xff;
+                int nb = recolored & 0xff;
+                int fr = clampByte(Math.round(r + (nr - r) * mask));
+                int fg = clampByte(Math.round(g + (ng - g) * mask));
+                int fb = clampByte(Math.round(b + (nb - b) * mask));
+                pixels[i] = (a << 24) | (fr << 16) | (fg << 8) | fb;
+            }
+        }
+    }
+
+    private static void applyLockWidgetLiquidGlass(
+            int[] pixels, int w, int h, boolean compositeSprite, boolean hasNeutralRing) {
+        int rimRadius = Math.max(2, Math.round(Math.min(w, h) * 0.026f));
+        byte[] rimSolid = new byte[w * h];
+        float[] bpMask = new float[w * h];
+        float[] hsl = new float[3];
+        for (int i = 0; i < pixels.length; i++) {
+            int c = pixels[i];
+            int a = (c >>> 24) & 0xff;
+            if (!hasNeutralRing && a > 170) {
+                rimSolid[i] = 1;
+            }
+            if (a <= 12) {
+                continue;
+            }
+            if (!compositeSprite && !hasNeutralRing) {
+                bpMask[i] = 1f;
+                continue;
+            }
+            int r = (c >>> 16) & 0xff;
+            int g = (c >>> 8) & 0xff;
+            int b = c & 0xff;
+            rgbToHsl(r, g, b, hsl);
+            if (hasNeutralRing) {
+                // Inner conical gradient disk is colored (S >= 0.06); outer neutral grey ring has S ~ 0.
+                float satW = clamp01((hsl[1] - 0.04f) / 0.08f);
+                bpMask[i] = satW;
+                if (a > 170 && satW > 0.35f) {
+                    rimSolid[i] = 1;
+                }
+            } else {
+                float hw = bluePurpleHueWeight(hsl[0]);
+                if (hw > 0f && hsl[1] >= 0.06f) {
+                    float satW = clamp01((hsl[1] - 0.05f) / 0.11f);
+                    // Keep very dark eyes/glyph lines (L < 0.30) opaque on composite sprites.
+                    float darkProtect = clamp01((hsl[2] - 0.28f) / 0.14f);
+                    bpMask[i] = hw * satW * darkProtect;
+                }
+            }
+        }
+        float invW = w > 1 ? 1f / (w - 1) : 0f;
+        float invH = h > 1 ? 1f / (h - 1) : 0f;
+        float glassR = 236.0f;
+        float glassG = 245.5f;
+        float glassB = 255.0f;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            float ny = y * invH * 2f - 1f;
+            for (int x = 0; x < w; x++) {
+                int idx = row + x;
+                float shell = bpMask[idx];
+                if (shell <= 0.001f) {
+                    continue;
+                }
+                int c = pixels[idx];
+                int a = (c >>> 24) & 0xff;
+                if (a == 0) {
+                    continue;
+                }
+                int r = (c >>> 16) & 0xff;
+                int g = (c >>> 8) & 0xff;
+                int b = c & 0xff;
+                float nx = x * invW * 2f - 1f;
+                int mx = Math.max(r, Math.max(g, b));
+                int mn = Math.min(r, Math.min(g, b));
+                float sat = mx > 0 ? (mx - mn) / (float) mx : 0f;
+                float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                float spec = clamp01((luma - 202f) / 40f) * clamp01((0.26f - sat) / 0.16f);
+                float sheen = clamp01(0.32f - 0.24f * (nx + ny));
+
+                float rim = 0f;
+                if (rimSolid[idx] == 1) {
+                    boolean nearEdge = x < rimRadius || y < rimRadius || x >= w - rimRadius || y >= h - rimRadius
+                            || rimSolid[idx - rimRadius] == 0 || rimSolid[idx + rimRadius] == 0
+                            || rimSolid[idx - rimRadius * w] == 0 || rimSolid[idx + rimRadius * w] == 0;
+                    if (nearEdge) {
+                        rim = clamp01(0.68f - 0.36f * (nx + ny) + 0.26f * (nx * ny));
+                        if (rim < 0.38f) {
+                            rim = 0.38f;
+                        }
+                        rim *= clamp01((a - 140f) / 90f);
+                    }
+                }
+                float targetA = Math.min(255f, a * clamp01(0.16f + 0.24f * sheen + 0.62f * spec) + 235f * rim);
+                float wWhite = clamp01(spec * 0.85f + rim * 0.95f + sheen * 0.45f);
+                float nr = glassR + (255f - glassR) * wWhite;
+                float ng = glassG + (255f - glassG) * wWhite;
+                float nb = glassB + (255f - glassB) * wWhite;
+
+                int fr = clampByte(Math.round(r + (nr - r) * shell));
+                int fg = clampByte(Math.round(g + (ng - g) * shell));
+                int fb = clampByte(Math.round(b + (nb - b) * shell));
+                int fa = clampByte(Math.round(a + (targetA - a) * shell));
+                pixels[idx] = (fa << 24) | (fr << 16) | (fg << 8) | fb;
+            }
+        }
+    }
+
+    // Mirrors ThemeBackgrounds.tintNativeTile(): shifts only hue/saturation of the theme's
+    // original two-tone blend to match Control Center tiles while preserving original gradient
+    // direction, gloss, snowflakes, lightness, and alpha verbatim.
+    private static void applyTileTint(int[] pixels, int w, int h, int accent, boolean isAppIcon) {
+        int[] base = (isAppIcon && baseBackdropPixels != null && baseBackdropWidth == w && baseBackdropHeight == h)
+                ? baseBackdropPixels : null;
+        float[] accHsl = new float[3];
+        rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
+        boolean ultraPale = ThemeColors.isUltraPalePastel(accent);
+        float accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
+        float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
+        float baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+
+        float[] hsl = new float[3];
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int idx = row + x;
+                int c = pixels[idx];
+                int a = (c >>> 24) & 0xff;
+                if (a == 0) {
+                    continue;
+                }
+                int r = (c >>> 16) & 0xff;
+                int g = (c >>> 8) & 0xff;
+                int b = c & 0xff;
+
+                float mask = 1f;
+                if (isAppIcon) {
+                    float dx = (x - w * 0.5f) / (w * 0.5f);
+                    float dy = (y - h * 0.5f) / (h * 0.5f);
+                    float radial = (float) Math.sqrt(dx * dx + dy * dy);
+                    float rimMask = clamp01((radial - 0.84f) / 0.10f);
+                    if (base != null) {
+                        int bc = base[idx];
+                        int ba = (bc >>> 24) & 0xff;
+                        if (ba < 16 && rimMask <= 0.001f) {
+                            continue;
+                        }
+                        int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
+                                Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
+                        float bgMask = ba >= 16 ? clamp01((68f - diff) / 26f) : 0f;
+                        mask = Math.max(bgMask, rimMask);
+                    } else {
+                        mask = clamp01((radial - 0.48f) / 0.18f);
+                    }
+                    if (mask <= 0.001f) {
+                        continue;
+                    }
+                }
+
+                rgbToHsl(r, g, b, hsl);
+                float origH = hsl[0];
+                float origS = hsl[1];
+                float origL = hsl[2];
+                if (origS < 0.06f) {
+                    continue;
+                }
+                float highlightKeep = origL > 0.88f
+                        ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
+                        : 1f;
+                float newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
+                float newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
+                int recolored = hslToArgb(a, newH, newS, origL);
+                float adjL = ThemeColors.computeTileLightness(r, g, b, recolored, origL, ultraPale);
+                if (adjL != origL) {
+                    recolored = hslToArgb(a, newH, newS, adjL);
+                }
+                if (mask >= 0.999f) {
+                    pixels[idx] = recolored;
+                } else {
+                    int nr = (recolored >>> 16) & 0xff;
+                    int ng = (recolored >>> 8) & 0xff;
+                    int nb = recolored & 0xff;
+                    int fr = clampByte(Math.round(r + (nr - r) * mask));
+                    int fg = clampByte(Math.round(g + (ng - g) * mask));
+                    int fb = clampByte(Math.round(b + (nb - b) * mask));
+                    pixels[idx] = (a << 24) | (fr << 16) | (fg << 8) | fb;
+                }
+            }
+        }
+        if (isAppIcon && accent >= 0) {
+            applyIconInnerPinkGradientTint(pixels, w, h, accent);
+        }
+    }
+
+    /**
+     * Recolors the custom icon pack's hardcoded pastel pink-white gradient inside app icons
+     * (e.g. #FEE8FF / #FBE1FD / #F5E0FB mascot shading & accents) to follow the active
+     * theme-color gradient while preserving pure whites, dark outlines/eyes, and brand logos.
+     */
+    private static void applyIconInnerPinkGradientTint(int[] pixels, int w, int h, int accent) {
+        int[] base = (baseBackdropPixels != null && baseBackdropWidth == w && baseBackdropHeight == h)
+                ? baseBackdropPixels : null;
+        float[] accHsl = new float[3];
+        rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
+        boolean ultraPale = ThemeColors.isUltraPalePastel(accent);
+        float accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
+        float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
+        float satScale = accS < 0.08f ? (accS / 0.08f) * 0.15f
+                : Math.min(1.05f, 0.35f + Math.min(1f, accS / 0.45f) * 0.65f);
+        if (ultraPale) {
+            satScale *= 0.90f;
+        }
+
+        float[] hsl = new float[3];
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int idx = row + x;
+                int c = pixels[idx];
+                int a = (c >>> 24) & 0xff;
+                if (a < 16) {
+                    continue;
+                }
+                int r = (c >>> 16) & 0xff;
+                int g = (c >>> 8) & 0xff;
+                int b = c & 0xff;
+                if (r <= g + 2 || b <= g) {
+                    continue;
+                }
+                float bgKeep = 0f;
+                if (base != null) {
+                    int bc = base[idx];
+                    int ba = (bc >>> 24) & 0xff;
+                    if (ba >= 16) {
+                        int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
+                                Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
+                        bgKeep = clamp01((52f - diff) / 24f);
+                    }
+                }
+                float innerWeight = 1f - bgKeep;
+                if (innerWeight <= 0.01f) {
+                    continue;
+                }
+                rgbToHsl(r, g, b, hsl);
+                float origH = hsl[0];
+                float origS = hsl[1];
+                float origL = hsl[2];
+                if (origS < 0.10f || origL < 0.68f) {
+                    continue;
+                }
+                float hueW = pinkGradientHueWeight(origH, origL);
+                if (hueW <= 0.001f) {
+                    continue;
+                }
+                float lightW = clamp01((origL - 0.68f) / 0.12f);
+                float satW = clamp01((origS - 0.10f) / 0.16f);
+                float weight = innerWeight * hueW * lightW * satW;
+                if (weight <= 0.005f) {
+                    continue;
+                }
+                float delta = ultraPale
+                        ? Math.max(-0.20f, Math.min(1f, (origH - 300f) / 36f))
+                        : Math.max(-1f, Math.min(1f, (origH - 300f) / 36f));
+                float newH = (accH + delta * (ultraPale ? 10f : 14f) + 360f) % 360f;
+                float newS = Math.max(0f, Math.min(1f, origS * satScale));
+                int recolored = hslToArgb(a, newH, newS, origL);
+                float adjL = ThemeColors.computeTileLightness(r, g, b, recolored, origL, ultraPale);
+                if (adjL != origL) {
+                    recolored = hslToArgb(a, newH, newS, adjL);
+                }
+                int nr = (recolored >>> 16) & 0xff;
+                int ng = (recolored >>> 8) & 0xff;
+                int nb = recolored & 0xff;
+                int fr = clampByte(Math.round(r + (nr - r) * weight));
+                int fg = clampByte(Math.round(g + (ng - g) * weight));
+                int fb = clampByte(Math.round(b + (nb - b) * weight));
+                pixels[idx] = (a << 24) | (fr << 16) | (fg << 8) | fb;
+            }
+        }
+    }
+
+    private static float pinkGradientHueWeight(float h, float l) {
+        if (h >= 274f && h <= 346f) {
+            return 1f;
+        }
+        if (h >= 260f && h < 274f) {
+            return (h - 260f) / 14f;
+        }
+        if (h > 346f && h <= 360f) {
+            return (360f - h) / 14f;
+        }
+        if (h >= 0f && h <= 10f && l >= 0.84f) {
+            return (10f - h) / 10f * clamp01((l - 0.84f) / 0.06f);
+        }
+        return 0f;
+    }
+
+    private static void rgbToHsl(int rInt, int gInt, int bInt, float[] out) {
+        float r = rInt / 255f;
+        float g = gInt / 255f;
+        float b = bInt / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float l = (max + min) * 0.5f;
+        float d = max - min;
+        if (d < 1e-5f) {
+            out[0] = 0f;
+            out[1] = 0f;
+            out[2] = l;
+            return;
+        }
+        float s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+        float h;
+        if (max == r) {
+            h = ((g - b) / d + (g < b ? 6f : 0f)) * 60f;
+        } else if (max == g) {
+            h = ((b - r) / d + 2f) * 60f;
+        } else {
+            h = ((r - g) / d + 4f) * 60f;
+        }
+        out[0] = h;
+        out[1] = s;
+        out[2] = l;
+    }
+
+    private static int hslToArgb(int alpha, float h, float s, float l) {
+        if (s < 1e-5f) {
+            int v = clampByte(Math.round(l * 255f));
+            return (alpha << 24) | (v << 16) | (v << 8) | v;
+        }
+        float c = (1f - Math.abs(2f * l - 1f)) * s;
+        float hPrime = (h % 360f) / 60f;
+        float x = c * (1f - Math.abs(hPrime % 2f - 1f));
+        float m = l - c * 0.5f;
+        float r1, g1, b1;
+        if (hPrime < 1f) {
+            r1 = c; g1 = x; b1 = 0f;
+        } else if (hPrime < 2f) {
+            r1 = x; g1 = c; b1 = 0f;
+        } else if (hPrime < 3f) {
+            r1 = 0f; g1 = c; b1 = x;
+        } else if (hPrime < 4f) {
+            r1 = 0f; g1 = x; b1 = c;
+        } else if (hPrime < 5f) {
+            r1 = x; g1 = 0f; b1 = c;
+        } else {
+            r1 = c; g1 = 0f; b1 = x;
+        }
+        int r = clampByte(Math.round((r1 + m) * 255f));
+        int g = clampByte(Math.round((g1 + m) * 255f));
+        int b = clampByte(Math.round((b1 + m) * 255f));
+        return (alpha << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    private static void applyLiquidGlass(int[] pixels, int w, int h, boolean isAppIcon) {
+        int[] base = (isAppIcon && baseBackdropPixels != null && baseBackdropWidth == w && baseBackdropHeight == h)
+                ? baseBackdropPixels : null;
+        int rimRadius = Math.max(3, Math.round(Math.min(w, h) * 0.026f));
+        byte[] solid = new byte[w * h];
+        for (int i = 0; i < pixels.length; i++) {
+            solid[i] = ((pixels[i] >>> 24) & 0xff) > 24 ? (byte) 1 : (byte) 0;
+        }
+        float invW = w > 1 ? 1f / (w - 1) : 0f;
+        float invH = h > 1 ? 1f / (h - 1) : 0f;
+        float glassR = 236.0f;
+        float glassG = 245.5f;
+        float glassB = 255.0f;
+
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            float ny = y * invH * 2f - 1f;
+            for (int x = 0; x < w; x++) {
+                int idx = row + x;
+                int c = pixels[idx];
+                int a = (c >>> 24) & 0xff;
+                if (a == 0) {
+                    continue;
+                }
+                int r = (c >>> 16) & 0xff;
+                int g = (c >>> 8) & 0xff;
+                int b = c & 0xff;
+
+                float shell = 1f;
+                if (isAppIcon) {
+                    float dx = (x - w * 0.5f) / (w * 0.5f);
+                    float dy = (y - h * 0.5f) / (h * 0.5f);
+                    float radial = (float) Math.sqrt(dx * dx + dy * dy);
+                    float rimMask = clamp01((radial - 0.84f) / 0.10f);
+                    if (base != null) {
+                        int bc = base[idx];
+                        int ba = (bc >>> 24) & 0xff;
+                        if (ba < 16 && rimMask <= 0.001f) {
+                            continue;
+                        }
+                        int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
+                                Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
+                        float bgMask = ba >= 16 ? clamp01((68f - diff) / 26f) : 0f;
+                        shell = Math.max(bgMask, rimMask);
+                    } else {
+                        shell = clamp01((radial - 0.48f) / 0.18f);
+                    }
+                    if (shell <= 0.001f) {
+                        continue;
+                    }
+                }
+
+                float nx = x * invW * 2f - 1f;
+                int mx = Math.max(r, Math.max(g, b));
+                int mn = Math.min(r, Math.min(g, b));
+                float sat = mx > 0 ? (mx - mn) / (float) mx : 0f;
+                float luma = 0.2126f * r + 0.7152f * g + 0.0722f * b;
+                float spec = clamp01((luma - 202f) / 40f) * clamp01((0.26f - sat) / 0.16f);
+                float sheen = clamp01(0.32f - 0.24f * (nx + ny));
+
+                float rim = 0f;
+                if (solid[idx] == 1) {
+                    boolean nearEdge = x < rimRadius || y < rimRadius || x >= w - rimRadius || y >= h - rimRadius
+                            || solid[idx - rimRadius] == 0 || solid[idx + rimRadius] == 0
+                            || solid[idx - rimRadius * w] == 0 || solid[idx + rimRadius * w] == 0;
+                    if (nearEdge) {
+                        rim = clamp01(0.68f - 0.36f * (nx + ny) + 0.26f * (nx * ny));
+                        if (rim < 0.38f) {
+                            rim = 0.38f;
+                        }
+                    }
+                }
+
+                float targetA = Math.min(255f, a * clamp01(0.16f + 0.24f * sheen + 0.62f * spec) + 235f * rim);
+                float wWhite = clamp01(spec * 0.85f + rim * 0.95f + sheen * 0.45f);
+                float nr = glassR + (255f - glassR) * wWhite;
+                float ng = glassG + (255f - glassG) * wWhite;
+                float nb = glassB + (255f - glassB) * wWhite;
+
+                int fr = clampByte(Math.round(r + (nr - r) * shell));
+                int fg = clampByte(Math.round(g + (ng - g) * shell));
+                int fb = clampByte(Math.round(b + (nb - b) * shell));
+                int fa = clampByte(Math.round(a + (targetA - a) * shell));
+                pixels[idx] = (fa << 24) | (fr << 16) | (fg << 8) | fb;
+            }
+        }
+    }
+
+    private static byte[] readAllBytes(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(8192);
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            out.write(buf, 0, n);
+        }
+        return out.toByteArray();
+    }
+
+    private static Context currentApplication() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Method m = at.getDeclaredMethod("currentApplication");
+            Object app = m.invoke(null);
+            if (app instanceof Context c) {
+                return c;
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    private static String basename(String path) {
+        int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        return slash >= 0 ? path.substring(slash + 1) : path;
+    }
+
+    private static float clamp01(float v) {
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    private static int clampByte(int v) {
+        return v < 0 ? 0 : (v > 255 ? 255 : v);
+    }
+
+    static final class PreviewAssets {
+        final Bitmap rawBackdrop;
+        final Bitmap rawMask;
+        final Bitmap rawSystemIcon;
+        final String systemIconLabel;
+        final long stamp;
+
+        PreviewAssets(Bitmap rawBackdrop, Bitmap rawMask, Bitmap rawSystemIcon,
+                String systemIconLabel, long stamp) {
+            this.rawBackdrop = rawBackdrop;
+            this.rawMask = rawMask;
+            this.rawSystemIcon = rawSystemIcon;
+            this.systemIconLabel = systemIconLabel;
+            this.stamp = stamp;
+        }
+    }
+
+    private static volatile long cachedMaskCheckStamp = Long.MIN_VALUE;
+    private static volatile boolean cachedHasThirdPartyMask;
+
+    static long themeArchiveStamp() {
+        File launcherZip = new File("/data/theme/com.android.launcher");
+        File iconsZip = new File("/data/theme/icons");
+        return (launcherZip.lastModified() * 31L) ^ iconsZip.lastModified()
+                ^ (launcherZip.length() * 17L) ^ iconsZip.length();
+    }
+
+    static boolean hasThirdPartyMaskAsset() {
+        long stamp = themeArchiveStamp();
+        if (stamp == cachedMaskCheckStamp) {
+            return cachedHasThirdPartyMask;
+        }
+        boolean found = false;
+        File launcherZip = new File("/data/theme/com.android.launcher");
+        if (launcherZip.isFile() && launcherZip.canRead()) {
+            try (ZipFile zf = new ZipFile(launcherZip)) {
+                found = zf.getEntry("res/drawable-xxhdpi/new_iphone_style_mask.png") != null
+                        || zf.getEntry("res/drawable-xhdpi/new_iphone_style_mask.png") != null
+                        || zf.getEntry("res/drawable-xxxhdpi/new_iphone_style_mask.png") != null;
+            } catch (Throwable ignored) {
+                found = false;
+            }
+        }
+        cachedHasThirdPartyMask = found;
+        cachedMaskCheckStamp = stamp;
+        return found;
+    }
+
+    static PreviewAssets loadPreviewAssets() {
+        long stamp = themeArchiveStamp();
+        Bitmap rawBackdrop = null;
+        Bitmap rawMask = null;
+        Bitmap rawSystemIcon = null;
+        String systemLabel = null;
+        File launcherZip = new File("/data/theme/com.android.launcher");
+        if (launcherZip.isFile() && launcherZip.canRead()) {
+            try (ZipFile zf = new ZipFile(launcherZip)) {
+                rawBackdrop = decodeZipPng(zf,
+                        "res/drawable-xxhdpi/new_iphone_style_bg.png",
+                        "res/drawable-xhdpi/new_iphone_style_bg.png",
+                        "res/drawable-xxxhdpi/new_iphone_style_bg.png");
+                rawMask = decodeZipPng(zf,
+                        "res/drawable-xxhdpi/new_iphone_style_mask.png",
+                        "res/drawable-xhdpi/new_iphone_style_mask.png",
+                        "res/drawable-xxxhdpi/new_iphone_style_mask.png");
+            } catch (Throwable ignored) {
+            }
+        }
+        File iconsZip = new File("/data/theme/icons");
+        if (iconsZip.isFile() && iconsZip.canRead()) {
+            String[][] candidates = {
+                    {"ic_launcher_weather.png", "天气"},
+                    {"com.coloros.weather2.png", "天气"},
+                    {"com.heytap.weather.png", "天气"},
+                    {"ic_launcher_settings.png", "设置"},
+                    {"com.android.settings.png", "设置"},
+                    {"ic_launcher_gallery3d.png", "相册"},
+                    {"com.coloros.gallery3d.png", "相册"},
+                    {"ic_launcher_clock.png", "时钟"},
+                    {"com.coloros.alarmclock.png", "时钟"},
+                    {"ic_launcher_smsmms.png", "信息"},
+                    {"com.android.mms.png", "信息"},
+                    {"ic_launcher_contacts.png", "联系人"},
+                    {"com.android.contacts.png", "联系人"}
+            };
+            String[] dirs = {"res/drawable-xxhdpi/", "res/drawable-xhdpi/", "res/drawable-xxxhdpi/"};
+            try (ZipFile zf = new ZipFile(iconsZip)) {
+                outer:
+                for (String[] pair : candidates) {
+                    for (String dir : dirs) {
+                        Bitmap decoded = decodeZipPng(zf, dir + pair[0]);
+                        if (decoded != null) {
+                            rawSystemIcon = decoded;
+                            systemLabel = pair[1];
+                            break outer;
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return new PreviewAssets(rawBackdrop, rawMask, rawSystemIcon, systemLabel, stamp);
+    }
+
+    private static Bitmap decodeZipPng(ZipFile zf, String... entryNames) {
+        for (String name : entryNames) {
+            ZipEntry entry = zf.getEntry(name);
+            if (entry == null) {
+                continue;
+            }
+            try (InputStream is = zf.getInputStream(entry)) {
+                Bitmap bmp = BitmapFactory.decodeStream(is);
+                if (bmp != null && bmp.getWidth() > 0 && bmp.getHeight() > 0) {
+                    return bmp;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static volatile long previewBackdropStamp = -1L;
+
+    private static void syncPreviewBaseBackdrop(PreviewAssets assets) {
+        if (assets == null || assets.rawBackdrop == null || assets.rawBackdrop.isRecycled()) {
+            return;
+        }
+        int bw = assets.rawBackdrop.getWidth();
+        int bh = assets.rawBackdrop.getHeight();
+        if (bw <= 0 || bh <= 0) {
+            return;
+        }
+        if (baseBackdropPixels != null && baseBackdropWidth == bw && baseBackdropHeight == bh
+                && previewBackdropStamp == assets.stamp) {
+            return;
+        }
+        synchronized (BASE_BACKDROP_LOCK) {
+            int[] px = new int[bw * bh];
+            assets.rawBackdrop.getPixels(px, 0, bw, 0, 0, bw, bh);
+            baseBackdropWidth = bw;
+            baseBackdropHeight = bh;
+            baseBackdropPixels = px;
+            baseBackdropPlan = null;
+            baseBackdropLoadAttempted = true;
+            previewBackdropStamp = assets.stamp;
+        }
+    }
+
+    static Bitmap renderPreviewSystemIcon(Context ctx, PreviewAssets assets, int style) {
+        if (assets == null || assets.rawSystemIcon == null || assets.rawSystemIcon.isRecycled()) {
+            return null;
+        }
+        syncPreviewBaseBackdrop(assets);
+        Bitmap src = assets.rawSystemIcon;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int[] pixels = new int[w * h];
+        src.getPixels(pixels, 0, w, 0, 0, w, h);
+        int accent = ctx != null ? resolveTileAccent(ctx) : -1;
+        int ornament = (style == ThemePreferences.ICON_STYLE_GRADIENT && ctx != null)
+                ? LockWallpaper.resolveControlCenterOrnament(ctx)
+                : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
+        if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent >= 0) {
+            if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE && assets.rawBackdrop != null
+                    && !assets.rawBackdrop.isRecycled()) {
+                int bw = assets.rawBackdrop.getWidth();
+                int bh = assets.rawBackdrop.getHeight();
+                int[] bgPx = new int[bw * bh];
+                assets.rawBackdrop.getPixels(bgPx, 0, bw, 0, 0, bw, bh);
+                ThemeGradientOrnaments.BaseBackdropPlan plan =
+                        ThemeGradientOrnaments.buildBaseBackdropPlan(bgPx, bw, bh);
+                if (plan != null) {
+                    ThemeGradientOrnaments.replaceOnAppIcon(pixels, w, h, plan, ornament);
+                }
+            }
+            applyTileTint(pixels, w, h, accent, true);
+        } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
+            applyLiquidGlass(pixels, w, h, true);
+            if (accent >= 0) {
+                applyIconInnerPinkGradientTint(pixels, w, h, accent);
+            }
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    static Bitmap renderPreviewThirdPartyIcon(Context ctx, PreviewAssets assets, Bitmap rawAppIcon,
+            int style, int radiusDelta, float crop, float scale) {
+        if (assets == null || assets.rawBackdrop == null || assets.rawBackdrop.isRecycled()
+                || assets.rawMask == null || assets.rawMask.isRecycled()
+                || rawAppIcon == null || rawAppIcon.isRecycled()) {
+            return null;
+        }
+        int w = assets.rawBackdrop.getWidth();
+        int h = assets.rawBackdrop.getHeight();
+        int[] bgPx = new int[w * h];
+        assets.rawBackdrop.getPixels(bgPx, 0, w, 0, 0, w, h);
+        int accent = ctx != null ? resolveTileAccent(ctx) : -1;
+        int ornament = (style == ThemePreferences.ICON_STYLE_GRADIENT && ctx != null)
+                ? LockWallpaper.resolveControlCenterOrnament(ctx)
+                : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
+        if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent >= 0) {
+            if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                ThemeGradientOrnaments.replaceOnPureSurface(bgPx, w, h, ornament, false);
+            }
+            applyTileTint(bgPx, w, h, accent, false);
+        } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
+            applyLiquidGlass(bgPx, w, h, false);
+        }
+        Bitmap result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        result.setPixels(bgPx, 0, w, 0, 0, w, h);
+
+        int mw = assets.rawMask.getWidth();
+        int mh = assets.rawMask.getHeight();
+        int[] maskPx = new int[mw * mh];
+        assets.rawMask.getPixels(maskPx, 0, mw, 0, 0, mw, mh);
+        if (radiusDelta > 0) {
+            expandMaskCircle(maskPx, mw, mh, radiusDelta);
+        }
+        Bitmap maskBmp = Bitmap.createBitmap(maskPx, mw, mh, Bitmap.Config.ARGB_8888);
+        if (crop < 0.999f) {
+            Bitmap cropped = shrinkMaskBitmap(maskBmp, crop);
+            maskBmp.recycle();
+            maskBmp = cropped;
+        }
+        boolean cutoutMask = isCutoutMask(maskBmp);
+
+        Bitmap fg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas fgCanvas = new Canvas(fg);
+        Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        if (scale < 0.999f) {
+            int edgeBg = sampleOpaqueEdgeBackgroundColor(rawAppIcon, rawAppIcon.getWidth(), rawAppIcon.getHeight());
+            if (edgeBg != 0) {
+                fgCanvas.drawColor(edgeBg);
+            }
+        }
+        fgCanvas.save();
+        fgCanvas.scale(scale, scale, w / 2f, h / 2f);
+        fgCanvas.drawBitmap(rawAppIcon, null, new Rect(0, 0, w, h), drawPaint);
+        fgCanvas.restore();
+
+        Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        maskPaint.setXfermode(new PorterDuffXfermode(
+                cutoutMask ? PorterDuff.Mode.DST_OUT : PorterDuff.Mode.DST_IN));
+        fgCanvas.drawBitmap(maskBmp, null, new Rect(0, 0, w, h), maskPaint);
+        if (crop < 0.999f) {
+            // Mirror real ColorOS mask shrinkage visibly in preview even when a theme mask's
+            // outer padding is translucent or larger than the inner icon circle: clip the
+            // foreground to the scaled inner window radius (65 + radiusDelta) * crop.
+            float scaleX = w / 240f;
+            float cx = 119.0f * scaleX;
+            float cy = 118.5f * (h / 240f);
+            float clipR = (65.0f + Math.max(0, radiusDelta)) * scaleX * crop;
+            Bitmap clipped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas cc = new Canvas(clipped);
+            Paint circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            circlePaint.setColor(Color.WHITE);
+            cc.drawCircle(cx, cy, clipR, circlePaint);
+            Paint srcIn = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            srcIn.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            cc.drawBitmap(fg, 0f, 0f, srcIn);
+            fg.recycle();
+            fg = clipped;
+        }
+        maskBmp.recycle();
+
+        Canvas outCanvas = new Canvas(result);
+        outCanvas.drawBitmap(fg, 0f, 0f, drawPaint);
+        fg.recycle();
+        return result;
+    }
+}

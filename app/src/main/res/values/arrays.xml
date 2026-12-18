@@ -1,0 +1,41 @@
+<resources>
+    <string-array name="xposed_scope">
+        <item>com.android.systemui</item>
+        <item>com.android.settings</item>
+        <item>com.android.contacts</item>
+        <item>com.android.mms</item>
+        <item>com.android.incallui</item>
+        <item>com.heytap.browser</item>
+        <item>com.heytap.colorfulengine</item>
+        <item>com.android.phone</item>
+        <item>com.oplus.wirelesssettings</item>
+        <item>com.oplus.notificationmanager</item>
+        <item>com.oplus.sos</item>
+        <item>com.coloros.digitalwellbeing</item>
+        <item>com.oplus.battery</item>
+        <item>com.oplus.securitypermission</item>
+        <item>com.oplus.linker</item>
+        <item>com.oplus.pantanal.ums</item>
+        <item>com.coloros.operationManual</item>
+        <item>com.heytap.vip</item>
+        <item>com.oplus.account</item>
+        <item>com.heytap.usercenter</item>
+        <item>com.heytap.cloud</item>
+        <item>com.finshell.wallet</item>
+        <item>com.oplus.multiapp</item>
+        <item>com.nearme.instant.platform</item>
+        <item>com.android.permissioncontroller</item>
+        <item>com.android.launcher</item>
+        <item>com.oplus.wallpapers</item>
+        <item>android</item>
+        <item>com.oplus.screenrecorder</item>
+    </string-array>
+    <string-array name="restart_scope_labels">
+        <item>系统界面</item>
+        <item>设置</item>
+        <item>联系人（含拨号与通话列表）</item>
+        <item>短信</item>
+        <item>通话界面</item>
+        <item>浏览器</item>
+    </string-array>
+</resources>

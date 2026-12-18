@@ -1,0 +1,30 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'io.github.notificationglass'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'io.github.notificationglass.lockartwork'
+        minSdk 33
+        targetSdk 34
+        versionCode 3
+        versionName '1.0.2'
+    }
+
+    sourceSets.main {
+        java.srcDir '../lock-artwork-shared/src/main/java'
+        assets.srcDir '../lock-artwork-shared/src/main/assets'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    compileOnly 'de.robv.android.xposed:api:82'
+}

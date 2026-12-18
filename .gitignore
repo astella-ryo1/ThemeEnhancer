@@ -1,0 +1,24 @@
+.gradle/
+**/build/
+local.properties
+
+# Local artwork pending redistribution review
+*.png
+*.jpg
+*.jpeg
+*.webp
+
+# Local credentials and development artifacts
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+.env.*
+keystore.properties
+*.apk
+*.aab
+*.log
+*.bak
+.idea/

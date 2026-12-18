@@ -1,0 +1,1707 @@
+package io.github.notificationglass;
+
+import android.content.res.Resources;
+import android.content.res.Configuration;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.BlurMaskFilter;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.LightingColorFilter;
+import android.graphics.LinearGradient;
+import android.graphics.Matrix;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.DrawableWrapper;
+import android.os.SystemClock;
+import android.view.View;
+import android.view.ViewOutlineProvider;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.WeakHashMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+final class ThemeBackgrounds {
+    static final int DARK_PANEL = 0xff293d59;
+    static final int NIGHT_BRIGHTNESS = 0x92;
+    static final LightingColorFilter NIGHT_FILTER = new LightingColorFilter(
+            0xff000000 | NIGHT_BRIGHTNESS * 0x010101, 0);
+    static final String SLIDER = "quicksettings_slider_bg";
+    static final String HIGHLIGHT_INACTIVE = "status_bar_qs_highlighttile_bg_inactive";
+    static final String MEDIA_ACTIVE = "status_bar_qs_media_bg_active";
+    static final String MEDIA_INACTIVE = "status_bar_qs_media_bg_inactive";
+    private static final File THEME = new File("/data/theme/com.android.systemui");
+    static final String DAY = "res/drawable-xxhdpi/";
+    static final String NIGHT = "res/drawable-night-xxhdpi/";
+
+    private final Map<String, Bitmap> images = new HashMap<>();
+    private final Map<Bitmap, Bitmap> tileImages = new HashMap<>();
+    private final Map<Bitmap, Bitmap> reshapedImages = new HashMap<>();
+    private long nextCheck;
+    private long modified = -1;
+    private long size = -1;
+    private boolean applied;
+    private volatile boolean followNightMode;
+    private volatile int nightMode = Configuration.UI_MODE_NIGHT_UNDEFINED;
+    private volatile ColorFilter accentFilter;
+    private int accentColor = -1;
+    private int backdropColor = 0x234c8c;
+    private boolean chibiPalette;
+    private volatile int ornamentType = ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
+    private volatile int cornerRadiusDp;
+    private volatile boolean moduleEnabled = true;
+    private volatile boolean autoBrightnessDim;
+    private volatile boolean muteVolumeDim;
+    private volatile boolean largeTileGlow;
+    private volatile boolean tileLiquidGlass;
+    private volatile boolean sliderLiquidEffect;
+    private final Shader[] sliderGradients = new Shader[2];
+    private final Bitmap[] inactiveSliders = new Bitmap[2];
+    private final Bitmap[] dimmedSliders = new Bitmap[2];
+    private final Bitmap[] ongoingGradients = new Bitmap[2];
+    private final Bitmap[] ongoingSnowflakes = new Bitmap[2];
+    private final WeakHashMap<View, ViewOutlineProvider> originalOutlines = new WeakHashMap<>();
+    private final WeakHashMap<View, TileGlowDrawable> tileGlows = new WeakHashMap<>();
+
+    synchronized void setCornerRadiusDp(int radiusDp) {
+        int clamped = Math.max(0, Math.min(ThemePreferences.QS_CORNER_MAX, radiusDp));
+        if (cornerRadiusDp == clamped) {
+            return;
+        }
+        cornerRadiusDp = clamped;
+        tileImages.clear();
+        reshapedImages.clear();
+        inactiveSliders[0] = null;
+        inactiveSliders[1] = null;
+        dimmedSliders[0] = null;
+        dimmedSliders[1] = null;
+        ongoingGradients[0] = null;
+        ongoingGradients[1] = null;
+        ongoingSnowflakes[0] = null;
+        ongoingSnowflakes[1] = null;
+    }
+
+    int cornerRadiusDp() {
+        return cornerRadiusDp;
+    }
+
+    void setAutoBrightnessDim(boolean enabled) {
+        autoBrightnessDim = enabled;
+    }
+
+    boolean autoBrightnessDim() {
+        return autoBrightnessDim;
+    }
+
+    void setMuteVolumeDim(boolean enabled) {
+        muteVolumeDim = enabled;
+    }
+
+    boolean muteVolumeDim() {
+        return muteVolumeDim;
+    }
+
+    void setModuleEnabled(boolean enabled) {
+        moduleEnabled = enabled;
+    }
+
+    void setLargeTileGlow(boolean enabled) {
+        largeTileGlow = enabled;
+    }
+
+    boolean largeTileGlow() {
+        return largeTileGlow;
+    }
+
+    void setTileLiquidGlass(boolean enabled) {
+        tileLiquidGlass = enabled;
+    }
+
+    boolean tileLiquidGlass() {
+        return tileLiquidGlass;
+    }
+
+    void setSliderLiquidEffect(boolean enabled) {
+        sliderLiquidEffect = enabled;
+    }
+
+    boolean sliderLiquidEffect() {
+        return moduleEnabled && sliderLiquidEffect;
+    }
+
+    void syncTileLiquidGlass(View target, boolean show, float cornerRadiusPx,
+            LockWallpaper follow, boolean stockTile) {
+        syncTileLiquidGlass(target, show, cornerRadiusPx, follow, stockTile, 0f);
+    }
+
+    void syncTileLiquidGlass(View target, boolean show, float cornerRadiusPx,
+            LockWallpaper follow, boolean stockTile, float insetRatio) {
+        if (target == null) {
+            return;
+        }
+        Drawable current = target.getBackground();
+        boolean visible = moduleEnabled && show && tileLiquidGlass;
+        if (!visible) {
+            if (current instanceof TileLiquidGlassDrawable wrapped) {
+                Drawable inner = wrapped.getDrawable();
+                target.setBackground(inner);
+                target.invalidate();
+            }
+            return;
+        }
+        if (current instanceof TileLiquidGlassDrawable wrapped) {
+            wrapped.configure(cornerRadiusPx, systemNight(target.getResources()), follow, insetRatio);
+            target.invalidate();
+            return;
+        }
+        TileLiquidGlassDrawable wrapped = new TileLiquidGlassDrawable(target, current);
+        wrapped.configure(cornerRadiusPx, systemNight(target.getResources()), follow, insetRatio);
+        target.setBackground(wrapped);
+        target.invalidate();
+    }
+
+    void syncTileGlow(View target, boolean show, float cornerRadiusPx) {
+        if (target == null) {
+            return;
+        }
+        TileGlowDrawable glow = tileGlows.get(target);
+        boolean visible = moduleEnabled && show && largeTileGlow && target.isAttachedToWindow();
+        if (!visible) {
+            if (glow != null) {
+                glow.setVisible(false, false);
+                target.invalidate();
+            }
+            return;
+        }
+        if (glow == null) {
+            glow = new TileGlowDrawable(target);
+            target.getOverlay().add(glow);
+            tileGlows.put(target, glow);
+        }
+        glow.configure(cornerRadiusPx, dark(target.getResources()));
+        glow.setVisible(true, false);
+        target.invalidate();
+    }
+
+    void applyCornerOutline(View view) {
+        if (view == null) {
+            return;
+        }
+        int radius = cornerRadiusDp;
+        if (!moduleEnabled || radius <= 0) {
+            ViewOutlineProvider prior = originalOutlines.remove(view);
+            if (prior != null) {
+                view.setOutlineProvider(prior);
+                view.invalidateOutline();
+            }
+            return;
+        }
+        if (!originalOutlines.containsKey(view)) {
+            originalOutlines.put(view, view.getOutlineProvider());
+        }
+        float density = view.getResources().getDisplayMetrics().density;
+        float radiusPx = radius * density;
+        view.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View target, Outline outline) {
+                int w = target.getWidth();
+                int h = target.getHeight();
+                if (w > 0 && h > 0) {
+                    float r = Math.min(radiusPx, Math.min(w, h) * 0.5f);
+                    outline.setRoundRect(0, 0, w, h, r);
+                }
+            }
+        });
+        view.setClipToOutline(true);
+        view.invalidateOutline();
+    }
+
+    synchronized void setColors(int accent, int backdrop, boolean chibi) {
+        setColors(accent, backdrop, chibi, ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE);
+    }
+
+    synchronized void setColors(int accent, int backdrop, boolean chibi, int ornament) {
+        if (accentColor == accent && backdropColor == backdrop
+                && chibiPalette == chibi && ornamentType == ornament) {
+            return;
+        }
+        boolean ornamentChanged = ornamentType != ornament;
+        accentColor = accent;
+        backdropColor = backdrop;
+        chibiPalette = chibi;
+        ornamentType = ornament;
+        accentFilter = accent < 0 ? null : ThemeColors.layerPaint(accent).getColorFilter();
+        tileImages.clear();
+        if (ornamentChanged) {
+            reshapedImages.clear();
+        }
+        sliderGradients[0] = null;
+        sliderGradients[1] = null;
+        inactiveSliders[0] = null;
+        inactiveSliders[1] = null;
+        dimmedSliders[0] = null;
+        dimmedSliders[1] = null;
+        ongoingGradients[0] = null;
+        ongoingGradients[1] = null;
+        ongoingSnowflakes[0] = null;
+        ongoingSnowflakes[1] = null;
+    }
+
+    int accentColor() {
+        return accentColor;
+    }
+
+    void setFollowNightMode(boolean enabled) {
+        followNightMode = enabled;
+    }
+
+    boolean dark(Resources resources) {
+        return moduleEnabled && followsSystem() && currentNight(resources);
+    }
+
+    boolean followsSystem() {
+        return followNightMode && isApplied();
+    }
+
+    boolean updateNightMode(int mode) {
+        if ((mode != Configuration.UI_MODE_NIGHT_YES && mode != Configuration.UI_MODE_NIGHT_NO)
+                || mode == nightMode) {
+            return false;
+        }
+        nightMode = mode;
+        return true;
+    }
+
+    boolean currentNight(Resources resources) {
+        int mode = nightMode;
+        return mode == Configuration.UI_MODE_NIGHT_UNDEFINED
+                ? systemNight(resources) : mode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    static boolean systemNight(Resources resources) {
+        int mode = Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return mode == Configuration.UI_MODE_NIGHT_YES
+                || (mode == Configuration.UI_MODE_NIGHT_UNDEFINED
+                    && resources.getConfiguration().isNightModeActive());
+    }
+
+    synchronized boolean isApplied() {
+        checkTheme();
+        return applied;
+    }
+
+    synchronized boolean needsManagedTiles(Resources resources) {
+        return moduleEnabled && isApplied()
+                && (dark(resources) || accentColor >= 0
+                        || ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE);
+    }
+
+    synchronized Bitmap image(String name, boolean night) {
+        checkTheme();
+        if (!applied) {
+            return null;
+        }
+        String key = (night ? NIGHT : DAY) + name;
+        if (images.containsKey(key)) {
+            return images.get(key);
+        }
+        Bitmap bitmap = null;
+        try (ZipFile archive = new ZipFile(THEME)) {
+            bitmap = night ? decode(archive, NIGHT + name + ".png") : null;
+            if (bitmap == null) {
+                bitmap = decode(archive, DAY + name + ".png");
+                if (bitmap != null && night) {
+                    bitmap = dimmed(bitmap);
+                }
+            }
+        } catch (IOException | RuntimeException unavailable) {
+            return null;
+        }
+        images.put(key, bitmap);
+        return bitmap;
+    }
+
+    synchronized BitmapDrawable drawable(Resources resources, String name, boolean night) {
+        if (chibiPalette || ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+            return tileDrawable(resources, name, night);
+        }
+        Bitmap bitmap = image(name, night);
+        if (bitmap == null) {
+            return null;
+        }
+        BitmapDrawable drawable = new BitmapDrawable(resources, bitmap);
+        drawable.setColorFilter(accentFilter);
+        return drawable;
+    }
+
+    synchronized BitmapDrawable tileDrawable(Resources resources, String name, boolean night) {
+        Bitmap tile = tileBitmap(name, night);
+        return tile == null ? null : new BitmapDrawable(resources, tile);
+    }
+
+    synchronized BitmapDrawable reshapedNativeDrawable(Resources resources, String name, boolean night) {
+        Bitmap reshaped = reshapedNativeBitmap(name, night);
+        return reshaped == null ? null : new BitmapDrawable(resources, reshaped);
+    }
+
+    synchronized Bitmap reshapedNativeBitmap(String name, boolean night) {
+        Bitmap source = image(name, night);
+        if (source == null) {
+            return null;
+        }
+        int unifiedDp = cornerRadiusDp;
+        int ornament = ornamentType;
+        if (unifiedDp <= 0 && ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+            return source;
+        }
+        Bitmap reshaped = reshapedImages.get(source);
+        if (reshaped == null) {
+            if (ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                reshaped = reshapeNativeTile(source, unifiedDp);
+            } else if (unifiedDp <= 0) {
+                reshaped = ThemeGradientOrnaments.replaceOnTileBitmap(source, ornament);
+            } else {
+                // Always detect & strip snowflakes on the raw unmangled source FIRST so
+                // reshapeNativeTile never hollows or fuses snowflakes into the corner halo,
+                // then stamp crisp vector ornaments onto the reshaped tile.
+                ThemeGradientOrnaments.StrippedTile stripped = ThemeGradientOrnaments.stripTileSnowflakes(source);
+                if (stripped != null) {
+                    Bitmap base = reshapeNativeTile(stripped.cleanBitmap, unifiedDp);
+                    reshaped = ThemeGradientOrnaments.stampSpotsOnTile(
+                            base, stripped.spots, stripped.origWidth, stripped.origHeight, ornament, 1f);
+                } else {
+                    reshaped = reshapeNativeTile(source, unifiedDp);
+                }
+            }
+            reshapedImages.put(source, reshaped);
+        }
+        return reshaped;
+    }
+
+    synchronized BitmapDrawable inactiveSliderDrawable(Resources resources, boolean night) {
+        int preset = night ? 1 : 0;
+        Bitmap cached = inactiveSliders[preset];
+        if (cached == null) {
+            cached = tileBitmap(SLIDER, night);
+            inactiveSliders[preset] = cached;
+        }
+        return cached == null ? null : new BitmapDrawable(resources, cached);
+    }
+
+    synchronized Bitmap dimmedSliderBitmap(boolean night) {
+        int preset = night ? 1 : 0;
+        Bitmap cached = dimmedSliders[preset];
+        if (cached == null) {
+            Bitmap raw = image(SLIDER, night);
+            if (raw != null) {
+                Bitmap reshaped;
+                if (ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                    ThemeGradientOrnaments.StrippedTile stripped = ThemeGradientOrnaments.stripTileSnowflakes(raw);
+                    if (stripped != null) {
+                        Bitmap cleanReshaped = reshapeNativeTile(stripped.cleanBitmap, cornerRadiusDp, 0.36f, true);
+                        reshaped = ThemeGradientOrnaments.stampSpotsOnTile(
+                                cleanReshaped, stripped.spots, stripped.origWidth, stripped.origHeight,
+                                ornamentType, 0.55f);
+                    } else {
+                        reshaped = reshapeNativeTile(raw, cornerRadiusDp, 0.36f, true);
+                    }
+                } else {
+                    reshaped = reshapeNativeTile(raw, cornerRadiusDp, 0.36f, true);
+                }
+                cached = accentColor < 0 ? reshaped : tintNativeTile(reshaped, accentColor);
+                dimmedSliders[preset] = cached;
+            }
+        }
+        return cached;
+    }
+
+    synchronized BitmapDrawable dimmedSliderDrawable(Resources resources, boolean night) {
+        Bitmap dimmed = dimmedSliderBitmap(night);
+        return dimmed == null ? null : new BitmapDrawable(resources, dimmed);
+    }
+
+    synchronized Bitmap tileBitmap(String name, boolean night) {
+        Bitmap base = reshapedNativeBitmap(name, night);
+        if (base == null) {
+            return null;
+        }
+        if (accentColor < 0) {
+            return base;
+        }
+        Bitmap tile = tileImages.get(base);
+        if (tile == null) {
+            tile = tintNativeTile(base, accentColor);
+            tileImages.put(base, tile);
+        }
+        return tile;
+    }
+
+    synchronized Bitmap ongoingGradientBitmap(boolean night) {
+        ensureOngoingLayers(night);
+        return ongoingGradients[night ? 1 : 0];
+    }
+
+    synchronized Bitmap ongoingSnowflakeBitmap(boolean night) {
+        ensureOngoingLayers(night);
+        return ongoingSnowflakes[night ? 1 : 0];
+    }
+
+    private void ensureOngoingLayers(boolean night) {
+        int preset = night ? 1 : 0;
+        if (ongoingGradients[preset] != null) {
+            return;
+        }
+        Bitmap raw = image("status_bar_qs_highlighttile_bg_active", night);
+        if (raw == null) {
+            raw = image("status_bar_qs_tile_bg_active", night);
+        }
+        if (raw == null) {
+            return;
+        }
+        Bitmap fullGradient = reshapeNativeTile(raw, -1, 1f, true, false, true, false);
+        Bitmap fullSnow = ornamentType == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE
+                ? reshapeNativeTile(raw, -1, 1f, true, false, false, true)
+                : null;
+        int width = fullGradient.getWidth();
+        int height = fullGradient.getHeight();
+        Bitmap croppedGradient = fullGradient;
+        Bitmap croppedSnow = fullSnow;
+        int cropMinX = 0;
+        int cropMinY = 0;
+        int cropW = width;
+        int cropH = height;
+        if (width >= 8 && height >= 8) {
+            int[] pixels = new int[width * height];
+            fullGradient.getPixels(pixels, 0, width, 0, 0, width, height);
+            int minX = width;
+            int minY = height;
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; y < height; y++) {
+                int row = y * width;
+                for (int x = 0; x < width; x++) {
+                    if (Color.alpha(pixels[row + x]) >= 16) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            if (maxX > minX && maxY > minY) {
+                cropMinX = minX;
+                cropMinY = minY;
+                cropW = maxX - minX + 1;
+                cropH = maxY - minY + 1;
+                croppedGradient = Bitmap.createBitmap(fullGradient, minX, minY, cropW, cropH);
+                croppedGradient.setDensity(fullGradient.getDensity());
+                if (fullSnow != null && fullSnow.getWidth() >= minX + cropW && fullSnow.getHeight() >= minY + cropH) {
+                    croppedSnow = Bitmap.createBitmap(fullSnow, minX, minY, cropW, cropH);
+                    croppedSnow.setDensity(fullSnow.getDensity());
+                }
+            }
+        }
+        ongoingGradients[preset] = accentColor < 0 ? croppedGradient : tintNativeTile(croppedGradient, accentColor);
+        if (ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+            ThemeGradientOrnaments.StrippedTile stripped = ThemeGradientOrnaments.stripTileSnowflakes(raw);
+            Bitmap rendered = stripped != null
+                    ? ThemeGradientOrnaments.renderIsolatedOrnaments(
+                            cropW, cropH, fullGradient.getDensity(), stripped.spots, -cropMinX, -cropMinY, ornamentType)
+                    : null;
+            ongoingSnowflakes[preset] = rendered != null ? rendered : croppedSnow;
+        } else {
+            ongoingSnowflakes[preset] = croppedSnow;
+        }
+    }
+
+    private static Bitmap tintNativeTile(Bitmap source, int accent) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int count = width * height;
+        int[] pixels = new int[count];
+        source.getPixels(pixels, 0, width, 0, 0, width, height);
+
+        float[] accHsl = new float[3];
+        rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
+        boolean ultraPale = ThemeColors.isUltraPalePastel(accent);
+        float accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
+        float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
+        float baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+
+        float[] hsl = new float[3];
+        for (int i = 0; i < count; i++) {
+            int p = pixels[i];
+            int a = Color.alpha(p);
+            if (a == 0) {
+                continue;
+            }
+            int pr = Color.red(p);
+            int pg = Color.green(p);
+            int pb = Color.blue(p);
+            rgbToHsl(pr, pg, pb, hsl);
+            float origH = hsl[0];
+            float origS = hsl[1];
+            float origL = hsl[2];
+            if (origS < 0.06f) {
+                continue;
+            }
+            float highlightKeep = origL > 0.88f
+                    ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
+                    : 1f;
+            float newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
+            float newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
+            int tinted = hslToArgb(a, newH, newS, origL);
+            float adjL = ThemeColors.computeTileLightness(pr, pg, pb, tinted, origL, ultraPale);
+            if (adjL != origL) {
+                tinted = hslToArgb(a, newH, newS, adjL);
+            }
+            pixels[i] = tinted;
+        }
+
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        out.setDensity(source.getDensity());
+        out.setPixels(pixels, 0, width, 0, 0, width, height);
+        return out;
+    }
+
+    private static void rgbToHsl(int rInt, int gInt, int bInt, float[] out) {
+        float r = rInt / 255f;
+        float g = gInt / 255f;
+        float b = bInt / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float l = (max + min) * 0.5f;
+        float d = max - min;
+        if (d < 1e-5f) {
+            out[0] = 0f;
+            out[1] = 0f;
+            out[2] = l;
+            return;
+        }
+        float s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+        float h;
+        if (max == r) {
+            h = ((g - b) / d + (g < b ? 6f : 0f)) * 60f;
+        } else if (max == g) {
+            h = ((b - r) / d + 2f) * 60f;
+        } else {
+            h = ((r - g) / d + 4f) * 60f;
+        }
+        out[0] = h;
+        out[1] = s;
+        out[2] = l;
+    }
+
+    private static int hslToArgb(int alpha, float h, float s, float l) {
+        if (s < 1e-5f) {
+            int v = Math.max(0, Math.min(255, Math.round(l * 255f)));
+            return Color.argb(alpha, v, v, v);
+        }
+        float c = (1f - Math.abs(2f * l - 1f)) * s;
+        float hPrime = (h % 360f) / 60f;
+        float x = c * (1f - Math.abs(hPrime % 2f - 1f));
+        float m = l - c * 0.5f;
+        float r1, g1, b1;
+        if (hPrime < 1f) {
+            r1 = c; g1 = x; b1 = 0f;
+        } else if (hPrime < 2f) {
+            r1 = x; g1 = c; b1 = 0f;
+        } else if (hPrime < 3f) {
+            r1 = 0f; g1 = c; b1 = x;
+        } else if (hPrime < 4f) {
+            r1 = 0f; g1 = x; b1 = c;
+        } else if (hPrime < 5f) {
+            r1 = x; g1 = 0f; b1 = c;
+        } else {
+            r1 = c; g1 = 0f; b1 = x;
+        }
+        int r = Math.max(0, Math.min(255, Math.round((r1 + m) * 255f)));
+        int g = Math.max(0, Math.min(255, Math.round((g1 + m) * 255f)));
+        int b = Math.max(0, Math.min(255, Math.round((b1 + m) * 255f)));
+        return Color.argb(alpha, r, g, b);
+    }
+
+    synchronized Shader sliderTrackGradient(boolean night) {
+        int preset = night ? 1 : 0;
+        Shader gradient = sliderGradients[preset];
+        if (gradient == null) {
+            long colors = sliderColors(night, accentColor);
+            gradient = new LinearGradient(0, 0, 0, 1, (int) (colors >>> 32), (int) colors, Shader.TileMode.CLAMP);
+            sliderGradients[preset] = gradient;
+        }
+        return gradient;
+    }
+
+    static long sliderColors(boolean night, int accentColor) {
+        int top = night ? 0xff5a7cc2 : 0xff8ab8f6;
+        int bottom = night ? 0xff243360 : 0xff425ca8;
+        if (accentColor >= 0) {
+            float[] hsv = new float[3];
+            Color.colorToHSV(accentColor, hsv);
+            float hue = hsv[0];
+            float saturation = hsv[1];
+            float value = hsv[2];
+            hsv[0] = (hue + 348f) % 360f;
+            hsv[1] = saturation * .78f;
+            hsv[2] = night ? Math.min(.78f, Math.max(.50f, value * 1.05f))
+                    : Math.min(.96f, Math.max(.72f, value * 1.25f));
+            top = Color.HSVToColor(hsv);
+            hsv[0] = (hue + 14f) % 360f;
+            hsv[1] = Math.min(1f, saturation * 1.15f);
+            hsv[2] = night ? Math.max(.22f, value * .45f) : Math.max(.32f, value * .62f);
+            bottom = Color.HSVToColor(hsv);
+        }
+        return ((long) top << 32) | (bottom & 0xffffffffL);
+    }
+
+    synchronized Shader ongoingCardGradient(boolean night) {
+        return tileGradient(1, .4f, night, 255);
+    }
+
+    private Bitmap paintTile(Bitmap source, boolean night, boolean unavailable, boolean activeGlow,
+            boolean preserveArt) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        int unifiedDp = cornerRadiusDp;
+        if (unifiedDp > 0) {
+            int count = width * height;
+            int[] src = new int[count];
+            source.getPixels(src, 0, width, 0, 0, width, height);
+            int edgeThreshold = unavailable ? 24 : 72;
+            int minX = width;
+            int minY = height;
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++) {
+                    if (Color.alpha(src[rowOffset + x]) >= edgeThreshold) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (y < minY) minY = y;
+                        if (y > maxY) maxY = y;
+                    }
+                }
+            }
+            RectF contentRect = maxX >= minX && maxY >= minY
+                    ? new RectF(minX, minY, maxX + 1, maxY + 1)
+                    : new RectF(0, 0, width, height);
+            float scale = source.getDensity() > 0 ? source.getDensity() / 160f : 3f;
+            float r = Math.min(unifiedDp * scale, Math.min(contentRect.width(), contentRect.height()) * 0.5f);
+            Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            result.setDensity(source.getDensity());
+            Canvas canvas = new Canvas(result);
+            Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            maskPaint.setColor(Color.WHITE);
+            canvas.drawRoundRect(contentRect, r, r, maskPaint);
+            Paint layerPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            layerPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+            int save = canvas.saveLayer(0, 0, width, height, layerPaint);
+            try {
+                Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                paint.setShader(tileGradient(width, height, night, unavailable ? 82 : 208));
+                canvas.drawRect(contentRect, paint);
+                if (preserveArt) {
+                    paint.setShader(null);
+                    paint.setColorFilter(accentFilter);
+                    paint.setAlpha(chibiPalette ? 106 : 170);
+                    canvas.drawBitmap(source, 0, 0, paint);
+                }
+                if (!unavailable) {
+                    float glowStroke = Math.max(2f, 2.2f * scale);
+                    float blurRadius = Math.max(2f, 3.2f * scale);
+                    RectF glowRect = new RectF(
+                            contentRect.left + glowStroke * 0.35f,
+                            contentRect.top + glowStroke * 0.35f,
+                            contentRect.right - glowStroke * 0.35f,
+                            contentRect.bottom - glowStroke * 0.35f);
+                    float glowR = Math.max(0f, r - glowStroke * 0.35f);
+                    Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    glowPaint.setStyle(Paint.Style.STROKE);
+                    glowPaint.setStrokeWidth(glowStroke);
+                    int glowAlpha = night ? (activeGlow ? 148 : 112) : (activeGlow ? 196 : 148);
+                    glowPaint.setColor(Color.argb(glowAlpha, 255, 255, 255));
+                    glowPaint.setMaskFilter(new BlurMaskFilter(blurRadius, BlurMaskFilter.Blur.NORMAL));
+                    canvas.drawRoundRect(glowRect, glowR, glowR, glowPaint);
+
+                    Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    rimPaint.setStyle(Paint.Style.STROKE);
+                    rimPaint.setStrokeWidth(Math.max(1f, 0.9f * scale));
+                    int rimAlpha = night ? (activeGlow ? 110 : 84) : (activeGlow ? 156 : 116);
+                    rimPaint.setColor(Color.argb(rimAlpha, 255, 255, 255));
+                    canvas.drawRoundRect(glowRect, glowR, glowR, rimPaint);
+                }
+            } finally {
+                canvas.restoreToCount(save);
+            }
+            return result;
+        }
+        int count = width * height;
+        int[] src = new int[count];
+        source.getPixels(src, 0, width, 0, 0, width, height);
+        int edgeThreshold = unavailable ? 24 : 72;
+        int[] mask = new int[count];
+        for (int y = 0; y < height; y++) {
+            int rowOffset = y * width;
+            int left = -1;
+            int right = -1;
+            for (int x = 0; x < width; x++) {
+                if (Color.alpha(src[rowOffset + x]) >= edgeThreshold) {
+                    if (left < 0) {
+                        left = x;
+                    }
+                    right = x;
+                }
+            }
+            int innerLeft = left >= 0 ? left + 2 : width;
+            int innerRight = right >= 0 ? right - 2 : -1;
+            for (int x = 0; x < width; x++) {
+                int idx = rowOffset + x;
+                if (x >= innerLeft && x <= innerRight) {
+                    mask[idx] = 255;
+                } else {
+                    int a = Color.alpha(src[idx]);
+                    mask[idx] = (a * a) / 255;
+                }
+            }
+        }
+        for (int x = 0; x < width; x++) {
+            int top = -1;
+            int bottom = -1;
+            for (int y = 0; y < height; y++) {
+                if (Color.alpha(src[y * width + x]) >= edgeThreshold) {
+                    if (top < 0) {
+                        top = y;
+                    }
+                    bottom = y;
+                }
+            }
+            int innerTop = top >= 0 ? top + 2 : height;
+            int innerBottom = bottom >= 0 ? bottom - 2 : -1;
+            for (int y = 0; y < height; y++) {
+                int idx = y * width + x;
+                int colMask;
+                if (y >= innerTop && y <= innerBottom) {
+                    colMask = 255;
+                } else {
+                    int a = Color.alpha(src[idx]);
+                    colMask = (a * a) / 255;
+                }
+                if (colMask < mask[idx]) {
+                    mask[idx] = colMask;
+                }
+            }
+        }
+        Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        result.setDensity(source.getDensity());
+        Canvas canvas = new Canvas(result);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        paint.setShader(tileGradient(width, height, night, unavailable ? 82 : 208));
+        canvas.drawRect(0, 0, width, height, paint);
+        int[] out = new int[count];
+        result.getPixels(out, 0, width, 0, 0, width, height);
+        for (int i = 0; i < count; i++) {
+            int m = mask[i];
+            if (m == 0) {
+                out[i] = 0;
+            } else if (m < 255) {
+                int a = (Color.alpha(out[i]) * m + 127) / 255;
+                out[i] = (out[i] & 0x00ffffff) | (a << 24);
+            }
+        }
+        result.setPixels(out, 0, width, 0, 0, width, height);
+        paint.setShader(null);
+        paint.setColorFilter(accentFilter);
+        paint.setAlpha(chibiPalette ? 106 : 170);
+        canvas.drawBitmap(source, 0, 0, paint);
+        return result;
+    }
+
+    synchronized Shader tileGradient(float width, float height, boolean night, int opacity) {
+        return tileGradient(0, 0, width, height, night, opacity);
+    }
+
+    synchronized Shader tileGradient(float left, float top, float right, float bottom,
+            boolean night, int opacity) {
+        int theme = accentColor < 0 ? (chibiPalette ? 0x7096d6 : 0x516d99) : accentColor;
+        float brightness = night ? (chibiPalette ? .86f : .72f) : (chibiPalette ? 1f : .90f);
+        return new LinearGradient(left, top, right, bottom,
+                tileTone(theme, brightness, opacity), tileTone(backdropColor, brightness, opacity),
+                Shader.TileMode.CLAMP);
+    }
+
+    private static int tileTone(int rgb, float brightness, int alpha) {
+        return Color.argb(alpha, Math.round(Color.red(rgb) * brightness),
+                Math.round(Color.green(rgb) * brightness), Math.round(Color.blue(rgb) * brightness));
+    }
+
+    private void checkTheme() {
+        long now = SystemClock.uptimeMillis();
+        if (now < nextCheck) {
+            return;
+        }
+        nextCheck = now + 500;
+        long updated = THEME.lastModified();
+        long length = THEME.length();
+        if (updated == modified && length == size) {
+            return;
+        }
+        modified = updated;
+        size = length;
+        images.clear();
+        tileImages.clear();
+        reshapedImages.clear();
+        inactiveSliders[0] = null;
+        inactiveSliders[1] = null;
+        dimmedSliders[0] = null;
+        dimmedSliders[1] = null;
+        ongoingGradients[0] = null;
+        ongoingGradients[1] = null;
+        ongoingSnowflakes[0] = null;
+        ongoingSnowflakes[1] = null;
+        applied = false;
+        if (length == 0) {
+            return;
+        }
+        try (ZipFile archive = new ZipFile(THEME)) {
+            applied = archive.getEntry(DAY + SLIDER + ".png") != null
+                    || archive.getEntry(NIGHT + SLIDER + ".png") != null
+                    || archive.getEntry(DAY + MEDIA_INACTIVE + ".png") != null
+                    || archive.getEntry(NIGHT + MEDIA_INACTIVE + ".png") != null
+                    || archive.getEntry(DAY + "status_bar_qs_tile_bg_inactive.png") != null
+                    || archive.getEntry(NIGHT + "status_bar_qs_tile_bg_inactive.png") != null;
+        } catch (IOException | RuntimeException unavailable) {
+            // SystemUI has its own defaults when a theme is absent or unreadable.
+        }
+    }
+
+    private static Bitmap decode(ZipFile archive, String path) throws IOException {
+        ZipEntry entry = archive.getEntry(path);
+        if (entry == null) {
+            return null;
+        }
+        try (InputStream input = archive.getInputStream(entry)) {
+            Bitmap bitmap = BitmapFactory.decodeStream(input);
+            if (bitmap != null) {
+                bitmap.setDensity(480);
+            }
+            return bitmap;
+        }
+    }
+
+    private static Bitmap reshapeNativeTile(Bitmap source, int unifiedDp) {
+        return reshapeNativeTile(source, unifiedDp, 1f, false, true);
+    }
+
+    private static Bitmap reshapeNativeTile(Bitmap source, int unifiedDp,
+            float interiorAlphaScale, boolean forceRebuild) {
+        return reshapeNativeTile(source, unifiedDp, interiorAlphaScale, forceRebuild, true);
+    }
+
+    private static Bitmap reshapeNativeTile(Bitmap source, int unifiedDp,
+            float interiorAlphaScale, boolean forceRebuild, boolean includeHalo) {
+        return reshapeNativeTile(source, unifiedDp, interiorAlphaScale, forceRebuild, includeHalo, true, true);
+    }
+
+    private static Bitmap reshapeNativeTile(Bitmap source, int unifiedDp,
+            float interiorAlphaScale, boolean forceRebuild, boolean includeHalo,
+            boolean includeGradient, boolean includeDetails) {
+        Bitmap working = source;
+        int origW = source.getWidth();
+        int origH = source.getHeight();
+        int minSide = Math.min(origW, origH);
+        if (minSide > 0 && minSide < 120) {
+            float factor = 186f / minSide;
+            int scaledW = Math.max(1, Math.round(origW * factor));
+            int scaledH = Math.max(1, Math.round(origH * factor));
+            working = Bitmap.createScaledBitmap(source, scaledW, scaledH, true);
+            working.setDensity(source.getDensity() > 0 ? source.getDensity() : 480);
+        }
+        int width = working.getWidth();
+        int height = working.getHeight();
+        int count = width * height;
+        int[] src = new int[count];
+        working.getPixels(src, 0, width, 0, 0, width, height);
+        int maxAlpha = 0;
+        for (int i = 0; i < count; i++) {
+            int a = Color.alpha(src[i]);
+            if (a > maxAlpha) {
+                maxAlpha = a;
+            }
+        }
+        if (maxAlpha < 16) {
+            return source;
+        }
+        int edgeThreshold = Math.max(16, Math.min(72, maxAlpha / 2));
+        int minX = width;
+        int minY = height;
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < height; y++) {
+            int rowOffset = y * width;
+            for (int x = 0; x < width; x++) {
+                if (Color.alpha(src[rowOffset + x]) >= edgeThreshold) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        if (maxX <= minX || maxY <= minY) {
+            return source;
+        }
+        RectF contentRect = new RectF(minX, minY, maxX + 1, maxY + 1);
+        float cx = contentRect.centerX();
+        float cy = contentRect.centerY();
+        float hw = contentRect.width() * 0.5f;
+        float hh = contentRect.height() * 0.5f;
+        float minHalf = Math.min(hw, hh);
+        float scale = working.getDensity() > 0 ? working.getDensity() / 160f : 3f;
+        float radiusScale = (origW == 168 && origH == 168) ? scale * (168f / 186f) : scale;
+        float targetRadius = unifiedDp < 0 ? 0f
+                : (unifiedDp > 0 ? Math.min(unifiedDp * radiusScale, minHalf) : minHalf);
+
+        final int angles = 360;
+        float[] rawRadius = new float[angles];
+        float maxScan = (float) Math.hypot(hw, hh) + 2f;
+        for (int i = 0; i < angles; i++) {
+            double theta = (i * (2.0 * Math.PI)) / angles;
+            float ux = (float) Math.cos(theta);
+            float uy = (float) Math.sin(theta);
+            float found = minHalf;
+            for (float d = maxScan; d >= 0f; d -= 1f) {
+                float sx = cx + ux * d;
+                float sy = cy + uy * d;
+                if (sampleAlpha(src, width, height, sx, sy) >= edgeThreshold) {
+                    found = d;
+                    break;
+                }
+            }
+            rawRadius[i] = Math.max(1f, found);
+        }
+        float[] srcRadius = new float[angles];
+        float maxDiff = 0f;
+        for (int i = 0; i < angles; i++) {
+            srcRadius[i] = (rawRadius[(i - 2 + angles) % angles]
+                    + 2f * rawRadius[(i - 1 + angles) % angles]
+                    + 4f * rawRadius[i]
+                    + 2f * rawRadius[(i + 1) % angles]
+                    + rawRadius[(i + 2) % angles]) * 0.1f;
+            double theta = (i * (2.0 * Math.PI)) / angles;
+            float dDst = roundRectRadius((float) Math.cos(theta), (float) Math.sin(theta), hw, hh, targetRadius);
+            float diff = Math.abs(srcRadius[i] - dDst);
+            if (diff > maxDiff) {
+                maxDiff = diff;
+            }
+        }
+        if (!forceRebuild && working == source && maxDiff <= Math.max(3.5f, minHalf * 0.05f)) {
+            return source;
+        }
+
+        int centerAlpha = Color.alpha(src[Math.min(height - 1, Math.max(0, Math.round(cy))) * width
+                + Math.min(width - 1, Math.max(0, Math.round(cx)))]);
+        float pxScale = radiusScale / 3f;
+        float rimW = Math.max(1.8f, 2.6f * pxScale);
+        float haloDepth = Math.max(10f, 22f * pxScale);
+        int[] out = new int[count];
+
+        if (centerAlpha < 24) {
+            // Hollow pearlescent ring (inactive small tiles & device cards): exact native ice-white halo.
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                float py = y + 0.5f - cy;
+                for (int x = 0; x < width; x++) {
+                    float px = x + 0.5f - cx;
+                    float sdf = roundRectSdf(px, py, hw, hh, targetRadius);
+                    if (sdf >= 0.5f) {
+                        continue;
+                    }
+                    float inward = -sdf;
+                    float aa = Math.max(0f, Math.min(1f, inward + 0.5f));
+                    if (inward > haloDepth) {
+                        continue;
+                    }
+                    float haloA = nativeHaloAlpha(inward, rimW, haloDepth, 216f, 208f);
+                    int r = inward <= rimW ? 252 : 235;
+                    int g = inward <= rimW ? 254 : 243;
+                    int b = 255;
+                    int a = Math.min(255, Math.max(0, Math.round(haloA * aa)));
+                    if (a > 0) {
+                        out[rowOffset + x] = Color.argb(a, r, g, b);
+                    }
+                }
+            }
+        } else {
+            // Estimate original corner radius from the 4 diagonals of srcRadius so we get the exact
+            // Euclidean distance inward from the old circle/pill boundary (no angular distortion).
+            float diagSum = 0f;
+            int[] diagAngles = {45, 135, 225, 315};
+            for (int deg : diagAngles) {
+                diagSum += srcRadius[(deg * angles) / 360];
+            }
+            float avgDiagR = diagSum * 0.25f;
+            float boxDiag = (float) Math.hypot(hw, hh);
+            float srcCornerR = Math.max(0f, Math.min(minHalf, (boxDiag - avgDiagR) / 0.41421356f));
+
+            // Detect whether this native theme PNG has a bright white inner halo along its rim.
+            int rimSamples = 0;
+            long rimR = 0, rimG = 0, rimB = 0, rimA = 0;
+            int[][] probePts = {
+                    {Math.round(cx), Math.min(height - 1, minY + 2)},
+                    {Math.round(cx), Math.max(0, maxY - 2)},
+                    {Math.min(width - 1, minX + 2), Math.round(cy)},
+                    {Math.max(0, maxX - 2), Math.round(cy)}
+            };
+            for (int[] pt : probePts) {
+                int p = src[pt[1] * width + pt[0]];
+                if (Color.alpha(p) >= 120) {
+                    rimA += Color.alpha(p);
+                    rimR += Color.red(p);
+                    rimG += Color.green(p);
+                    rimB += Color.blue(p);
+                    rimSamples++;
+                }
+            }
+            boolean hasWhiteHalo = rimSamples > 0
+                    && Math.min(rimR / rimSamples, Math.min(rimG / rimSamples, rimB / rimSamples)) >= 200;
+
+            // Sample vibrant interior colors strictly away from the old white inner halo (inwardOld >= haloDepth)
+            // so the pink-purple-cyan native gradient stays 100% vivid and never washed out.
+            int cTL = sampleInteriorQuadrant(src, width, height, contentRect, cx, cy, hw, hh, srcCornerR, haloDepth, 0.08f, 0.50f, 0.08f, 0.50f);
+            int cTR = sampleInteriorQuadrant(src, width, height, contentRect, cx, cy, hw, hh, srcCornerR, haloDepth, 0.50f, 0.92f, 0.08f, 0.50f);
+            int cBL = sampleInteriorQuadrant(src, width, height, contentRect, cx, cy, hw, hh, srcCornerR, haloDepth, 0.08f, 0.50f, 0.50f, 0.92f);
+            int cBR = sampleInteriorQuadrant(src, width, height, contentRect, cx, cy, hw, hh, srcCornerR, haloDepth, 0.50f, 0.92f, 0.50f, 0.92f);
+
+            // Extract high-frequency white artwork (snowflakes & glossy ice reflections) via normalized
+            // interior box-blur high-pass filter. Because the old circular/pill white halo is smooth
+            // (low-frequency), lum - blurLum is ~0 on the old halo (0% inner ring/arc!), while crisp
+            // snowflakes and glossy sheen stand out strongly and transfer cleanly onto the reshaped tile.
+            float[] lum = new float[count];
+            boolean[] valid = new boolean[count];
+            float detailMinInward = 4.0f * pxScale;
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                float py = y + 0.5f - cy;
+                for (int x = 0; x < width; x++) {
+                    float px = x + 0.5f - cx;
+                    float inOld = -roundRectSdf(px, py, hw, hh, srcCornerR);
+                    if (inOld >= detailMinInward) {
+                        int sp = src[rowOffset + x];
+                        if (Color.alpha(sp) >= 80) {
+                            valid[rowOffset + x] = true;
+                            lum[rowOffset + x] = 0.299f * Color.red(sp)
+                                    + 0.587f * Color.green(sp)
+                                    + 0.114f * Color.blue(sp);
+                        }
+                    }
+                }
+            }
+            int blurR = Math.max(6, Math.round(11f * pxScale));
+            float[] blurH = new float[count];
+            float[] weightH = new float[count];
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++) {
+                    if (!valid[rowOffset + x]) {
+                        continue;
+                    }
+                    float sum = 0f;
+                    int cnt = 0;
+                    int x0 = Math.max(0, x - blurR);
+                    int x1 = Math.min(width - 1, x + blurR);
+                    for (int k = x0; k <= x1; k++) {
+                        if (valid[rowOffset + k]) {
+                            sum += lum[rowOffset + k];
+                            cnt++;
+                        }
+                    }
+                    blurH[rowOffset + x] = sum;
+                    weightH[rowOffset + x] = cnt;
+                }
+            }
+            float[] blurLum = new float[count];
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                for (int x = 0; x < width; x++) {
+                    if (!valid[rowOffset + x]) {
+                        continue;
+                    }
+                    float sum = 0f;
+                    float cnt = 0f;
+                    int y0 = Math.max(0, y - blurR);
+                    int y1 = Math.min(height - 1, y + blurR);
+                    for (int k = y0; k <= y1; k++) {
+                        int idx = k * width + x;
+                        if (weightH[idx] > 0f) {
+                            sum += blurH[idx];
+                            cnt += weightH[idx];
+                        }
+                    }
+                    blurLum[rowOffset + x] = cnt > 0f ? (sum / cnt) : lum[rowOffset + x];
+                }
+            }
+
+            float invW = 1f / Math.max(1f, contentRect.width());
+            float invH = 1f / Math.max(1f, contentRect.height());
+            int aTL = Color.alpha(cTL), rTL = Color.red(cTL), gTL = Color.green(cTL), bTL = Color.blue(cTL);
+            int aTR = Color.alpha(cTR), rTR = Color.red(cTR), gTR = Color.green(cTR), bTR = Color.blue(cTR);
+            int aBL = Color.alpha(cBL), rBL = Color.red(cBL), gBL = Color.green(cBL), bBL = Color.blue(cBL);
+            int aBR = Color.alpha(cBR), rBR = Color.red(cBR), gBR = Color.green(cBR), bBR = Color.blue(cBR);
+
+            for (int y = 0; y < height; y++) {
+                int rowOffset = y * width;
+                float py = y + 0.5f - cy;
+                float v = Math.max(0f, Math.min(1f, (y - contentRect.top) * invH));
+                float iv = 1f - v;
+                for (int x = 0; x < width; x++) {
+                    float px = x + 0.5f - cx;
+                    float sdfNew = roundRectSdf(px, py, hw, hh, targetRadius);
+                    if (sdfNew >= 0.5f) {
+                        continue;
+                    }
+                    float inwardNew = -sdfNew;
+                    float aa = Math.max(0f, Math.min(1f, inwardNew + 0.5f));
+                    float inwardOld = -roundRectSdf(px, py, hw, hh, srcCornerR);
+
+                    float baseA = 0f;
+                    float baseR = 0f;
+                    float baseG = 0f;
+                    float baseB = 0f;
+                    if (includeGradient) {
+                        float u = Math.max(0f, Math.min(1f, (x - contentRect.left) * invW));
+                        float iu = 1f - u;
+                        float wTL = iu * iv, wTR = u * iv, wBL = iu * v, wBR = u * v;
+                        baseA = (wTL * aTL + wTR * aTR + wBL * aBL + wBR * aBR) * interiorAlphaScale;
+                        baseR = wTL * rTL + wTR * rTR + wBL * rBL + wBR * rBR;
+                        baseG = wTL * gTL + wTR * gTR + wBL * gBL + wBR * gBR;
+                        baseB = wTL * bTL + wTR * bTR + wBL * bBL + wBR * bBR;
+                    }
+
+                    // Layer 2: Composite crisp snowflakes & glossy ice reflections (zero old circular halo).
+                    int idx = rowOffset + x;
+                    if (includeDetails && valid[idx]) {
+                        float excess = lum[idx] - blurLum[idx];
+                        if (excess > 7f && lum[idx] > 185f) {
+                            float fade = smoothstep(detailMinInward, detailMinInward + 4.5f * pxScale, inwardOld);
+                            float da = Math.min(1f, (excess - 7f) / 42f) * fade;
+                            if (da > 0.01f) {
+                                float ba = baseA / 255f;
+                                float outA = da + ba * (1f - da);
+                                if (outA > 1e-4f) {
+                                    baseR = (255f * da + baseR * ba * (1f - da)) / outA;
+                                    baseG = (255f * da + baseG * ba * (1f - da)) / outA;
+                                    baseB = (255f * da + baseB * ba * (1f - da)) / outA;
+                                    baseA = outA * 255f;
+                                }
+                            }
+                        }
+                    }
+
+                    // Layer 3: Composite one unified, continuous native pearlescent halo along the new round-rect perimeter.
+                    if (includeHalo && hasWhiteHalo && inwardNew <= haloDepth) {
+                        float newHa = nativeHaloAlpha(inwardNew, rimW, haloDepth, 224f, 198f) / 255f;
+                        if (newHa > 0.002f) {
+                            float hr = inwardNew <= rimW ? 244f : 236f;
+                            float hg = inwardNew <= rimW ? 248f : 244f;
+                            float hb = 255f;
+                            float ba = baseA / 255f;
+                            float outA = newHa + ba * (1f - newHa);
+                            if (outA > 1e-4f) {
+                                baseR = (hr * newHa + baseR * ba * (1f - newHa)) / outA;
+                                baseG = (hg * newHa + baseG * ba * (1f - newHa)) / outA;
+                                baseB = (hb * newHa + baseB * ba * (1f - newHa)) / outA;
+                                baseA = outA * 255f;
+                            }
+                        }
+                    }
+
+                    int ia = Math.min(255, Math.max(0, Math.round(baseA * aa)));
+                    if (ia > 0) {
+                        out[idx] = Color.argb(
+                                ia,
+                                Math.min(255, Math.max(0, Math.round(baseR))),
+                                Math.min(255, Math.max(0, Math.round(baseG))),
+                                Math.min(255, Math.max(0, Math.round(baseB))));
+                    }
+                }
+            }
+            if (includeDetails && !includeGradient && !includeHalo) {
+                stripGlassOverlayComponents(out, width, height, cx, cy, hw, hh, srcCornerR, pxScale);
+            }
+        }
+
+        Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        result.setDensity(working.getDensity());
+        result.setPixels(out, 0, width, 0, 0, width, height);
+        return result;
+    }
+
+    private static void stripGlassOverlayComponents(int[] out, int width, int height,
+            float cx, float cy, float hw, float hh, float srcCornerR, float pxScale) {
+        int count = width * height;
+        boolean[] visited = new boolean[count];
+        int[] queue = new int[count];
+        int[] comp = new int[count];
+        float minSide = Math.min(hw, hh) * 2f;
+        float maxSpan = minSide * 0.35f;
+        float minEdgeDist = 6.5f * pxScale;
+        float minInteriorDepth = 24f * pxScale;
+        for (int start = 0; start < count; start++) {
+            if (visited[start] || Color.alpha(out[start]) == 0) {
+                continue;
+            }
+            int qHead = 0;
+            int qTail = 0;
+            int compSize = 0;
+            visited[start] = true;
+            queue[qTail++] = start;
+            int minX = width;
+            int maxX = -1;
+            int minY = height;
+            int maxY = -1;
+            float minInward = Float.MAX_VALUE;
+            float maxInward = 0f;
+            while (qHead < qTail) {
+                int idx = queue[qHead++];
+                comp[compSize++] = idx;
+                int x = idx % width;
+                int y = idx / width;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+                float inward = -roundRectSdf(x + 0.5f - cx, y + 0.5f - cy, hw, hh, srcCornerR);
+                if (inward < minInward) minInward = inward;
+                if (inward > maxInward) maxInward = inward;
+                int y0 = Math.max(0, y - 1);
+                int y1 = Math.min(height - 1, y + 1);
+                int x0 = Math.max(0, x - 1);
+                int x1 = Math.min(width - 1, x + 1);
+                for (int ny = y0; ny <= y1; ny++) {
+                    int nRow = ny * width;
+                    for (int nx = x0; nx <= x1; nx++) {
+                        int nIdx = nRow + nx;
+                        if (!visited[nIdx] && Color.alpha(out[nIdx]) != 0) {
+                            visited[nIdx] = true;
+                            queue[qTail++] = nIdx;
+                        }
+                    }
+                }
+            }
+            int cw = maxX - minX + 1;
+            int ch = maxY - minY + 1;
+            float aspect = Math.max(cw, ch) / (float) Math.max(1, Math.min(cw, ch));
+            boolean keep = compSize >= 24
+                    && minInward >= minEdgeDist
+                    && maxInward >= minInteriorDepth
+                    && cw <= maxSpan
+                    && ch <= maxSpan
+                    && aspect <= 2.0f;
+            if (!keep) {
+                for (int i = 0; i < compSize; i++) {
+                    out[comp[i]] = 0;
+                }
+            }
+        }
+    }
+
+    private static float nativeHaloAlpha(float inward, float rimW, float haloDepth, float peakRim, float peakInner) {
+        if (inward <= 0f || inward >= haloDepth) {
+            return 0f;
+        }
+        if (inward <= rimW) {
+            return peakRim;
+        }
+        float t = (inward - rimW) / Math.max(1f, haloDepth - rimW);
+        return peakInner * (float) Math.pow(Math.max(0f, 1f - t), 1.65);
+    }
+
+    private static float smoothstep(float edge0, float edge1, float x) {
+        float t = Math.max(0f, Math.min(1f, (x - edge0) / Math.max(1e-4f, edge1 - edge0)));
+        return t * t * (3f - 2f * t);
+    }
+
+    private static float roundRectSdf(float px, float py, float hw, float hh, float r) {
+        float qx = Math.abs(px) - (hw - r);
+        float qy = Math.abs(py) - (hh - r);
+        float ox = Math.max(qx, 0f);
+        float oy = Math.max(qy, 0f);
+        return (float) Math.hypot(ox, oy) + Math.min(Math.max(qx, qy), 0f) - r;
+    }
+
+    private static int sampleInteriorQuadrant(int[] src, int width, int height, RectF rect,
+            float cx, float cy, float hw, float hh, float srcCornerR, float minInward,
+            float u0, float u1, float v0, float v1) {
+        int x0 = Math.max(0, Math.min(width - 1, Math.round(rect.left + rect.width() * u0)));
+        int x1 = Math.max(x0 + 1, Math.min(width, Math.round(rect.left + rect.width() * u1)));
+        int y0 = Math.max(0, Math.min(height - 1, Math.round(rect.top + rect.height() * v0)));
+        int y1 = Math.max(y0 + 1, Math.min(height, Math.round(rect.top + rect.height() * v1)));
+        int stepX = Math.max(1, (x1 - x0) / 16);
+        int stepY = Math.max(1, (y1 - y0) / 16);
+        long sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+        int n = 0;
+        for (int y = y0; y < y1; y += stepY) {
+            int row = y * width;
+            float py = y + 0.5f - cy;
+            for (int x = x0; x < x1; x += stepX) {
+                float px = x + 0.5f - cx;
+                if (-roundRectSdf(px, py, hw, hh, srcCornerR) < minInward) {
+                    continue;
+                }
+                int p = src[row + x];
+                int a = Color.alpha(p);
+                if (a < 40) {
+                    continue;
+                }
+                int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+                if (r > 235 && g > 235 && b > 235) {
+                    continue;
+                }
+                sumA += a;
+                sumR += r;
+                sumG += g;
+                sumB += b;
+                n++;
+            }
+        }
+        if (n == 0) {
+            return sampleQuadrantColor(src, width, height, rect, u0, u1, v0, v1);
+        }
+        return Color.argb((int) (sumA / n), (int) (sumR / n), (int) (sumG / n), (int) (sumB / n));
+    }
+
+    private static int sampleQuadrantColor(int[] src, int width, int height, RectF rect,
+            float u0, float u1, float v0, float v1) {
+        int x0 = Math.max(0, Math.min(width - 1, Math.round(rect.left + rect.width() * u0)));
+        int x1 = Math.max(x0 + 1, Math.min(width, Math.round(rect.left + rect.width() * u1)));
+        int y0 = Math.max(0, Math.min(height - 1, Math.round(rect.top + rect.height() * v0)));
+        int y1 = Math.max(y0 + 1, Math.min(height, Math.round(rect.top + rect.height() * v1)));
+        int stepX = Math.max(1, (x1 - x0) / 16);
+        int stepY = Math.max(1, (y1 - y0) / 16);
+        long sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+        int n = 0;
+        for (int y = y0; y < y1; y += stepY) {
+            int row = y * width;
+            for (int x = x0; x < x1; x += stepX) {
+                int p = src[row + x];
+                int a = Color.alpha(p);
+                if (a < 24) {
+                    continue;
+                }
+                int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+                // Exclude bright white snowflake highlights from the base gradient sample.
+                if (r > 238 && g > 238 && b > 238) {
+                    continue;
+                }
+                sumA += a;
+                sumR += r;
+                sumG += g;
+                sumB += b;
+                n++;
+            }
+        }
+        if (n == 0) {
+            int cx = Math.min(width - 1, Math.max(0, Math.round(rect.centerX())));
+            int cy = Math.min(height - 1, Math.max(0, Math.round(rect.centerY())));
+            return src[cy * width + cx];
+        }
+        return Color.argb((int) (sumA / n), (int) (sumR / n), (int) (sumG / n), (int) (sumB / n));
+    }
+
+    private static float roundRectRadius(float ux, float uy, float hw, float hh, float r) {
+        float ax = Math.abs(ux);
+        float ay = Math.abs(uy);
+        float tx = ax > 1e-6f ? hw / ax : Float.MAX_VALUE;
+        float ty = ay > 1e-6f ? hh / ay : Float.MAX_VALUE;
+        float tBox = Math.min(tx, ty);
+        if (r <= 0.001f) {
+            return tBox;
+        }
+        float ix = hw - r;
+        float iy = hh - r;
+        float bx = ax * tBox;
+        float by = ay * tBox;
+        if (bx <= ix || by <= iy) {
+            return tBox;
+        }
+        float dot = ax * ix + ay * iy;
+        float disc = dot * dot - (ix * ix + iy * iy - r * r);
+        return dot + (float) Math.sqrt(Math.max(0f, disc));
+    }
+
+    private static float sampleAlpha(int[] src, int width, int height, float x, float y) {
+        if (x < 0f || y < 0f || x > width - 1f || y > height - 1f) {
+            return 0f;
+        }
+        int x0 = (int) Math.floor(x);
+        int y0 = (int) Math.floor(y);
+        int x1 = Math.min(x0 + 1, width - 1);
+        int y1 = Math.min(y0 + 1, height - 1);
+        float fx = x - x0;
+        float fy = y - y0;
+        float a00 = Color.alpha(src[y0 * width + x0]);
+        float a10 = Color.alpha(src[y0 * width + x1]);
+        float a01 = Color.alpha(src[y1 * width + x0]);
+        float a11 = Color.alpha(src[y1 * width + x1]);
+        return (a00 * (1f - fx) + a10 * fx) * (1f - fy) + (a01 * (1f - fx) + a11 * fx) * fy;
+    }
+
+    private static int samplePremulBilinear(int[] src, int width, int height, float x, float y) {
+        if (x < -0.5f || y < -0.5f || x > width - 0.5f || y > height - 0.5f) {
+            return 0;
+        }
+        int x0 = (int) Math.floor(x);
+        int y0 = (int) Math.floor(y);
+        int x1 = x0 + 1;
+        int y1 = y0 + 1;
+        float fx = x - x0;
+        float fy = y - y0;
+        float w00 = (1f - fx) * (1f - fy);
+        float w10 = fx * (1f - fy);
+        float w01 = (1f - fx) * fy;
+        float w11 = fx * fy;
+        int p00 = (x0 >= 0 && y0 >= 0 && x0 < width && y0 < height) ? src[y0 * width + x0] : 0;
+        int p10 = (x1 >= 0 && y0 >= 0 && x1 < width && y0 < height) ? src[y0 * width + x1] : 0;
+        int p01 = (x0 >= 0 && y1 >= 0 && x0 < width && y1 < height) ? src[y1 * width + x0] : 0;
+        int p11 = (x1 >= 0 && y1 >= 0 && x1 < width && y1 < height) ? src[y1 * width + x1] : 0;
+        float a00 = Color.alpha(p00), a10 = Color.alpha(p10), a01 = Color.alpha(p01), a11 = Color.alpha(p11);
+        float a = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+        if (a < 0.5f) {
+            return 0;
+        }
+        float r = (w00 * Color.red(p00) * a00 + w10 * Color.red(p10) * a10
+                + w01 * Color.red(p01) * a01 + w11 * Color.red(p11) * a11) / a;
+        float g = (w00 * Color.green(p00) * a00 + w10 * Color.green(p10) * a10
+                + w01 * Color.green(p01) * a01 + w11 * Color.green(p11) * a11) / a;
+        float b = (w00 * Color.blue(p00) * a00 + w10 * Color.blue(p10) * a10
+                + w01 * Color.blue(p01) * a01 + w11 * Color.blue(p11) * a11) / a;
+        int ia = Math.min(255, Math.max(0, Math.round(a)));
+        int ir = Math.min(255, Math.max(0, Math.round(r)));
+        int ig = Math.min(255, Math.max(0, Math.round(g)));
+        int ib = Math.min(255, Math.max(0, Math.round(b)));
+        return Color.argb(ia, ir, ig, ib);
+    }
+
+    private static Bitmap dimmed(Bitmap source) {
+        int width = source.getWidth();
+        int height = source.getHeight();
+        Bitmap result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        result.setDensity(source.getDensity());
+        int[] row = new int[width];
+        for (int y = 0; y < height; y++) {
+            source.getPixels(row, 0, width, 0, y, width, 1);
+            for (int x = 0; x < width; x++) {
+                int pixel = row[x];
+                int red = Color.red(pixel);
+                int green = Color.green(pixel);
+                int blue = Color.blue(pixel);
+                // Near-white reflections retain more luminance than the colored body of a tile.
+                int neutral = Math.min(red, Math.min(green, blue));
+                float highlight = Math.max(0, neutral - 148) / 107f;
+                float factor = 0.60f + 0.28f * highlight * highlight;
+                row[x] = Color.argb(Color.alpha(pixel), Math.round(red * factor),
+                        Math.round(green * factor), Math.round(blue * factor));
+            }
+            result.setPixels(row, 0, width, 0, y, width, 1);
+        }
+        return result;
+    }
+
+    private static final class TileGlowDrawable extends Drawable {
+        private static final float[] WIDTHS_DP = {14.0f, 9.5f, 5.5f, 2.6f, 1.1f};
+        private static final int[] DAY_COLORS = {
+                0x14e8f3ff, 0x22edf6ff, 0x38f2f8ff, 0x64f7fbff, 0xb8ffffff
+        };
+        private static final int[] NIGHT_COLORS = {
+                0x10e8f3ff, 0x1aedf6ff, 0x2af2f8ff, 0x4cf7fbff, 0x88ffffff
+        };
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path clipPath = new Path();
+        private final RectF area = new RectF();
+        private final float density;
+        private float cornerRadiusPx;
+        private boolean night;
+        private int alpha = 255;
+
+        TileGlowDrawable(View host) {
+            density = host.getResources().getDisplayMetrics().density;
+            paint.setStyle(Paint.Style.STROKE);
+            setBounds(0, 0, host.getWidth(), host.getHeight());
+            host.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+                int w = r - l;
+                int h = b - t;
+                Rect cur = getBounds();
+                if (cur.width() != w || cur.height() != h) {
+                    setBounds(0, 0, w, h);
+                    invalidateSelf();
+                }
+            });
+        }
+
+        void configure(float cornerRadiusPx, boolean night) {
+            this.cornerRadiusPx = cornerRadiusPx;
+            this.night = night;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            if (!isVisible() || alpha <= 0) {
+                return;
+            }
+            Rect bounds = getBounds();
+            int w = bounds.width();
+            int h = bounds.height();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            float maxR = Math.min(w, h) * 0.5f;
+            float r = cornerRadiusPx > 0f ? Math.min(cornerRadiusPx, maxR) : Math.min(22f * density, maxR);
+            area.set(bounds);
+            clipPath.rewind();
+            clipPath.addRoundRect(area, r, r, Path.Direction.CW);
+            int[] colors = night ? NIGHT_COLORS : DAY_COLORS;
+            int save = canvas.save();
+            try {
+                canvas.clipPath(clipPath);
+                for (int i = 0; i < WIDTHS_DP.length; i++) {
+                    int color = colors[i];
+                    int a = (Color.alpha(color) * alpha + 127) / 255;
+                    if (a <= 0) {
+                        continue;
+                    }
+                    paint.setStrokeWidth(WIDTHS_DP[i] * density);
+                    paint.setColor((color & 0x00ffffff) | (a << 24));
+                    canvas.drawRoundRect(area, r, r, paint);
+                }
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            this.alpha = alpha;
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(ColorFilter colorFilter) {
+            paint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return PixelFormat.TRANSLUCENT;
+        }
+    }
+
+    private static final class TileLiquidGlassDrawable extends DrawableWrapper {
+        private final View host;
+        private final Path clipPath = new Path();
+        private final Rect glassBounds = new Rect();
+        private final RectF area = new RectF();
+        private final float[] corners = new float[4];
+        private float cornerRadiusPx;
+        private float insetRatio;
+        private boolean night;
+        private LockWallpaper follow;
+        private int alpha = 255;
+
+        TileLiquidGlassDrawable(View host, Drawable original) {
+            super(original);
+            this.host = host;
+            this.alpha = original != null ? original.getAlpha() : 255;
+        }
+
+        void configure(float cornerRadiusPx, boolean night, LockWallpaper follow, float insetRatio) {
+            this.cornerRadiusPx = cornerRadiusPx;
+            this.night = night;
+            this.follow = follow;
+            this.insetRatio = insetRatio;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            int w = bounds.width();
+            int h = bounds.height();
+            if (w <= 0 || h <= 0 || alpha <= 0 || !host.isAttachedToWindow()) {
+                super.draw(canvas);
+                return;
+            }
+            Drawable inner = getDrawable();
+            boolean isSquare = Math.abs(w - h) <= Math.max(w, h) * 0.15f;
+            float effectiveInset = insetRatio;
+            if (effectiveInset <= 0f && isSquare && cornerRadiusPx <= 0f && inner != null
+                    && !host.getClass().getName().startsWith("com.oplus.deviceplugin.sdk.")) {
+                // Defensive fallback for 1x1 circular QS tiles whose transparent PNG padding is ~5% per side.
+                effectiveInset = 0.048f;
+            }
+            int inset = (inner != null && effectiveInset > 0f)
+                    ? Math.round(Math.min(w, h) * effectiveInset) : 0;
+            glassBounds.set(bounds.left + inset, bounds.top + inset,
+                    bounds.right - inset, bounds.bottom - inset);
+            if (glassBounds.isEmpty()) {
+                glassBounds.set(bounds);
+            }
+            float maxR = Math.min(glassBounds.width(), glassBounds.height()) * 0.5f;
+            float r = cornerRadiusPx > 0f ? Math.min(cornerRadiusPx, maxR) : maxR;
+            area.set(glassBounds);
+            clipPath.rewind();
+            clipPath.addRoundRect(area, r, r, Path.Direction.CW);
+            LiquidGlass.setUniformRadius(corners, r);
+            LiquidGlass.trackPosition(host);
+
+            boolean refracted = false;
+            LockWallpaper backdrop = follow;
+            if (backdrop != null && backdrop.enabled()) {
+                refracted = LiquidGlass.drawRefractedBackdrop(canvas, host, glassBounds, corners, clipPath,
+                        3.5f, 20f, 24f, 0.48f, backdrop.shadeGlassOpacity(alpha),
+                        (recording, padded) -> {
+                            backdrop.observeView(host);
+                            return backdrop.drawPageLensBackdrop(recording, padded, host, night, 255, true);
+                        });
+            }
+            if (inner != null) {
+                super.draw(canvas);
+            } else {
+                int specularAlpha = Math.round(alpha * 0.18f);
+                if (specularAlpha > 0) {
+                    LiquidGlass.drawSpecularOverlay(canvas, host, glassBounds, corners, clipPath,
+                            night, !refracted, specularAlpha, 0);
+                }
+            }
+        }
+
+        @Override
+        public void setAlpha(int alpha) {
+            this.alpha = alpha;
+            super.setAlpha(alpha);
+        }
+
+        @Override
+        public ConstantState getConstantState() {
+            return null;
+        }
+    }
+}

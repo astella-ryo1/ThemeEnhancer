@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <bitmap
+            android:src="@drawable/launcher_theme_store"
+            android:gravity="fill"
+            android:filter="true" />
+    </item>
+    <item android:width="53dp" android:height="53dp" android:gravity="fill">
+        <inset
+            android:insetLeft="51%"
+            android:insetTop="43.5%"
+            android:insetRight="7%"
+            android:insetBottom="7%">
+            <bitmap
+                android:src="@drawable/launcher_snow_chibi"
+                android:gravity="fill"
+                android:filter="true" />
+        </inset>
+    </item>
+</layer-list>

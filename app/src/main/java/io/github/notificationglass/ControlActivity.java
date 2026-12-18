@@ -1,0 +1,6969 @@
+package io.github.notificationglass;
+
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
+import android.database.ContentObserver;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.ColorMatrix;
+import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Insets;
+import android.graphics.LinearGradient;
+import android.graphics.Outline;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.RenderEffect;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+import android.view.WindowInsets;
+import android.view.animation.DecelerateInterpolator;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageButton;
+import android.widget.ImageView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntPredicate;
+import java.util.function.Predicate;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+public final class ControlActivity extends Activity {
+    static final String SYSTEM_UI = "com.android.systemui";
+    static final String CONTROL = "io.github.themeenhancer.action.CONTROL_V3";
+    static final String PERMISSION = "io.github.themeenhancer.permission.CONTROL";
+    static final String STYLE = "style";
+    static final String MODULE_ENABLED = "module_enabled";
+    static final String MODULE_SCOPES = "module_scopes";
+    static final String LOCK_SHORTCUTS = "lock_shortcuts";
+    static final String QS_THEME = "qs_theme";
+    static final String ONGOING_SNOWFLAKES = "ongoing_snowflakes";
+    static final String NOTIFICATION_DARK_SOLID = "notification_dark_solid";
+    static final String DARK_THEME = "dark_theme";
+    static final String VOLUME_STYLE = "volume_style";
+    static final String POWER_SLIDER_STYLE = "power_slider_style";
+    static final String QS_CORNER_RADIUS = "qs_corner_radius";
+    static final String BANNER_SYNC = "banner_sync";
+    static final String FLUID_CLOUD_GLASS = "fluid_cloud_glass";
+    static final String LOCK_NOTIFICATION_GLASS = "lock_notification_glass";
+    static final String LOCK_FOLLOW = "lock_follow";
+    static final String SHORTCUT_QUERY = "shortcut_query";
+    static final String SHORTCUT_SIDE = "shortcut_side";
+    static final String SHORTCUT_ACTION = "shortcut_action";
+    static final String SHORTCUT_START_VALUE = "shortcut_start_value";
+    static final String SHORTCUT_END_VALUE = "shortcut_end_value";
+    static final String SHORTCUT_PICTORIAL_AVAILABLE = "shortcut_pictorial_available";
+    static final String FRAMEWORK_API = "framework_api";
+    static final String MODULE_PATH = "module_path";
+    static final String INVALID_SCOPES = "invalid_scopes";
+    static final String CUSTOM_THEME_ACTIVE = "custom_theme_active";
+    static final String CHIBI_CHARGE = "chibi_charge";
+    static final String LOCK_PAGE_BG_SYNC = "lock_page_bg_sync";
+    static final String LOCK_CARD_SHIFT = "lock_card_shift";
+    static final String LOCK_BLANK_TAP_SWITCH = "lock_blank_tap_switch";
+    static final String LOCK_BLANK_TAP_PAGES = "lock_blank_tap_pages";
+    static final String LOCK_HIGH_REFRESH_RATE = "lock_high_refresh_rate";
+    static final String LOCK_CYCLIC_SWIPE = "lock_cyclic_swipe";
+    static final String LOCK_CUSTOM_PAGE = "lock_custom_page";
+    static final String LOCK_CUSTOM_PAGE_BG_SYNC = "lock_custom_page_bg_sync";
+    static final String LOCK_PANORAMIC_AOD = "lock_panoramic_aod";
+    static final String LOCK_ENTRY_ANIMATION = "lock_entry_animation";
+    static final String LOCK_WIDGET_STYLE_FOLLOW = "lock_widget_style_follow";
+    static final String LOCK_SYSTEM_APPLY_GUARD = "lock_system_apply_guard";
+    static final String SYSTEM_LOCK_STYLE_ACTION = "system_lock_style_action";
+    static final String SYSTEM_LOCK_STYLE_ARG = "system_lock_style_arg";
+    static final String LOCK_PAGE_ORDER = "lock_page_order";
+    static final String CHARACTER_ART = "character_art";
+    static final String AUTO_BRIGHTNESS_DIM = "auto_brightness_dim";
+    static final String MUTE_VOLUME_DIM = "mute_volume_dim";
+    static final String LARGE_TILE_GLOW = "large_tile_glow";
+    static final String TILE_LIQUID_GLASS = "tile_liquid_glass";
+    static final String SLIDER_LIQUID_EFFECT = "slider_liquid_effect";
+    static final String TILE_BLUR_STYLE = "tile_blur_style";
+    static final String PHONE_ART = "phone_art";
+    static final String CHIBI_WALLPAPER_ENABLED = "chibi_wallpaper_enabled";
+    static final String CHIBI_WALLPAPER_FOLLOW = "chibi_wallpaper_follow";
+    static final String GLOBAL_ADAPTATION = "global_adaptation";
+    static final String DISABLE_FLAG_SECURE = "disable_flag_secure";
+    static final String DISABLE_SCREEN_RECORD_PROTECT = "disable_screen_record_protect";
+    static final String LOCK_THEME_CHARGING = "lock_theme_charging";
+    static final String FINGERPRINT_THEME = "fingerprint_theme";
+    static final String FINGERPRINT_THEME_STYLE = "fingerprint_theme_style";
+    static final String FINGERPRINT_ACCENT_FOLLOW = "fingerprint_accent_follow";
+    static final String OTA_CARD = "ota_card";
+    static final String BROWSER_HIDE_SEARCH_CARD = "browser_hide_search_card";
+    static final String CARD_CLOCK_THEME_GRADIENT = "card_clock_theme_gradient";
+    static final String ICON_STYLE = "icon_style";
+    static final String THIRD_PARTY_ICON_RADIUS = "third_party_icon_radius";
+    static final String THIRD_PARTY_ICON_CROP = "third_party_icon_crop";
+    static final String THIRD_PARTY_ICON_SCALE = "third_party_icon_scale";
+    static final String WALLPAPER_EFFECT = "wallpaper_effect";
+    static final String WALLPAPER_EFFECT_ENABLED = "wallpaper_effect_enabled";
+    static final String PAGE_PRESET_WALLPAPER = "page_preset_wallpaper";
+    static final String PAGE_CUSTOM_WALLPAPER_ID = "page_custom_wallpaper_id";
+    static final String DESKTOP_BG_MODE = "desktop_bg_mode";
+    static final String DESKTOP_BG_PRESET = "desktop_bg_preset";
+    static final String DESKTOP_BG_CUSTOM_ID = "desktop_bg_custom_id";
+    static final String LOCK_WALLPAPER = "lock_wallpaper";
+    static final String RENDER_OPTIONS = "render_options";
+    static final String SURFACE_OPTIONS = "surface_options";
+    static final String MATERIAL_PARAMS = "material_params";
+    static final String RESTART = "io.github.themeenhancer.action.RESTART_SCOPES";
+    static final String RESTART_PHONE = "io.github.themeenhancer.action.RESTART_PHONE";
+    static final String RESTART_PACKAGES = "restart_packages";
+
+    private static final int WALLPAPER_PAGE = 5;
+    private static final int THEME_PAGE = 6;
+    private static final int BACKGROUND_PARAMS_PAGE = 7;
+    private static final int RUNTIME_LOGS_PAGE = 8;
+    private static final int MATERIAL_PARAMS_PAGE = 9;
+    private static final int SYSTEM_LOCK_STYLES_PAGE = 10;
+    private static final int ICON_PAGE = 11;
+    private static final int REQUEST_SAVE_LOG = 1001;
+    private static final int REQUEST_EXPORT_CONFIG = 1002;
+    private static final int REQUEST_IMPORT_CONFIG = 1003;
+    private static final int PAGE_SCOPES = ThemePreferences.ALL_MODIFICATION_SCOPES
+            & ~(1 << LockWallpaper.scopeIndex("com.oplus.wallpapers"))
+            & ~(1 << ThemePreferences.modificationScopeIndex("com.android.launcher"))
+            & ~(1 << ThemePreferences.modificationScopeIndex("com.heytap.themestore"));
+    private static final int CARD_SCOPES = PAGE_SCOPES
+            & ~((1 << LockWallpaper.scopeIndex(SYSTEM_UI)) | (1 << LockWallpaper.scopeIndex("com.android.incallui")));
+    private static final String[] PAGE_TITLES = {"主题增强测试", "功能", "更多", "通知与控制中心", "锁屏",
+            "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标"};
+    private static final Style[] NOTIFICATION_STYLES = new Style[]{
+            Style.OFF, Style.GLASS, Style.COLOR, Style.LIQUID_GLASS};
+    private static final String[] VOLUME_STYLE_CHOICES = {"保持原样", "主题色渐变", "纯色", "液态玻璃", "液态玻璃(液体)"};
+    private static final String[] POWER_SLIDER_CHOICES = {"保持原样", "纯色", "液态玻璃"};
+    private static final String[] ICON_STYLE_CHOICES = {"保持原样", "主题色渐变", "玻璃"};
+    private static final int[] THIRD_PARTY_RADIUS_VALUES = {0, 3, 7, 10, 13};
+    private static final String[] THIRD_PARTY_RADIUS_CHOICES = {"默认 (54%)", "57%", "60%", "62%", "65%"};
+    private static final float[] THIRD_PARTY_CROP_VALUES = {1.0f, 0.95f, 0.9f, 0.85f, 0.8f, 0.75f, 0.7f, 0.6f, 0.5f};
+    private static final String[] THIRD_PARTY_CROP_CHOICES = {
+            "100% (默认)", "95%", "90%", "85%", "80%", "75%", "70%", "60%", "50%"};
+    private static final float[] THIRD_PARTY_SCALE_VALUES = {1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f};
+    private static final String[] THIRD_PARTY_SCALE_CHOICES = {"1.0 (默认)", "0.9", "0.8", "0.7", "0.6", "0.5"};
+    private static final String[] WALLPAPER_EFFECT_CHOICES = {"保持原样", "跟随锁屏主页", "蝴蝶飞舞", "星星闪烁"};
+    private static final String[] LOCK_CHARGING_CHOICES = {"保持原样", "跟随锁屏主页壁纸", "Q 版充电动画"};
+    private static final int[] QS_CORNER_VALUES = {0, 12, 16, 20, 24, 32};
+    private static final String[] QS_CORNER_CHOICES = {"保持原样", "小圆角（12dp）", "中圆角（16dp）",
+            "大圆角（20dp）", "圆润（24dp）", "胶囊 / 圆形（32dp）"};
+    private static final String[] CARD_CHOICES = {"保持原样", "纯色", "液态玻璃"};
+    private static final String[] BACKGROUND_CHOICES = {"保持原样", "纯色", "跟随锁屏主页", "选择预设", "自定义"};
+    private static final String[] PALETTE_CHOICES = {"保持原样", "锁屏主页取色", "自定义颜色"};
+    private static final String PREF_UI_THEME_MODE = "ui_theme_mode";
+    private static final String PREF_UI_THEME_COLOR = "ui_theme_color";
+    private static final String PREF_UI_BG_MODE = "ui_bg_mode";
+    private static final int UI_THEME_DEFAULT = 0;
+    private static final int UI_THEME_FOLLOW = 1;
+    private static final int UI_THEME_CUSTOM = 2;
+    private static final String[] UI_THEME_CHOICES = {"保持原样", "跟随主题设置", "自定义颜色"};
+    private static final String[] UI_BG_CHOICES = {"保持原样", "纯色", "跟随桌面"};
+
+    private final List<View> controls = new ArrayList<>();
+    private final List<View> systemUiControls = new ArrayList<>();
+    private final List<TabHolder> tabs = new ArrayList<>();
+    private final List<View> screens = new ArrayList<>();
+    private final List<TextView> sectionHeadings = new ArrayList<>();
+    private final List<TextView> drawerCollapseButtons = new ArrayList<>();
+    private final List<FrameLayout> monochromeBadges = new ArrayList<>();
+    private final List<Switch> styledSwitches = new ArrayList<>();
+    private final List<SeekBar> styledSliders = new ArrayList<>();
+    private final List<ExpandableMultiSelect> drawers = new ArrayList<>();
+
+    private SharedPreferences preferences;
+    private SettingsUi ui;
+    private FrameLayout rootContainer;
+    private WallpaperBackdropView uiWallpaperLayer;
+    private View uiScrimLayer;
+    private LinearLayout toolbarHeader;
+    private LinearLayout logsPageRoot;
+    private LinearLayout systemLockStylesPageRoot;
+    private int statusBarInset;
+    private int navBarInset;
+    private FrameLayout pages;
+    private boolean drawingDockBackdrop;
+    private TextView title;
+    private ImageButton back;
+    private LinearLayout navigation;
+    private int screen;
+    private int featureParent;
+
+    private FrameLayout activationBadge;
+    private TextView activation;
+    private TextView activationTagline;
+    private TextView framework;
+    private TextView deviceModel;
+    private TextView deviceSystem;
+    private TextView deviceBuild;
+
+    private Switch moduleEnabled;
+    private View moduleEnabledRow;
+    private TextView moduleEnabledNote;
+    private TextView currentThemeNote;
+    private ThemeLockButton themeLockButton;
+    private boolean themeLocked;
+    private boolean customThemeActive;
+    private Style selectedStyle = Style.GLASS;
+    private SelectorHolder styleSelector;
+    private SelectorHolder volumeStyleSelector;
+    private SelectorHolder powerSliderSelector;
+    private SelectorHolder qsCornerSelector;
+    private View styleSpecificOptionsCard;
+    private View qsThemeRow;
+    private View qsCornerDivider;
+    private View ongoingGradientRow;
+    private View notificationDarkSolidRow;
+    private View notificationDarkSolidDivider;
+    private View characterArtRow;
+    private View autoBrightnessDimRow;
+    private View muteVolumeDimRow;
+    private View largeTileGlowRow;
+    private View tileLiquidGlassRow;
+    private View sliderLiquidEffectRow;
+    private View tileBlurStyleRow;
+    private Switch qsTheme;
+    private Switch ongoingGradient;
+    private Switch notificationDarkSolid;
+    private Switch darkTheme;
+    private Switch bannerSync;
+    private Switch characterArt;
+    private Switch autoBrightnessDim;
+    private Switch muteVolumeDim;
+    private Switch largeTileGlow;
+    private Switch tileLiquidGlass;
+    private Switch sliderLiquidEffect;
+    private Switch tileBlurStyle;
+    private Switch fluidCloudGlass;
+    private Switch lockNotificationGlass;
+
+    private record FeatureSearchItem(String title, String subtitle, String category, int pageIndex, View targetView) {}
+    private final List<FeatureSearchItem> featureSearchIndex = new ArrayList<>();
+    private static final String SEARCH_HISTORY = "feature_search_history";
+    private LinearLayout searchHistoryArea;
+    private LinearLayout featuresSearchCard;
+    private ImageView featuresSearchIcon;
+    private EditText featuresSearchInput;
+    private TextView featuresSearchClear;
+    private TextView featuresSearchCancel;
+    private boolean featuresSearchActive;
+    private ScrollView featuresScroll;
+    private LinearLayout featuresCategoryCard;
+    private LinearLayout featuresSearchResultsContainer;
+    private final List<LinearLayout> cardGroups = new ArrayList<>();
+    private LinearLayout styleCardGroup;
+    private LinearLayout controlCenterOptionsCard;
+    private LinearLayout notificationOptionsCard;
+    private LinearLayout lockPagesCard;
+    private LinearLayout wallpaperCard;
+    private LinearLayout themeCard;
+    private View backgroundParamsRow;
+    private LinearLayout notificationsEmptyCard;
+    private LinearLayout lockEmptyCard;
+    private LinearLayout wallpaperEmptyCard;
+    private LinearLayout themeEmptyCard;
+    private LinearLayout iconEmptyCard;
+    private LinearLayout iconGroup;
+    private IconPreview iconPreview;
+    private LinearLayout bgParamsEmptyCard;
+    private LinearLayout matParamsEmptyCard;
+    private TextView bgPreviewSectionHeading;
+    private LinearLayout bgPreviewCard;
+    private TextView bgParamsSectionHeading;
+    private LinearLayout bgDrawerCard;
+    private View bgGeneralDrawerWrapper;
+    private View bgShadeDrawerWrapper;
+    private TextView bgGeneralDrawerNote;
+    private View bgGeneralPreviewBox;
+    private View bgShadePreviewBox;
+    private TextView bgPreviewNote;
+    private LinearLayout matPreviewCard;
+    private LinearLayout matDrawerCard;
+    private View matGlassDrawerWrapper;
+    private View matSolidDrawerWrapper;
+    private View lockLogoRow;
+    private View lockPhoneRow;
+    private TextView lockArtworkOwnerHint;
+    private Switch lockSignature;
+    private Switch lockShortcuts;
+    private SelectorHolder shortcutsSelector;
+    private Switch lockThemeCharging;
+    private SelectorHolder lockChargingSelector;
+    private Switch fingerprintThemeStyle;
+    private Switch fingerprintAccentFollow;
+    private Switch lockPageBgSync;
+    private Switch lockCardShift;
+    private SelectorHolder lockBlankTapSelector;
+    private Switch lockHighRefreshRate;
+    private Switch lockCyclicSwipe;
+    private Switch lockCustomPage;
+    private View lockCustomPageRow;
+    private Switch lockPanoramicAod;
+    private View lockPanoramicAodRow;
+    private Switch lockEntryAnimation;
+    private Switch lockWidgetStyleFollow;
+    private ContentObserver systemAodObserver;
+    private View systemLockStylesRow;
+    private View lockPageManagerRow;
+    private TextView lockPageManagerNote;
+
+    private RenderOptions appearance;
+    private SurfaceOptions surfaces;
+    private Switch scopeCustomization;
+    private Switch immersive;
+    private View immersiveRow;
+    private Switch phoneArt;
+    private Switch chibiWallpaperEnabled;
+    private View chibiWallpaperEnabledRow;
+    private TextView chibiWallpaperEnabledNote;
+    private Switch chibiWallpaperFollow;
+    private View chibiWallpaperFollowRow;
+    private TextView chibiWallpaperFollowNote;
+    private Switch wallpaperEffectEnabled;
+    private SelectorHolder wallpaperEffectSelector;
+    private Switch globalAdaptation;
+    private Switch disableFlagSecure;
+    private View disableFlagSecureDivider;
+    private Switch disableScreenRecordProtect;
+    private View disableScreenRecordProtectDivider;
+    private Switch otaCard;
+    private Switch browserHideSearchCard;
+    private Switch cardClockThemeGradient;
+    private SelectorHolder iconStyleSelector;
+    private SelectorHolder thirdPartyIconRadiusSelector;
+    private SelectorHolder thirdPartyIconCropSelector;
+    private SelectorHolder thirdPartyIconScaleSelector;
+    private SelectorHolder colorModeSelector;
+    private SelectorHolder scopeColorsSelector;
+    private SelectorHolder cardModeSelector;
+    private SelectorHolder scopeCardsSelector;
+    private SelectorHolder backgroundModeSelector;
+    private SelectorHolder pagePresetSelector;
+    private SelectorHolder pageCustomWallpaperSelector;
+    private SelectorHolder desktopBgModeSelector;
+    private SelectorHolder desktopBgPresetSelector;
+    private SelectorHolder desktopBgCustomSelector;
+    private SelectorHolder scopeBackgroundsSelector;
+    private SelectorHolder scopeLandscapeSelector;
+    private ExpandableMultiSelect scopeModDrawer;
+    private ExpandableMultiSelect restartDrawer;
+    private ExpandableMultiSelect activeDrawer;
+    private TextView uiThemeValue;
+    private TextView uiBgValue;
+    private SeekBar layerBlurSlider;
+    private SeekBar brightnessSlider;
+    private SeekBar contrastSlider;
+    private SeekBar saturationSlider;
+    private SeekBar transparencySlider;
+    private SeekBar backdropBlurSlider;
+    private TextView generalDrawerValue;
+    private TextView shadeDrawerValue;
+    private View generalDrawerBody;
+    private View shadeDrawerBody;
+    private ImageView generalDrawerArrow;
+    private ImageView shadeDrawerArrow;
+    private MaterialParams materialParams = MaterialParams.STANDARD;
+    private View materialPreviewCanvas;
+    private SeekBar glassRefractionSlider;
+    private SeekBar glassDispersionSlider;
+    private SeekBar glassBlurSlider;
+    private SeekBar glassSpecularSlider;
+    private SeekBar glassTintSlider;
+    private SeekBar solidAlphaSlider;
+    private SeekBar solidBrightnessSlider;
+    private SeekBar solidSaturationSlider;
+    private SeekBar solidBorderSlider;
+    private TextView glassDrawerValue;
+    private TextView solidDrawerValue;
+    private View glassDrawerBody;
+    private View solidDrawerBody;
+    private ImageView glassDrawerArrow;
+    private ImageView solidDrawerArrow;
+    private TextView logStatusView;
+    private TextView logContentView;
+    private ScrollView logScrollView;
+    private TextView refreshLogsButton;
+    private TextView clearLogsButton;
+    private TextView saveLogsButton;
+    private TextView shareLogsButton;
+    private String currentLogText = "";
+    private boolean loadingLogs;
+    private String pendingConfigToast;
+    private ImageView generalPreviewLayer;
+    private View shadePreviewUnderlying;
+    private ImageView shadePreviewLayer;
+    private Bitmap previewWallpaper;
+    private boolean previewWallpaperPhoneArt = true;
+    private int previewWallpaperBgMode = -1;
+    private int previewWallpaperPreset = -1;
+    private String previewWallpaperCustomId = "";
+    private Bitmap uiBgWallpaper;
+    private int uiBgWallpaperDesktopMode = -1;
+    private int uiBgWallpaperDesktopPreset = -1;
+    private String uiBgWallpaperDesktopCustomId = "";
+    private int uiBgWallpaperVariant = -1;
+    private boolean uiBgWallpaperPhoneArt = true;
+    private boolean uiBgWallpaperLandscape;
+    private boolean uiBgWallpaperChibiEnabled = true;
+    private boolean uiBgWallpaperChibiFollow;
+    private int uiBgWallpaperPortraitVariant = -1;
+    private int uiBgWallpaperTargetW;
+    private int uiBgWallpaperTargetH;
+    private LinearLayout systemLockStylesGrid;
+    private TextView systemLockStylesStatus;
+    private TextView systemLockApplyButton;
+    private TextView systemLockEditButton;
+    private final List<SystemLockStyleItem> systemLockStyleItems = new ArrayList<>();
+    private final Map<Integer, SystemLockStyleCard> systemLockStyleCards = new HashMap<>();
+    private int activeSystemLockStyleId = -1;
+    private int selectedSystemLockStyleId = -1;
+    private static final int REQUEST_WARM_STYLES = 1004;
+    private static final int REQUEST_EDIT_LOCK_STYLE = 1005;
+    private StyleRequest warmingStyles;
+    private StyleRequest currentStyleRequest;
+    private int nextStyleThumb;
+    private int queuedStyleId = -1;
+    private boolean applyingSystemLockStyle;
+    private static final int PICKER_MODE_LOCK_STYLE = 0;
+    private static final int PICKER_MODE_PAGE_WALLPAPER = 1;
+    private static final int PICKER_MODE_DESKTOP_WALLPAPER = 2;
+    private int themePickerMode = PICKER_MODE_LOCK_STYLE;
+    private int themePickerParent = 4;
+    private boolean reloadStylesOnNextResume;
+    private boolean warmupFailed;
+    private boolean wallpaperReady;
+    private boolean stylesResumed;
+
+    private BroadcastReceiver lockArtworkPackages;
+    private boolean standaloneArtwork;
+    private String startShortcut;
+    private String endShortcut;
+    private boolean pictorialAvailable;
+    private int modificationScopes;
+    private boolean syncing;
+    private boolean waiting;
+    private AlertDialog staleScopeDialog;
+    private boolean staleScopeRequired;
+    private boolean staleScopeRetriedFallback;
+    private AlertDialog invalidScopeDialog;
+    private boolean scopeProbeReceived;
+    private int invalidScopeMask;
+    private int lastAlertedInvalidMask;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        preferences = getSharedPreferences("style_options", MODE_PRIVATE);
+        appearance = RenderOptions.read(this);
+        surfaces = SurfaceOptions.read(this, appearance);
+        materialParams = MaterialParams.refresh(this);
+
+        ui = new SettingsUi(this);
+        applyUiThemeMode();
+
+        LinearLayout home = ui.body();
+        LinearLayout features = ui.body();
+        LinearLayout module = ui.body();
+        LinearLayout notifications = ui.body();
+        LinearLayout lock = ui.body();
+        LinearLayout wallpaper = ui.body();
+        LinearLayout themePage = ui.body();
+        LinearLayout iconPage = ui.body();
+        LinearLayout paramsPage = ui.body();
+        LinearLayout materialPage = ui.body();
+
+        buildHomePage(home);
+        buildNotificationsPage(notifications);
+        buildLockPage(lock);
+        appearanceControls(wallpaper, themePage, iconPage, module);
+        backgroundParamsControls(paramsPage);
+        materialParamsControls(materialPage);
+
+        rootContainer = new FrameLayout(this) {
+            @Override public void onDescendantInvalidated(View child, View target) {
+                super.onDescendantInvalidated(child, target);
+                if (child == uiWallpaperLayer || child == uiScrimLayer) invalidateDock();
+            }
+        };
+        rootContainer.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> invalidateDock());
+        rootContainer.setBackgroundColor(ui.background);
+        uiWallpaperLayer = new WallpaperBackdropView(this);
+        uiWallpaperLayer.setVisibility(View.GONE);
+        rootContainer.addView(uiWallpaperLayer, new FrameLayout.LayoutParams(-1, -1));
+        uiScrimLayer = new View(this);
+        uiScrimLayer.setVisibility(View.GONE);
+        rootContainer.addView(uiScrimLayer, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout root = ui.column();
+        title = ui.text("", 24, ui.primary);
+        back = new ImageButton(this);
+        back.setImageResource(R.drawable.settings_icon_back);
+        back.setImageTintList(ColorStateList.valueOf(ui.primary));
+        back.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        back.setPadding(dp(9), dp(9), dp(9), dp(9));
+        back.setBackground(ui.shape(ui.surface, 20));
+        back.setElevation(dp(3));
+        back.setContentDescription("返回");
+        back.setOnClickListener(v -> onBackPressed());
+        toolbarHeader = ui.toolbar(title, back);
+        root.addView(toolbarHeader);
+
+        LinearLayout featuresRoot = buildFeaturesPage(features);
+
+        FrameLayout pageHost = new FrameLayout(this) {
+            @Override public void onDescendantInvalidated(View child, View target) {
+                super.onDescendantInvalidated(child, target);
+                if (child == pages) invalidateDock();
+            }
+        };
+        root.addView(pageHost, new LinearLayout.LayoutParams(-1, 0, 1));
+        pages = new FrameLayout(this);
+        pageHost.addView(pages, new FrameLayout.LayoutParams(-1, -1));
+        pages.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> invalidateDock());
+        for (LinearLayout page : List.of(home, features, module, notifications, lock, wallpaper, themePage, paramsPage)) {
+            if (page == features) {
+                screens.add(featuresRoot);
+                pages.addView(featuresRoot, new FrameLayout.LayoutParams(-1, -1));
+                continue;
+            }
+            ScrollView scroll = ui.scroll(page);
+            screens.add(scroll);
+            pages.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+        }
+        logsPageRoot = buildRuntimeLogsPage();
+        screens.add(logsPageRoot);
+        pages.addView(logsPageRoot, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView materialScroll = ui.scroll(materialPage);
+        screens.add(materialScroll);
+        pages.addView(materialScroll, new FrameLayout.LayoutParams(-1, -1));
+        systemLockStylesPageRoot = buildSystemLockStylesPage();
+        screens.add(systemLockStylesPageRoot);
+        pages.addView(systemLockStylesPageRoot, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView iconScroll = ui.scroll(iconPage);
+        screens.add(iconScroll);
+        pages.addView(iconScroll, new FrameLayout.LayoutParams(-1, -1));
+        buildFeatureSearchIndex();
+
+        buildNavigationDock(pageHost);
+        View.OnScrollChangeListener refreshDock = (v, x, y, oldX, oldY) -> invalidateDock();
+        featuresScroll.setOnScrollChangeListener(refreshDock);
+        for (View page : screens) {
+            if (page instanceof ScrollView scroll) scroll.setOnScrollChangeListener(refreshDock);
+        }
+        rootContainer.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        ui.enableEdgeToEdge();
+        rootContainer.setOnApplyWindowInsetsListener((v, insets) -> {
+            Insets topInsets = insets.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
+            Insets navInsets = insets.getInsets(WindowInsets.Type.navigationBars());
+            statusBarInset = topInsets.top;
+            navBarInset = navInsets.bottom;
+            applyEdgeToEdgeInsets();
+            return insets;
+        });
+        setContentView(rootContainer);
+        rootContainer.requestApplyInsets();
+        ui.styleEdgeToEdgeBars(!ui.dark, !ui.dark);
+        RuntimeLogStore.logApp(this, "Control", "ControlActivity opened (" + appVersion() + ")");
+
+        customThemeActive = ThemePreferences.isCustomThemeApplied();
+        registerSystemAodObserver();
+        applyThemeColors();
+        updateAppearance();
+        updateModule(ThemePreferences.readModule(this));
+        if (savedInstanceState != null) {
+            featureParent = savedInstanceState.getInt("feature_parent");
+            themePickerMode = savedInstanceState.getInt("theme_picker_mode", PICKER_MODE_LOCK_STYLE);
+            themePickerParent = savedInstanceState.getInt("theme_picker_parent", 4);
+            selectedSystemLockStyleId = savedInstanceState.getInt("theme_picker_selection", -1);
+            int restoredScreen = savedInstanceState.getInt("screen");
+            navigate(restoredScreen);
+            if (restoredScreen == SYSTEM_LOCK_STYLES_PAGE) {
+                loadSystemLockStyles();
+            }
+        } else {
+            navigate(0);
+        }
+    }
+
+    private void buildHomePage(LinearLayout home) {
+        LinearLayout overview = ui.group(home);
+        LinearLayout statusRow = paddedRow(14);
+        activationBadge = ui.iconBadge(R.drawable.settings_icon_activated, ui.selection, ui.accent, 40, 22, 12);
+        LinearLayout.LayoutParams badgeLp = (LinearLayout.LayoutParams) activationBadge.getLayoutParams();
+        badgeLp.setMarginEnd(dp(12));
+        statusRow.addView(activationBadge);
+        LinearLayout statusText = ui.column();
+        activation = ui.text("正在检测模块", 17, ui.primary);
+        activation.setTypeface(null, Typeface.BOLD);
+        statusText.addView(activation);
+        activationTagline = secondaryNote("正在检测作用域状态…");
+        statusText.addView(activationTagline, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        statusRow.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1f));
+        overview.addView(statusRow);
+
+        overview.addView(ui.divider(56));
+        infoIconRow(overview, R.drawable.settings_icon_info, "模块版本", appVersion());
+        overview.addView(ui.divider(56));
+        framework = infoIconRow(overview, R.drawable.settings_icon_framework, "框架状态", "等待 SystemUI 响应");
+        overview.addView(ui.divider(56));
+        moduleEnabled = iconSwitchRow(overview, R.drawable.settings_icon_power, "启用模块修改",
+                "正在检测当前主题…",
+                enabled -> sendControl(controlIntent().putExtra(MODULE_ENABLED, enabled), "正在切换模块修改…"));
+        moduleEnabledRow = (View) moduleEnabled.getTag();
+        moduleEnabledNote = moduleEnabledRow != null ? moduleEnabledRow.findViewWithTag("row_note") : null;
+        overview.addView(ui.divider(56));
+        LinearLayout themeLockRow = paddedRow(12);
+        themeLockRow.setBackground(ui.ripple(14));
+        themeLockRow.addView(monochromeBadge(R.drawable.settings_icon_theme));
+        LinearLayout themeTexts = ui.column();
+        themeTexts.addView(ui.text("当前主题", 16, ui.primary));
+        currentThemeNote = secondaryNote("正在检测当前主题…");
+        themeTexts.addView(currentThemeNote);
+        themeLockRow.addView(themeTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        themeLockButton = new ThemeLockButton(this);
+        LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+        lockLp.setMarginStart(dp(8));
+        themeLockRow.addView(themeLockButton, lockLp);
+        View.OnClickListener toggleThemeLock = v -> {
+            if (waiting) {
+                return;
+            }
+            boolean next = !themeLocked;
+            themeLocked = next;
+            updateThemeLockUi(true);
+            sendControl(controlIntent().putExtra(LOCK_SYSTEM_APPLY_GUARD, next),
+                    next ? "正在锁定当前主题…" : "正在解锁当前主题…");
+        };
+        themeLockButton.setOnClickListener(toggleThemeLock);
+        themeLockRow.setOnClickListener(toggleThemeLock);
+        overview.addView(themeLockRow);
+
+        section(home, "设备信息");
+        LinearLayout device = ui.group(home);
+        deviceModel = infoIconRow(device, R.drawable.settings_icon_device, "设备型号", android.os.Build.MODEL);
+        device.addView(ui.divider(56));
+        deviceSystem = infoIconRow(device, R.drawable.settings_icon_system, "系统版本",
+                "Android " + android.os.Build.VERSION.RELEASE);
+        device.addView(ui.divider(56));
+        deviceBuild = infoIconRow(device, R.drawable.settings_icon_build, "编译版本号", android.os.Build.DISPLAY);
+        readDevice();
+    }
+
+    private LinearLayout buildFeaturesPage(LinearLayout features) {
+        LinearLayout featuresRoot = ui.column();
+
+        LinearLayout searchHeader = ui.horizontal();
+        searchHeader.setGravity(Gravity.CENTER_VERTICAL);
+        searchHeader.setPadding(dp(16), dp(4), dp(16), dp(8));
+        searchHeader.setFocusable(true);
+        searchHeader.setFocusableInTouchMode(true);
+
+        featuresSearchCard = ui.horizontal();
+        featuresSearchCard.setGravity(Gravity.CENTER_VERTICAL);
+        featuresSearchCard.setPadding(dp(14), dp(4), dp(10), dp(4));
+        searchHeader.addView(featuresSearchCard, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+        featuresSearchCancel = ui.text("取消", 15, ui.accent);
+        featuresSearchCancel.setGravity(Gravity.CENTER);
+        featuresSearchCancel.setPadding(dp(12), dp(8), dp(2), dp(8));
+        featuresSearchCancel.setVisibility(View.GONE);
+        featuresSearchCancel.setOnClickListener(v -> exitFeaturesSearch());
+        searchHeader.addView(featuresSearchCancel, new LinearLayout.LayoutParams(-2, -2));
+
+        featuresRoot.addView(searchHeader, new LinearLayout.LayoutParams(-1, -2));
+
+        featuresSearchIcon = new ImageView(this);
+        featuresSearchIcon.setImageResource(android.R.drawable.ic_menu_search);
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        iconLp.setMarginEnd(dp(10));
+        featuresSearchCard.addView(featuresSearchIcon, iconLp);
+
+        featuresSearchInput = new EditText(this);
+        featuresSearchInput.setHint("搜索功能…");
+        featuresSearchInput.setSingleLine(true);
+        featuresSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        featuresSearchInput.setTextSize(15f);
+        featuresSearchInput.setBackground(null);
+        featuresSearchInput.setPadding(0, dp(6), 0, dp(6));
+        featuresSearchInput.setOnFocusChangeListener((v, hasFocus) -> {
+            if (hasFocus) {
+                enterFeaturesSearch();
+            }
+        });
+        featuresSearchInput.setOnClickListener(v -> enterFeaturesSearch());
+        featuresSearchCard.setOnClickListener(v -> {
+            enterFeaturesSearch();
+            featuresSearchInput.requestFocus();
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) {
+                imm.showSoftInput(featuresSearchInput, InputMethodManager.SHOW_IMPLICIT);
+            }
+        });
+        featuresSearchCard.addView(featuresSearchInput, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        featuresSearchClear = ui.text("×", 20, ui.secondary);
+        featuresSearchClear.setGravity(Gravity.CENTER);
+        featuresSearchClear.setPadding(dp(8), dp(2), dp(8), dp(2));
+        featuresSearchClear.setVisibility(View.GONE);
+        featuresSearchClear.setOnClickListener(v -> featuresSearchInput.setText(""));
+        featuresSearchCard.addView(featuresSearchClear);
+
+        featuresSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                String query = s == null ? "" : s.toString();
+                featuresSearchClear.setVisibility(query.isEmpty() ? View.GONE : View.VISIBLE);
+                filterFeaturesSearch(query);
+            }
+        });
+
+        featuresSearchInput.setOnEditorActionListener((input, action, event) -> {
+            if (action != EditorInfo.IME_ACTION_SEARCH) return false;
+            rememberSearch();
+            InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+            if (keyboard != null) keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
+            return true;
+        });
+        searchHistoryArea = ui.column();
+        features.addView(searchHistoryArea, new LinearLayout.LayoutParams(-1, -2));
+        refreshSearchHistory();
+
+        LinearLayout card = ui.group(features);
+        featuresCategoryCard = card;
+        addFeatureEntry(card, 3, R.drawable.settings_icon_notification, 0xff3b82f6,
+                "通知卡片、音量电源、控制中心与流体云", false);
+        addFeatureEntry(card, 4, R.drawable.settings_icon_lock, 0xff06b6d4,
+                "锁屏样式、Logo、图案、签名与快捷入口", true);
+        addFeatureEntry(card, WALLPAPER_PAGE, R.drawable.settings_icon_wallpaper, 0xff9333ea,
+                "页面与桌面背景、背景参数、Q 版与动态特效", true);
+        addFeatureEntry(card, THEME_PAGE, R.drawable.settings_icon_system_ui, 0xffec4899,
+                "卡片样式、主题色、OTA 卡片与页面组件", true);
+        addFeatureEntry(card, ICON_PAGE, R.drawable.settings_icon_icon_pack, 0xfff59e0b,
+                "全局图标样式、第三方图标比例与缩放", true);
+        addFeatureEntry(card, MATERIAL_PARAMS_PAGE, R.drawable.settings_icon_controls, 0xff6366f1,
+                "调节液态玻璃与纯色材质参数", true);
+
+        featuresSearchResultsContainer = ui.column();
+        featuresSearchResultsContainer.setVisibility(View.GONE);
+        features.addView(featuresSearchResultsContainer, new LinearLayout.LayoutParams(-1, -2));
+
+        featuresScroll = ui.scroll(features);
+        featuresRoot.addView(featuresScroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+        return featuresRoot;
+    }
+
+    private void buildFeatureSearchIndex() {
+        featureSearchIndex.clear();
+        int[] searchablePages = {3, 4, WALLPAPER_PAGE, THEME_PAGE, ICON_PAGE, BACKGROUND_PARAMS_PAGE, MATERIAL_PARAMS_PAGE, 2};
+        for (int pageIndex : searchablePages) {
+            if (pageIndex < 0 || pageIndex >= screens.size()) {
+                continue;
+            }
+            View root = screens.get(pageIndex);
+            View content = root instanceof ScrollView sv && sv.getChildCount() > 0 ? sv.getChildAt(0) : root;
+            if (!(content instanceof ViewGroup container)) {
+                continue;
+            }
+            String category = PAGE_TITLES[pageIndex];
+            for (int i = 0; i < container.getChildCount(); i++) {
+                View child = container.getChildAt(i);
+                if (child == iconPreview) continue;
+                if (!(child instanceof LinearLayout group) || group.getChildCount() == 0) {
+                    continue;
+                }
+                for (int j = 0; j < group.getChildCount(); j++) {
+                    View item = group.getChildAt(j);
+                    if (item.getLayoutParams() != null && item.getLayoutParams().height > 0
+                            && item.getLayoutParams().height <= dp(2)) {
+                        continue;
+                    }
+                    String[] texts = extractRowTitleAndSubtitle(item);
+                    if (!texts[0].isEmpty()) {
+                        featureSearchIndex.add(new FeatureSearchItem(texts[0], texts[1], category, pageIndex, item));
+                    }
+                }
+            }
+        }
+    }
+
+    private static String[] extractRowTitleAndSubtitle(View root) {
+        List<String> found = new ArrayList<>(2);
+        collectRowTexts(root, found);
+        String titleText = found.isEmpty() ? "" : found.get(0);
+        String subText = found.size() > 1 ? found.get(1) : "";
+        return new String[]{titleText, subText};
+    }
+
+    private static void collectRowTexts(View view, List<String> out) {
+        if (out.size() >= 2 || view == null) {
+            return;
+        }
+        if (view instanceof TextView tv && !(view instanceof Switch) && !(view instanceof CheckBox)) {
+            if ((tv.getGravity() & Gravity.HORIZONTAL_GRAVITY_MASK) != Gravity.END) {
+                CharSequence cs = tv.getText();
+                if (cs != null) {
+                    String s = cs.toString().trim();
+                    if (!s.isEmpty() && !s.equals("×")) {
+                        out.add(s);
+                    }
+                }
+            }
+            return;
+        }
+        if (view instanceof ViewGroup vg) {
+            for (int i = 0; i < vg.getChildCount(); i++) {
+                collectRowTexts(vg.getChildAt(i), out);
+                if (out.size() >= 2) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private int currentCardSurfaceColor() {
+        int mode = readUiBgMode();
+        if (mode == SurfaceOptions.COLOR) {
+            return ui.dark ? 0xe0212331 : 0xecffffff;
+        }
+        if (mode == SurfaceOptions.LOCK) {
+            return ui.dark ? 0xd4212331 : 0xe0ffffff;
+        }
+        return ui.surface;
+    }
+
+    private LinearLayout createTransientCard(LinearLayout parent) {
+        LinearLayout card = ui.column();
+        card.setClipToOutline(true);
+        card.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(20));
+            }
+        });
+        card.setBackground(ui.shape(currentCardSurfaceColor(), 20));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = dp(12);
+        parent.addView(card, lp);
+        return card;
+    }
+
+    private List<String> searchHistory() {
+        List<String> words = new ArrayList<>();
+        try {
+            JSONArray data = new JSONArray(preferences.getString(SEARCH_HISTORY, "[]"));
+            for (int i = 0; i < data.length() && words.size() < 8; i++) {
+                if (data.opt(i) instanceof String value) {
+                    String word = value.trim();
+                    if (!word.isEmpty() && words.stream().noneMatch(word::equalsIgnoreCase)) words.add(word);
+                }
+            }
+        } catch (JSONException | ClassCastException invalid) {
+            preferences.edit().remove(SEARCH_HISTORY).apply();
+        }
+        return words;
+    }
+
+    private void rememberSearch() {
+        String word = featuresSearchInput.getText().toString().trim();
+        if (word.isEmpty()) return;
+        List<String> words = searchHistory();
+        words.removeIf(word::equalsIgnoreCase);
+        words.add(0, word);
+        if (words.size() > 8) words.remove(8);
+        preferences.edit().putString(SEARCH_HISTORY, new JSONArray(words).toString()).apply();
+    }
+
+    private void enterFeaturesSearch() {
+        if (featuresSearchActive) {
+            return;
+        }
+        featuresSearchActive = true;
+        if (featuresSearchCancel != null) {
+            featuresSearchCancel.setVisibility(View.VISIBLE);
+        }
+        if (navigation != null && screen == 1) {
+            navigation.setVisibility(View.GONE);
+        }
+        String q = featuresSearchInput == null || featuresSearchInput.getText() == null
+                ? "" : featuresSearchInput.getText().toString();
+        filterFeaturesSearch(q);
+    }
+
+    private void exitFeaturesSearch() {
+        boolean wasActive = featuresSearchActive;
+        featuresSearchActive = false;
+        if (featuresSearchCancel != null) {
+            featuresSearchCancel.setVisibility(View.GONE);
+        }
+        if (featuresSearchInput != null) {
+            InputMethodManager imm = getSystemService(InputMethodManager.class);
+            if (imm != null) {
+                imm.hideSoftInputFromWindow(featuresSearchInput.getWindowToken(), 0);
+            }
+            featuresSearchInput.clearFocus();
+            if (!featuresSearchInput.getText().toString().isEmpty()) {
+                featuresSearchInput.setText("");
+            } else if (wasActive) {
+                filterFeaturesSearch("");
+            }
+        } else if (wasActive) {
+            filterFeaturesSearch("");
+        }
+        if (navigation != null && screen < 3) {
+            navigation.setVisibility(View.VISIBLE);
+            invalidateDock();
+        }
+    }
+
+    private void refreshSearchHistory() {
+        if (searchHistoryArea == null) return;
+        searchHistoryArea.removeAllViews();
+        boolean queryEmpty = featuresSearchInput == null
+                || featuresSearchInput.getText().toString().trim().isEmpty();
+        boolean show = featuresSearchActive && queryEmpty;
+        setVisible(searchHistoryArea, show);
+        if (!show) return;
+        List<String> words = searchHistory();
+        LinearLayout card = createTransientCard(searchHistoryArea);
+        card.setPadding(dp(16), dp(6), dp(16), dp(16));
+        LinearLayout header = ui.horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.addView(ui.text("最近搜索", 15, ui.primary), new LinearLayout.LayoutParams(0, -2, 1));
+        if (!words.isEmpty()) {
+            TextView clear = ui.text("清空", 14, ui.accent);
+            clear.setPadding(dp(12), dp(10), 0, dp(10));
+            clear.setOnClickListener(v -> {
+                preferences.edit().remove(SEARCH_HISTORY).apply();
+                refreshSearchHistory();
+            });
+            header.addView(clear);
+        }
+        card.addView(header);
+        if (words.isEmpty()) {
+            TextView empty = ui.text("暂无最近搜索", 13.5f, ui.secondary);
+            empty.setPadding(0, dp(8), 0, dp(4));
+            card.addView(empty);
+            return;
+        }
+        SearchChips chips = new SearchChips();
+        card.addView(chips, new LinearLayout.LayoutParams(-1, -2));
+        for (String word : words) {
+            TextView chip = ui.text(word, 14, ui.primary);
+            chip.setSingleLine(true);
+            chip.setEllipsize(TextUtils.TruncateAt.END);
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8));
+            chip.setBackground(ui.shape(ui.selection, 24));
+            chip.setOnClickListener(v -> {
+                featuresSearchInput.setText(word);
+                featuresSearchInput.setSelection(featuresSearchInput.length());
+            });
+            chips.addView(chip, new ViewGroup.LayoutParams(-2, -2));
+        }
+    }
+
+    private final class SearchChips extends ViewGroup {
+        SearchChips() { super(ControlActivity.this); }
+
+        @Override protected void onMeasure(int widthSpec, int heightSpec) {
+            int width = MeasureSpec.getSize(widthSpec);
+            for (int i = 0; i < getChildCount(); i++) {
+                getChildAt(i).measure(MeasureSpec.makeMeasureSpec(width, MeasureSpec.AT_MOST),
+                        MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED));
+            }
+            setMeasuredDimension(width, resolveSize(flow(width, false), heightSpec));
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            flow(r - l, true);
+        }
+
+        private int flow(int width, boolean layout) {
+            int x = 0, y = 0, line = 0, gap = dp(8);
+            for (int i = 0; i < getChildCount(); i++) {
+                View child = getChildAt(i);
+                int w = child.getMeasuredWidth(), h = child.getMeasuredHeight();
+                if (x > 0 && x + w > width) {
+                    x = 0;
+                    y += line + gap;
+                    line = 0;
+                }
+                if (layout) child.layout(x, y, x + w, y + h);
+                x += w + gap;
+                line = Math.max(line, h);
+            }
+            return y + line;
+        }
+    }
+
+    private void filterFeaturesSearch(String rawQuery) {
+        if (featuresCategoryCard == null || featuresSearchResultsContainer == null) {
+            return;
+        }
+        String query = rawQuery == null ? "" : rawQuery.trim().toLowerCase(Locale.ROOT);
+        if (query.isEmpty()) {
+            refreshSearchHistory();
+            featuresCategoryCard.setVisibility(featuresSearchActive ? View.GONE : View.VISIBLE);
+            featuresSearchResultsContainer.setVisibility(View.GONE);
+            featuresSearchResultsContainer.removeAllViews();
+            return;
+        }
+        setVisible(searchHistoryArea, false);
+        featuresCategoryCard.setVisibility(View.GONE);
+        featuresSearchResultsContainer.setVisibility(View.VISIBLE);
+        featuresSearchResultsContainer.removeAllViews();
+
+        List<FeatureSearchItem> matches = new ArrayList<>();
+        for (FeatureSearchItem item : featureSearchIndex) {
+            if (!isViewEffectivelyVisible(item.targetView())) {
+                continue;
+            }
+            if (item.title().toLowerCase(Locale.ROOT).contains(query)
+                    || item.subtitle().toLowerCase(Locale.ROOT).contains(query)
+                    || item.category().toLowerCase(Locale.ROOT).contains(query)) {
+                matches.add(item);
+            }
+        }
+
+        if (matches.isEmpty()) {
+            LinearLayout emptyCard = createTransientCard(featuresSearchResultsContainer);
+            TextView empty = ui.text("未找到匹配功能", 14.5f, ui.secondary);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(dp(16), dp(24), dp(16), dp(24));
+            emptyCard.addView(empty, new LinearLayout.LayoutParams(-1, -2));
+            return;
+        }
+
+        LinearLayout resultsCard = createTransientCard(featuresSearchResultsContainer);
+        for (int i = 0; i < matches.size(); i++) {
+            FeatureSearchItem item = matches.get(i);
+            if (i > 0) {
+                resultsCard.addView(ui.divider(16));
+            }
+            LinearLayout row = paddedRow(12);
+            row.setBackground(ui.ripple(14));
+
+            LinearLayout texts = ui.column();
+            TextView titleView = ui.text(item.title(), 15.5f, ui.primary);
+            titleView.setTypeface(null, Typeface.BOLD);
+            texts.addView(titleView);
+            if (!item.subtitle().isEmpty()) {
+                texts.addView(secondaryNote(item.subtitle()));
+            }
+            row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            TextView tag = ui.text(item.category(), 11.5f, ui.accent);
+            tag.setPadding(dp(8), dp(3), dp(8), dp(3));
+            tag.setBackground(ui.shape(ui.selection, 8));
+            LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-2, -2);
+            tagLp.setMarginStart(dp(8));
+            tagLp.setMarginEnd(dp(4));
+            row.addView(tag, tagLp);
+            row.addView(rightIcon(R.drawable.settings_icon_chevron_right, 16));
+
+            row.setOnClickListener(v -> openSearchResult(item));
+            resultsCard.addView(row);
+        }
+    }
+
+    private void openSearchResult(FeatureSearchItem item) {
+        if (featuresSearchInput != null) {
+            rememberSearch();
+        }
+        exitFeaturesSearch();
+        featureParent = item.pageIndex() == 2 ? 2 : 1;
+        navigate(item.pageIndex());
+        View page = item.pageIndex() < screens.size() ? screens.get(item.pageIndex()) : null;
+        if (page instanceof ScrollView scroll && item.targetView() != null) {
+            scroll.post(() -> {
+                View target = item.targetView();
+                if (target.getVisibility() == View.VISIBLE) {
+                    int y = 0;
+                    View current = target;
+                    while (current != null && current != scroll && current.getParent() instanceof View parent) {
+                        y += current.getTop();
+                        current = parent;
+                    }
+                    scroll.smoothScrollTo(0, Math.max(0, y - dp(24)));
+                }
+                flashTargetRow(target);
+            });
+        }
+    }
+
+    private void flashTargetRow(View target) {
+        if (target == null) {
+            return;
+        }
+        final Drawable originalBg = target.getBackground();
+        int baseColor = ui.selection;
+        ValueAnimator anim = ValueAnimator.ofFloat(1f, 0f);
+        anim.setDuration(750L);
+        anim.setStartDelay(120L);
+        anim.addUpdateListener(a -> {
+            float f = (float) a.getAnimatedValue();
+            int alpha = Math.round(Color.alpha(baseColor) * f * 0.85f);
+            target.setBackgroundColor(Color.argb(alpha,
+                    Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor)));
+        });
+        anim.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                target.setBackground(originalBg);
+            }
+        });
+        anim.start();
+    }
+
+    private void addFeatureEntry(LinearLayout card, int destination, int iconRes, int badgeColor,
+            String summary, boolean withDivider) {
+        if (withDivider) {
+            card.addView(ui.divider(66));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(16));
+        row.setOnClickListener(v -> {
+            featureParent = screen;
+            navigate(destination);
+        });
+
+        FrameLayout badge = ui.iconBadge(iconRes, badgeColor, Color.WHITE, 42, 22, 12);
+        LinearLayout.LayoutParams badgeLp = (LinearLayout.LayoutParams) badge.getLayoutParams();
+        badgeLp.setMarginEnd(dp(14));
+        row.addView(badge);
+
+        LinearLayout texts = ui.column();
+        TextView label = ui.text(PAGE_TITLES[destination], 16, ui.primary);
+        label.setTypeface(null, Typeface.BOLD);
+        texts.addView(label);
+        TextView detail = secondaryNote(summary);
+        texts.addView(detail);
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        row.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        card.addView(row);
+    }
+
+    private void buildNotificationsPage(LinearLayout notifications) {
+        LinearLayout styleCard = ui.group(notifications);
+        styleCardGroup = styleCard;
+        String[] notificationChoices = new String[NOTIFICATION_STYLES.length];
+        for (int i = 0; i < NOTIFICATION_STYLES.length; i++) {
+            notificationChoices[i] = NOTIFICATION_STYLES[i].label;
+        }
+        styleSelector = addSelectorRow(styleCard, "通知卡片样式",
+                null, false,
+                anchor -> ui.showChoicePopup(anchor, notificationChoices,
+                        Arrays.asList(NOTIFICATION_STYLES).indexOf(selectedStyle), null, index -> {
+                            Style next = NOTIFICATION_STYLES[index];
+                            selectedStyle = next;
+                            styleSelector.value.setText(next.label);
+                            updateQsThemeVisibility(next);
+                            requestStyle(next);
+                        }));
+        volumeStyleSelector = addSelectorRow(styleCard, "侧边音量条样式",
+                null, true,
+                anchor -> ui.showChoicePopup(anchor, VOLUME_STYLE_CHOICES,
+                        ThemePreferences.readVolumeStyle(this), null,
+                        index -> sendControl(controlIntent().putExtra(VOLUME_STYLE, index), "正在保存侧边音量条样式…")));
+        powerSliderSelector = addSelectorRow(styleCard, "电源滑块样式",
+                null, true,
+                anchor -> ui.showChoicePopup(anchor, POWER_SLIDER_CHOICES,
+                        ThemePreferences.readPowerSliderStyle(this), null,
+                        index -> sendControl(controlIntent().putExtra(POWER_SLIDER_STYLE, index), "正在保存电源滑块样式…")));
+        controls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
+        systemUiControls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
+
+        LinearLayout styleSpecificOptions = ui.group(notifications);
+        styleSpecificOptionsCard = styleSpecificOptions;
+        ongoingGradient = optionSwitch(styleSpecificOptions, "启用常驻通知渐变背景",
+                "纯色模式下常驻通知同步磁贴渐变背景", ONGOING_SNOWFLAKES, false, false);
+        ongoingGradientRow = (View) ongoingGradient.getTag();
+        notificationDarkSolid = optionSwitch(styleSpecificOptions, "启用通知卡片深色样式",
+                "纯色模式下使用深色卡片底纹与细描边", NOTIFICATION_DARK_SOLID, false, true);
+        notificationDarkSolidRow = (View) notificationDarkSolid.getTag();
+        notificationDarkSolidDivider = ((ViewGroup) notificationDarkSolidRow).getChildAt(0);
+
+        LinearLayout controlCenterOptions = ui.group(notifications);
+        controlCenterOptionsCard = controlCenterOptions;
+        qsTheme = optionSwitch(controlCenterOptions, "启用控制中心主题样式",
+                "磁贴、媒体卡片与亮度条同步主题外观", QS_THEME, true, false);
+        qsThemeRow = (View) qsTheme.getTag();
+        tileBlurStyle = switchRow(controlCenterOptions, "启用磁贴模糊样式更改",
+                "关闭控制中心主题样式时，为磁贴叠加控制中心背景的模糊质感", true,
+                enabled -> sendControl(controlIntent().putExtra(TILE_BLUR_STYLE, enabled), "正在保存磁贴模糊样式更改…"));
+        tileBlurStyleRow = (View) tileBlurStyle.getTag();
+        qsCornerSelector = addSelectorRow(controlCenterOptions, "控制中心统一圆角",
+                "统一磁贴、媒体卡片与滑块圆角", true,
+                anchor -> ui.showChoicePopup(anchor, QS_CORNER_CHOICES,
+                        qsCornerIndex(ThemePreferences.readQsCornerRadius(this)), null,
+                        index -> sendControl(controlIntent().putExtra(QS_CORNER_RADIUS, QS_CORNER_VALUES[index]),
+                                "正在应用控制中心圆角…")));
+        qsCornerDivider = ((ViewGroup) qsCornerSelector.wrapper).getChildAt(0);
+        controls.add(qsCornerSelector.row);
+        systemUiControls.add(qsCornerSelector.row);
+        characterArt = switchRow(controlCenterOptions, "启用立绘图装饰",
+                "在横幅、磁贴与控制中心叠加人物立绘", true,
+                enabled -> sendControl(controlIntent().putExtra(CHARACTER_ART, enabled), "正在保存立绘图装饰设置…"));
+        characterArtRow = (View) characterArt.getTag();
+        autoBrightnessDim = switchRow(controlCenterOptions, "启用自动亮度明暗指示",
+                "自动亮度关闭时压暗亮度条背景", true,
+                enabled -> sendControl(controlIntent().putExtra(AUTO_BRIGHTNESS_DIM, enabled), "正在保存自动亮度明暗指示…"));
+        autoBrightnessDimRow = (View) autoBrightnessDim.getTag();
+        muteVolumeDim = switchRow(controlCenterOptions, "启用静音明暗指示",
+                "音量静音时压暗音量条背景以区分状态", true,
+                enabled -> sendControl(controlIntent().putExtra(MUTE_VOLUME_DIM, enabled), "正在保存静音明暗指示…"));
+        muteVolumeDimRow = (View) muteVolumeDim.getTag();
+        largeTileGlow = switchRow(controlCenterOptions, "启用大磁贴光晕样式",
+                "为大磁贴、媒体卡与滑块增加光晕描边", true,
+                enabled -> sendControl(controlIntent().putExtra(LARGE_TILE_GLOW, enabled), "正在保存大磁贴光晕样式…"));
+        largeTileGlowRow = (View) largeTileGlow.getTag();
+        tileLiquidGlass = switchRow(controlCenterOptions, "启用控制中心磁贴液态玻璃效果",
+                "为控制中心磁贴叠加色散、高光与折射效果，不改变其他样式，参数同步液态玻璃", true,
+                enabled -> {
+                    updateQsThemeVisibility(selectedStyle);
+                    sendControl(controlIntent().putExtra(TILE_LIQUID_GLASS, enabled),
+                            "正在保存控制中心磁贴液态玻璃效果…");
+                });
+        tileLiquidGlassRow = (View) tileLiquidGlass.getTag();
+        sliderLiquidEffect = switchRow(controlCenterOptions, "启用滑动条液体效果",
+                "控制中心亮度与音量进度条呈现重力感应液体效果，随倾角保持水平面并带晃动波浪", true,
+                enabled -> sendControl(controlIntent().putExtra(SLIDER_LIQUID_EFFECT, enabled),
+                        "正在保存滑动条液体效果…"));
+        sliderLiquidEffectRow = (View) sliderLiquidEffect.getTag();
+
+        LinearLayout notificationOptions = ui.group(notifications);
+        notificationOptionsCard = notificationOptions;
+        bannerSync = switchRow(notificationOptions, "启用横幅与通知卡片样式同步",
+                "悬浮横幅与下拉通知卡片保持一致材质", false,
+                enabled -> sendControl(controlIntent().putExtra(BANNER_SYNC, enabled), "正在保存横幅样式…"));
+        fluidCloudGlass = switchRow(notificationOptions, "启用流体云液态玻璃样式",
+                "流体云胶囊、展开卡与锁屏媒体液态玻璃", true,
+                enabled -> sendControl(controlIntent().putExtra(FLUID_CLOUD_GLASS, enabled), "正在保存流体云液态玻璃样式…"));
+        lockNotificationGlass = switchRow(notificationOptions, "启用锁屏通知液态玻璃样式",
+                "锁屏通知胶囊、堆叠与列表应用液态玻璃", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_NOTIFICATION_GLASS, enabled), "正在保存锁屏通知液态玻璃样式…"));
+        systemUiControls.addAll(List.of(qsTheme, tileBlurStyle, ongoingGradient, notificationDarkSolid, bannerSync, characterArt,
+                autoBrightnessDim, muteVolumeDim, largeTileGlow, tileLiquidGlass, sliderLiquidEffect,
+                fluidCloudGlass, lockNotificationGlass));
+        notificationsEmptyCard = addEmptyStateCard(notifications, "模块未生效或已停用「系统界面」作用域，当前无可用通知与控制中心选项");
+    }
+
+    private void buildLockPage(LinearLayout lock) {
+        LinearLayout artwork = ui.group(lock);
+        cardGroups.add(artwork);
+        lockLogoRow = navRow(artwork, "自定义锁屏 Logo", null, false,
+                () -> openArtwork(LockArtworkProvider.LOGO));
+        lockPhoneRow = navRow(artwork, "自定义锁屏手机图案", "仅作用于锁屏动态立绘", true,
+                () -> openArtwork(LockArtworkProvider.PHONE));
+        lockArtworkOwnerHint = ui.text("已由独立模块「锁屏外观」接管，请到该模块修改。", 13, ui.secondary);
+        lockArtworkOwnerHint.setPadding(dp(4), dp(8), dp(4), dp(8));
+        artwork.addView(lockArtworkOwnerHint);
+        lockSignature = switchRow(artwork, "启用锁屏签名显示",
+                "控制锁屏底部或时钟区个性签名是否显示", true, enabled -> {
+                    SharedPreferences art = LockArtworkProvider.preferences(this);
+                    int flags = LockArtworkProvider.flags(art);
+                    int next = enabled ? flags | LockArtworkProvider.SIGNATURE
+                            : flags & ~LockArtworkProvider.SIGNATURE;
+                    if (!LockArtworkProvider.save(this, art.edit().putInt(LockArtworkProvider.DISPLAY_FLAGS, next))) {
+                        syncing = true;
+                        lockSignature.setChecked(!enabled);
+                        syncing = false;
+                        Toast.makeText(this, "锁屏签名设置保存失败。", Toast.LENGTH_SHORT).show();
+                    }
+                });
+
+        LinearLayout shortcuts = ui.group(lock);
+        cardGroups.add(shortcuts);
+        lockShortcuts = switchRow(shortcuts, "启用自定义锁屏快捷入口",
+                "替换锁屏左下角与右下角快捷入口功能", false,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_SHORTCUTS, enabled), "正在保存锁屏快捷入口设置…"));
+        shortcutsSelector = addSelectorRow(shortcuts, "锁屏快捷入口功能", null, true,
+                this::chooseShortcutSide);
+        shortcutsSelector.value.setSingleLine(false);
+        shortcutsSelector.value.setMaxLines(2);
+        shortcutsSelector.value.setLineSpacing(dp(2), 1f);
+
+        LinearLayout chargingFingerprint = ui.group(lock);
+        cardGroups.add(chargingFingerprint);
+        lockThemeCharging = switchRow(chargingFingerprint, "启用主题充电动画",
+                "开启后显示主题充电动画并拦截系统原生充电动画，关闭后完整显示系统原生充电动画", false,
+                enabled -> {
+                    updateControlAvailability();
+                    sendControl(controlIntent().putExtra(LOCK_THEME_CHARGING, enabled),
+                            "正在保存主题充电动画设置…");
+                });
+        lockChargingSelector = addSelectorRow(chargingFingerprint, "锁屏充电动画样式",
+                "切换原样、跟随壁纸或 Q 版充电动画", true,
+                anchor -> {
+                    int follow = ThemePreferences.readLockFollow(this);
+                    int current = ThemePreferences.readChibiCharge(this) ? 2
+                            : (follow & ThemePreferences.FOLLOW_CHARGING) != 0 ? 1 : 0;
+                    ui.showChoicePopup(anchor, LOCK_CHARGING_CHOICES, current, null, index -> {
+                        int nextFollow = index == 1
+                                ? (follow | ThemePreferences.FOLLOW_CHARGING)
+                                : (follow & ~ThemePreferences.FOLLOW_CHARGING);
+                        boolean nextChibi = index == 2;
+                        sendControl(controlIntent()
+                                        .putExtra(LOCK_FOLLOW, nextFollow)
+                                        .putExtra(CHIBI_CHARGE, nextChibi),
+                                "正在保存锁屏充电动画样式…");
+                    });
+                });
+        fingerprintThemeStyle = switchRow(chargingFingerprint, "启用主题指纹样式",
+                "开启后强制显示主题屏下指纹图标与动效，关闭后完全还原系统设置的指纹样式", true,
+                enabled -> {
+                    updateControlAvailability();
+                    sendControl(controlIntent().putExtra(FINGERPRINT_THEME_STYLE, enabled),
+                            "正在保存主题指纹样式设置…");
+                });
+        fingerprintAccentFollow = switchRow(chargingFingerprint, "启用指纹样式跟随主题色",
+                "开启后将主题指纹解锁光效由蓝光改为当前主题色", true,
+                enabled -> sendControl(controlIntent().putExtra(FINGERPRINT_ACCENT_FOLLOW, enabled),
+                        "正在保存指纹主题色跟随设置…"));
+
+        LinearLayout motionGroup = ui.group(lock);
+        cardGroups.add(motionGroup);
+        lockCardShift = switchRow(motionGroup, "启用锁屏卡片位置下移",
+                "下移锁屏通知与媒体卡片避免遮挡人物", false,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_CARD_SHIFT, enabled), "正在保存锁屏卡片下移设置…"));
+        lockBlankTapSelector = addSelectorRow(motionGroup, "点击空白切换壁纸页面",
+                "勾选允许点击空白区域切换壁纸的锁屏页面", true,
+                this::chooseLockBlankTapPages);
+        lockHighRefreshRate = switchRow(motionGroup, "启用锁屏动画高帧率",
+                "解除主题引擎 60 帧上限，跟随屏幕刷新率动态调整", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_HIGH_REFRESH_RATE, enabled),
+                        "正在保存锁屏动画高帧率设置…"));
+        lockEntryAnimation = switchRow(motionGroup, "启用主题锁屏进入动画",
+                "关闭后进入非系统主题锁屏页时直接显示，不影响左右滑动切换页面动画", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_ENTRY_ANIMATION, enabled),
+                        "正在保存主题锁屏进入动画设置…"));
+        lockWidgetStyleFollow = switchRow(motionGroup, "启用主题锁屏页面部件样式跟随",
+                "开启后主题锁屏主页与卡片页的蓝紫渐变部件跟随全局图标样式（主题色渐变或玻璃）", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_WIDGET_STYLE_FOLLOW, enabled),
+                        "正在保存主题锁屏页面部件样式跟随设置…"));
+
+        LinearLayout lockPages = ui.group(lock);
+        lockPagesCard = lockPages;
+        cardGroups.add(lockPages);
+        lockPageBgSync = switchRow(lockPages, "启用锁屏页面背景同步",
+                "开启后所有锁屏页面同步跟随锁屏主页壁纸；关闭后系统锁屏页显示原预设壁纸（解锁界面与对应锁屏背景同步默认开启，不受此开关控制）", false,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_PAGE_BG_SYNC, enabled), "正在保存锁屏页面背景同步设置…"));
+        lockCyclicSwipe = switchRow(lockPages, "启用锁屏循环滑动切换",
+                "锁屏右滑改为循环切换页面，不跳出主题", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_CYCLIC_SWIPE, enabled), "正在保存锁屏循环滑动设置…"));
+        lockCustomPage = switchRow(lockPages, "启用系统锁屏页面",
+                "加入系统锁屏页面并记住上次停留页", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_CUSTOM_PAGE, enabled), "正在保存系统锁屏页面设置…"));
+        lockCustomPageRow = (View) lockCustomPage.getTag();
+        lockPanoramicAod = switchRow(lockPages, "启用全景息屏样式",
+                "系统开启息屏显示时可用；系统锁屏页启用对应全景息屏，其他锁屏页显示息屏前实时画面", true,
+                enabled -> sendControl(controlIntent().putExtra(LOCK_PANORAMIC_AOD, enabled),
+                        "正在保存全景息屏样式设置…"));
+        lockPanoramicAodRow = (View) lockPanoramicAod.getTag();
+        systemLockStylesRow = navRow(lockPages, "选择使用的锁屏主题样式",
+                "选择本机系统主题的锁屏页面样式", true, () -> openThemePicker(PICKER_MODE_LOCK_STYLE, 4));
+        LinearLayout pageManagerWrapper = ui.column();
+        pageManagerWrapper.addView(ui.divider(4));
+        LinearLayout pageManagerRow = paddedRow(12);
+        pageManagerRow.setBackground(ui.ripple(14));
+        LinearLayout pageManagerTexts = ui.column();
+        pageManagerTexts.addView(ui.text("锁屏页面管理", 16, ui.primary));
+        lockPageManagerNote = secondaryNote("");
+        pageManagerTexts.addView(lockPageManagerNote);
+        pageManagerRow.addView(pageManagerTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        pageManagerRow.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        pageManagerRow.setOnClickListener(this::chooseLockPageOrder);
+        pageManagerWrapper.addView(pageManagerRow);
+        lockPages.addView(pageManagerWrapper);
+        lockPageManagerRow = pageManagerRow;
+        controls.addAll(List.of(lockChargingSelector.row, lockBlankTapSelector.row, lockPageManagerRow));
+        systemUiControls.addAll(List.of(lockShortcuts, lockThemeCharging, lockChargingSelector.row,
+                fingerprintThemeStyle, fingerprintAccentFollow,
+                lockPageBgSync, lockCardShift, lockBlankTapSelector.row, lockHighRefreshRate,
+                lockEntryAnimation, lockWidgetStyleFollow, lockCyclicSwipe, lockCustomPage, lockPanoramicAod,
+                systemLockStylesRow, lockPageManagerRow));
+        lockEmptyCard = addEmptyStateCard(lock, "模块未生效或已停用「系统界面」作用域，当前无可用锁屏选项");
+    }
+
+    private void appearanceControls(LinearLayout wallpaper, LinearLayout themePage, LinearLayout iconPage, LinearLayout module) {
+        LinearLayout page = ui.group(wallpaper);
+        wallpaperCard = page;
+        cardGroups.add(page);
+        globalAdaptation = switchRow(page, "启用全局适配",
+                "一并适配无线、电池、权限等独立二级设置页背景；关闭则仅适配核心应用", false,
+                enabled -> sendControl(controlIntent().putExtra(GLOBAL_ADAPTATION, enabled), "正在保存全局适配设置…"));
+        backgroundModeSelector = addSelectorRow(page, "全局页面背景",
+                null, true,
+                anchor -> chooseSurface(anchor, false, -1));
+        pagePresetSelector = addSelectorRow(page, "选择预设壁纸",
+                "从主题自带 6 款壁纸中选择页面背景（全局及按作用域共用）", true,
+                anchor -> ui.showChoicePopup(anchor, CustomWallpaperStore.PRESET_TITLES,
+                        ThemePreferences.readPagePresetWallpaper(this), null,
+                        index -> sendControl(controlIntent().putExtra(PAGE_PRESET_WALLPAPER, index),
+                                "正在保存预设壁纸…")));
+        pageCustomWallpaperSelector = addSelectorRow(page, "选择使用的主题壁纸",
+                "从系统主题中选择并提取主题桌面壁纸作为页面背景（全局及按作用域共用）", true,
+                anchor -> openThemePicker(PICKER_MODE_PAGE_WALLPAPER, WALLPAPER_PAGE));
+        scopeBackgroundsSelector = addSelectorRow(page, "按作用域设置页面背景", null, true,
+                anchor -> chooseScopeSurface(anchor, false, PAGE_SCOPES));
+        backgroundParamsRow = navRow(page, "背景参数调整",
+                "微调模糊、亮度、对比度、饱和度与透明度", true, () -> {
+                    loadBackgroundSliders(surfaces.params());
+                    navigate(BACKGROUND_PARAMS_PAGE);
+                });
+
+        LinearLayout desktopGroup = ui.group(wallpaper);
+        cardGroups.add(desktopGroup);
+        desktopBgModeSelector = addSelectorRow(desktopGroup, "选择桌面背景",
+                "设置桌面壁纸的背景模式", false,
+                anchor -> ui.showChoicePopup(anchor, BACKGROUND_CHOICES,
+                        ThemePreferences.readDesktopBgMode(this), null,
+                        index -> sendControl(controlIntent().putExtra(DESKTOP_BG_MODE, index),
+                                "正在保存桌面背景模式…")));
+        desktopBgPresetSelector = addSelectorRow(desktopGroup, "选择桌面预设壁纸",
+                "从主题自带 6 款壁纸中选择桌面背景", true,
+                anchor -> ui.showChoicePopup(anchor, CustomWallpaperStore.PRESET_TITLES,
+                        ThemePreferences.readDesktopBgPreset(this), null,
+                        index -> sendControl(controlIntent().putExtra(DESKTOP_BG_PRESET, index),
+                                "正在保存桌面预设壁纸…")));
+        desktopBgCustomSelector = addSelectorRow(desktopGroup, "选择使用的主题壁纸",
+                "从系统主题中选择并提取主题桌面壁纸作为桌面背景", true,
+                anchor -> openThemePicker(PICKER_MODE_DESKTOP_WALLPAPER, WALLPAPER_PAGE));
+
+        LinearLayout landscapeGroup = ui.group(wallpaper);
+        cardGroups.add(landscapeGroup);
+        immersive = switchRow(landscapeGroup, "启用横屏壁纸放大",
+                "横屏壁纸以人物为主体进行放大裁剪填充", false,
+                enabled -> requestAppearance(new RenderOptions(appearance.perScope(), appearance.colorEnabled(),
+                        appearance.colorMode(), appearance.color(), enabled, appearance.overrides())));
+        immersiveRow = (View) immersive.getTag();
+        scopeLandscapeSelector = addSelectorRow(landscapeGroup, "按作用域设置横屏模式", null, true,
+                anchor -> chooseScopeLandscape(anchor, PAGE_SCOPES));
+        phoneArt = switchRow(landscapeGroup, "启用手机图案显示",
+                "关闭后隐藏壁纸、卡片与装饰中的手机图案（不影响锁屏动态立绘）", true,
+                enabled -> sendControl(controlIntent().putExtra(PHONE_ART, enabled), "正在保存手机图案显示设置…"));
+
+        LinearLayout chibiEffectGroup = ui.group(wallpaper);
+        cardGroups.add(chibiEffectGroup);
+        chibiWallpaperEnabled = switchRow(chibiEffectGroup, "启用 Q 版壁纸",
+                "锁屏切到卡片页时，桌面、跟随锁屏的页面背景与主题色切换为 Q 版；关闭则保持锁屏主页样式", false,
+                enabled -> sendControl(controlIntent().putExtra(CHIBI_WALLPAPER_ENABLED, enabled),
+                        "正在保存 Q 版壁纸开关设置…"));
+        chibiWallpaperEnabledRow = (View) chibiWallpaperEnabled.getTag();
+        chibiWallpaperEnabledNote = noteViewOf(chibiWallpaperEnabled);
+        chibiWallpaperFollow = switchRow(chibiEffectGroup, "启用 Q 版壁纸跟随锁屏主页",
+                "锁屏卡片页小人及 Q 版桌面、页面壁纸同步跟随当前锁屏主页款式", true,
+                enabled -> sendControl(controlIntent().putExtra(CHIBI_WALLPAPER_FOLLOW, enabled),
+                        "正在保存 Q 版壁纸跟随设置…"));
+        chibiWallpaperFollowRow = (View) chibiWallpaperFollow.getTag();
+        chibiWallpaperFollowNote = noteViewOf(chibiWallpaperFollow);
+        wallpaperEffectEnabled = switchRow(chibiEffectGroup, "启用壁纸动态特效",
+                "总开关：控制锁屏与桌面壁纸动态特效的显示或隐藏", true,
+                enabled -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT_ENABLED, enabled),
+                        "正在保存壁纸动态特效开关…"));
+        wallpaperEffectSelector = addSelectorRow(chibiEffectGroup, "壁纸动态特效",
+                "选择特效样式：保持原样为默认飘雪，跟随锁屏主页自动匹配", true,
+                anchor -> ui.showChoicePopup(anchor, WALLPAPER_EFFECT_CHOICES,
+                        ThemePreferences.readWallpaperEffect(this), null,
+                        index -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT, index),
+                                "正在保存壁纸动态特效…")));
+        wallpaperEmptyCard = addEmptyStateCard(wallpaper, "模块未生效或已停用相关作用域，当前无可用壁纸选项");
+
+        LinearLayout theme = ui.group(themePage);
+        themeCard = theme;
+        cardGroups.add(theme);
+        cardModeSelector = addSelectorRow(theme, "全局卡片样式",
+                null, false,
+                anchor -> chooseSurface(anchor, true, -1));
+        scopeCardsSelector = addSelectorRow(theme, "按作用域设置卡片样式", null, true,
+                anchor -> chooseScopeSurface(anchor, true, CARD_SCOPES));
+
+        iconPreview = new IconPreview();
+        LinearLayout.LayoutParams previewParams = new LinearLayout.LayoutParams(-1, -2);
+        previewParams.bottomMargin = dp(12);
+        iconPage.addView(iconPreview, previewParams);
+        iconGroup = ui.group(iconPage);
+        cardGroups.add(iconGroup);
+        iconStyleSelector = addSelectorRow(iconGroup, "全局图标样式",
+                "修改桌面图标与文件夹底板，切换后自动刷新", false,
+                anchor -> ui.showChoicePopup(anchor, ICON_STYLE_CHOICES,
+                        ThemePreferences.readIconStyle(this), null,
+                        index -> sendControl(controlIntent().putExtra(ICON_STYLE, index),
+                                "正在保存全局图标样式…")));
+        thirdPartyIconRadiusSelector = addSelectorRow(iconGroup, "第三方图标显示比例",
+                "调节内圈图标相对底板的露出比例", true,
+                anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_RADIUS_CHOICES,
+                        thirdPartyRadiusIndex(ThemePreferences.readThirdPartyIconRadius(this)), null,
+                        index -> sendControl(controlIntent().putExtra(
+                                THIRD_PARTY_ICON_RADIUS, THIRD_PARTY_RADIUS_VALUES[index]),
+                                "正在保存第三方图标显示比例…")));
+        thirdPartyIconCropSelector = addSelectorRow(iconGroup, "第三方图标裁剪比例",
+                "收缩蒙版裁剪边界，避免图标边缘从半透明或异形外框透出", true,
+                anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_CROP_CHOICES,
+                        thirdPartyCropIndex(ThemePreferences.readThirdPartyIconCrop(this)), null,
+                        index -> sendControl(controlIntent().putExtra(
+                                THIRD_PARTY_ICON_CROP, THIRD_PARTY_CROP_VALUES[index]),
+                                "正在保存第三方图标裁剪比例…")));
+        thirdPartyIconScaleSelector = addSelectorRow(iconGroup, "第三方图标缩放比例",
+                "仅缩放内层第三方应用图标，底板与雪花保持原大小", true,
+                anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_SCALE_CHOICES,
+                        thirdPartyScaleIndex(ThemePreferences.readThirdPartyIconScale(this)), null,
+                        index -> sendControl(controlIntent().putExtra(
+                                THIRD_PARTY_ICON_SCALE, THIRD_PARTY_SCALE_VALUES[index]),
+                                "正在保存第三方图标缩放比例…")));
+
+        LinearLayout colorDarkGroup = ui.group(themePage);
+        cardGroups.add(colorDarkGroup);
+        colorModeSelector = addSelectorRow(colorDarkGroup, "全局主题色来源",
+                null, false,
+                anchor -> chooseColor(anchor, -1));
+        scopeColorsSelector = addSelectorRow(colorDarkGroup, "按作用域选择主题色来源", null, true,
+                anchor -> chooseScopeColor(anchor, PAGE_SCOPES));
+        darkTheme = optionSwitch(colorDarkGroup, "启用深色模式",
+                "跟随系统深色模式自动切换深色壁纸与卡片外观", DARK_THEME, false, true);
+
+        LinearLayout componentGroup = ui.group(themePage);
+        cardGroups.add(componentGroup);
+        otaCard = switchRow(componentGroup, "启用主题 OTA 卡片",
+                "在「关于本机」替换为飘雪星光版本卡片", false,
+                checked -> sendControl(controlIntent().putExtra(OTA_CARD, checked), "正在保存主题 OTA 卡片设置…"));
+        browserHideSearchCard = switchRow(componentGroup, "启用隐藏浏览器上方搜索卡片",
+                "隐藏浏览器「搜索+」页上方遮挡人物的搜索卡片，原区域点击功能保持不变", true,
+                checked -> sendControl(controlIntent().putExtra(BROWSER_HIDE_SEARCH_CARD, checked),
+                        "正在保存浏览器搜索卡片隐藏设置…"));
+        cardClockThemeGradient = switchRow(componentGroup, "启用主题卡片时钟渐变跟随",
+                "开启后主题自带桌面「时间」卡片时钟底板渐变跟随当前主题色（不影响系统时钟组件）", true,
+                checked -> sendControl(controlIntent().putExtra(CARD_CLOCK_THEME_GRADIENT, checked),
+                        "正在保存主题卡片时钟渐变跟随设置…"));
+        themeEmptyCard = addEmptyStateCard(themePage, "模块未生效或已停用相关作用域，当前无可用系统界面选项");
+        iconEmptyCard = addEmptyStateCard(iconPage, "模块未生效或已停用相关作用域，当前无可用图标选项");
+
+        section(module, "界面外观");
+        LinearLayout uiAppearance = ui.group(module);
+        LinearLayout uiThemeRow = paddedRow(12);
+        uiThemeRow.setBackground(ui.ripple(14));
+        uiThemeRow.addView(monochromeBadge(R.drawable.settings_icon_artwork));
+        uiThemeRow.addView(ui.text("模块主题配色", 16, ui.primary), new LinearLayout.LayoutParams(0, -2, 1f));
+        uiThemeValue = ui.text("", 14, ui.secondary);
+        uiThemeValue.setSingleLine(true);
+        uiThemeValue.setEllipsize(TextUtils.TruncateAt.END);
+        uiThemeValue.setGravity(Gravity.END);
+        LinearLayout.LayoutParams uiValLp = new LinearLayout.LayoutParams(-2, -2);
+        uiValLp.setMarginStart(dp(10));
+        uiThemeRow.addView(uiThemeValue, uiValLp);
+        uiThemeRow.addView(rightIcon(R.drawable.settings_icon_unfold, 16));
+        uiThemeRow.setOnClickListener(this::chooseUiTheme);
+        uiAppearance.addView(uiThemeRow);
+
+        uiAppearance.addView(ui.divider(56));
+        LinearLayout uiBgRow = paddedRow(12);
+        uiBgRow.setBackground(ui.ripple(14));
+        uiBgRow.addView(monochromeBadge(R.drawable.settings_icon_background));
+        uiBgRow.addView(ui.text("模块页面背景", 16, ui.primary), new LinearLayout.LayoutParams(0, -2, 1f));
+        uiBgValue = ui.text("", 14, ui.secondary);
+        uiBgValue.setSingleLine(true);
+        uiBgValue.setEllipsize(TextUtils.TruncateAt.END);
+        uiBgValue.setGravity(Gravity.END);
+        LinearLayout.LayoutParams uiBgLp = new LinearLayout.LayoutParams(-2, -2);
+        uiBgLp.setMarginStart(dp(10));
+        uiBgRow.addView(uiBgValue, uiBgLp);
+        uiBgRow.addView(rightIcon(R.drawable.settings_icon_unfold, 16));
+        uiBgRow.setOnClickListener(this::chooseUiBackground);
+        uiAppearance.addView(uiBgRow);
+
+        section(module, "作用域");
+        LinearLayout scopes = ui.group(module);
+        scopeCustomization = iconSwitchRow(scopes, R.drawable.settings_icon_scope, "启用作用域自定义",
+                "单独开关应用作用域并覆盖卡片与背景",
+                enabled -> requestAppearance(new RenderOptions(enabled, appearance.colorEnabled(),
+                        appearance.colorMode(), appearance.color(), appearance.immersive(), appearance.overrides())));
+
+        scopeModDrawer = addDrawerRow(scopes, R.drawable.settings_icon_apps, "启用模块修改的作用域", null, true,
+                this::toggleScopeModifications);
+        disableFlagSecureDivider = ui.divider(56);
+        scopes.addView(disableFlagSecureDivider);
+        disableFlagSecure = iconSwitchRow(scopes, R.drawable.settings_icon_screenshot_shield, "启用屏蔽截屏保护",
+                "移除模块作用域内界面的防截屏限制（FLAG_SECURE）",
+                enabled -> sendControl(controlIntent().putExtra(DISABLE_FLAG_SECURE, enabled),
+                        "正在保存屏蔽截屏保护设置…"));
+        disableScreenRecordProtectDivider = ui.divider(56);
+        scopes.addView(disableScreenRecordProtectDivider);
+        disableScreenRecordProtect = iconSwitchRow(scopes, R.drawable.settings_icon_screen_record, "启用屏蔽录屏保护",
+                "解除锁屏与模块作用域内界面的录屏黑屏/禁止录制保护",
+                enabled -> sendControl(controlIntent().putExtra(DISABLE_SCREEN_RECORD_PROTECT, enabled),
+                        "正在保存屏蔽录屏保护设置…"));
+
+        section(module, "配置管理");
+        LinearLayout configGroup = ui.group(module);
+        addMoreActionRow(configGroup, R.drawable.settings_icon_export, "导出配置",
+                "将当前全部模块设置导出为 JSON 文件", false, this::exportConfig);
+        addMoreActionRow(configGroup, R.drawable.settings_icon_import, "导入配置",
+                "从 JSON 配置文件恢复全部模块设置", true, this::importConfig);
+        addMoreActionRow(configGroup, R.drawable.settings_icon_reset, "恢复默认设置",
+                "重置通知、锁屏、壁纸、主题与作用域", true, this::confirmResetDefaults);
+
+        section(module, "维护");
+        LinearLayout maintenance = ui.group(module);
+        restartDrawer = addDrawerRow(maintenance, R.drawable.settings_icon_restart, "重启作用域",
+                "按勾选重启系统界面、设置等作用域", false,
+                this::toggleRestartScopes);
+        maintenance.addView(ui.divider(56));
+        LinearLayout logsRow = paddedRow(12);
+        logsRow.setBackground(ui.ripple(14));
+        logsRow.addView(monochromeBadge(R.drawable.settings_icon_logs));
+        LinearLayout logsTexts = ui.column();
+        logsTexts.addView(ui.text("运行日志", 16, ui.primary));
+        logsTexts.addView(secondaryNote("查看模块运行日志与报错，支持保存分享"));
+        logsRow.addView(logsTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        logsRow.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        logsRow.setOnClickListener(v -> {
+            featureParent = 2;
+            navigate(RUNTIME_LOGS_PAGE);
+            refreshRuntimeLogs();
+        });
+        maintenance.addView(logsRow);
+    }
+
+    private void invalidateDock() {
+        if (!drawingDockBackdrop && navigation != null && navigation.getVisibility() == View.VISIBLE) {
+            navigation.invalidate();
+        }
+    }
+
+    private void buildNavigationDock(FrameLayout pageHost) {
+        navigation = new LiquidGlassDockLayout();
+        navigation.setPadding(dp(8), dp(6), dp(8), dp(6));
+        navigation.setElevation(dp(12));
+        navigation.setClipToOutline(true);
+        navigation.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), view.getHeight() * 0.5f);
+            }
+        });
+        int[] tabIcons = {R.drawable.settings_icon_home, R.drawable.settings_icon_features,
+                R.drawable.settings_icon_module};
+        String[] tabLabels = {"首页", "功能", "更多"};
+        for (int i = 0; i < tabLabels.length; i++) {
+            final int destination = i;
+            LinearLayout container = ui.column();
+            container.setGravity(Gravity.CENTER);
+            container.setPadding(0, dp(6), 0, dp(6));
+            container.setContentDescription(tabLabels[i]);
+            container.setOnClickListener(v -> navigate(destination));
+
+            ImageView icon = new ImageView(this);
+            icon.setImageResource(tabIcons[i]);
+            icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+            container.addView(icon, new LinearLayout.LayoutParams(dp(22), dp(22)));
+
+            TextView label = ui.text(tabLabels[i], 12, ui.secondary);
+            label.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
+            labelLp.topMargin = dp(2);
+            container.addView(label, labelLp);
+
+            LinearLayout.LayoutParams placement = new LinearLayout.LayoutParams(0, -2, 1);
+            placement.setMarginStart(dp(3));
+            placement.setMarginEnd(dp(3));
+            navigation.addView(container, placement);
+            tabs.add(new TabHolder(container, icon, label));
+        }
+        FrameLayout.LayoutParams dock = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+        dock.setMarginStart(dp(20));
+        dock.setMarginEnd(dp(20));
+        dock.bottomMargin = dp(14);
+        pageHost.addView(navigation, dock);
+    }
+
+    private LinearLayout paddedRow(int verticalDp) {
+        LinearLayout row = ui.horizontal();
+        row.setPadding(dp(6), dp(verticalDp), dp(6), dp(verticalDp));
+        row.setMinimumHeight(dp(50));
+        return row;
+    }
+
+    private FrameLayout monochromeBadge(int iconRes) {
+        FrameLayout badge = ui.iconBadge(iconRes, ui.selection, ui.accent, 34, 18, 10);
+        LinearLayout.LayoutParams badgeLp = (LinearLayout.LayoutParams) badge.getLayoutParams();
+        badgeLp.setMarginEnd(dp(12));
+        monochromeBadges.add(badge);
+        return badge;
+    }
+
+    private ImageView rightIcon(int iconRes, int sizeDp) {
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setImageTintList(ColorStateList.valueOf(ui.secondary));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp));
+        lp.setMarginStart(dp(6));
+        icon.setLayoutParams(lp);
+        return icon;
+    }
+
+    private TextView secondaryNote(String note) {
+        TextView view = ui.text(note, 12.5f, ui.secondary);
+        view.setMaxLines(4);
+        view.setEllipsize(TextUtils.TruncateAt.END);
+        view.setPadding(0, dp(2), 0, 0);
+        return view;
+    }
+
+    private TextView infoIconRow(LinearLayout card, int iconRes, String label, String value) {
+        LinearLayout row = paddedRow(11);
+        row.addView(monochromeBadge(iconRes));
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text(label, 16, ui.primary);
+        texts.addView(titleView);
+        TextView detail = ui.text(value, 13.5f, ui.secondary);
+        detail.setPadding(0, dp(2), 0, 0);
+        detail.setMaxLines(2);
+        detail.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(detail);
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        card.addView(row);
+        return detail;
+    }
+
+    private Switch iconSwitchRow(LinearLayout card, int iconRes, String label, String note,
+            Consumer<Boolean> change) {
+        LinearLayout row = paddedRow(11);
+        row.addView(monochromeBadge(iconRes));
+        LinearLayout texts = ui.column();
+        texts.addView(ui.text(label, 16, ui.primary));
+        if (note != null) {
+            TextView noteView = secondaryNote(note);
+            noteView.setTag("row_note");
+            texts.addView(noteView);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Switch toggle = createStyledSwitch(change);
+        toggle.setTag(row);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-2, -2);
+        swLp.setMarginStart(dp(10));
+        row.addView(toggle, swLp);
+        row.setOnClickListener(v -> {
+            if (toggle.isEnabled()) {
+                toggle.performClick();
+            }
+        });
+        card.addView(row);
+        return toggle;
+    }
+
+    private Switch switchRow(LinearLayout card, String label, String note, boolean withDivider,
+            Consumer<Boolean> change) {
+        LinearLayout wrapper = ui.column();
+        if (withDivider) {
+            wrapper.addView(ui.divider(4));
+        }
+        LinearLayout row = paddedRow(11);
+        LinearLayout texts = ui.column();
+        texts.addView(ui.text(label, 16, ui.primary));
+        if (note != null) {
+            texts.addView(secondaryNote(note));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        Switch toggle = createStyledSwitch(change);
+        toggle.setTag(wrapper);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-2, -2);
+        swLp.setMarginStart(dp(10));
+        row.addView(toggle, swLp);
+        row.setOnClickListener(v -> {
+            if (toggle.isEnabled()) {
+                toggle.performClick();
+            }
+        });
+        wrapper.addView(row);
+        card.addView(wrapper);
+        return toggle;
+    }
+
+    private Switch createStyledSwitch(Consumer<Boolean> change) {
+        Switch toggle = new Switch(this);
+        ui.styleSwitchColors(toggle);
+        toggle.setOnCheckedChangeListener((view, checked) -> {
+            if (!syncing) {
+                change.accept(checked);
+            }
+        });
+        controls.add(toggle);
+        styledSwitches.add(toggle);
+        return toggle;
+    }
+
+    private View navRow(LinearLayout card, String label, String note, boolean withDivider, Runnable action) {
+        LinearLayout wrapper = ui.column();
+        if (withDivider) {
+            wrapper.addView(ui.divider(4));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        LinearLayout texts = ui.column();
+        texts.addView(ui.text(label, 16, ui.primary));
+        if (note != null) {
+            texts.addView(secondaryNote(note));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        row.setOnClickListener(v -> action.run());
+        wrapper.addView(row);
+        card.addView(wrapper);
+        controls.add(row);
+        return wrapper;
+    }
+
+    private SelectorHolder addSelectorRow(LinearLayout card, String label, String note, boolean withDivider,
+            Consumer<View> onTap) {
+        LinearLayout wrapper = ui.column();
+        if (withDivider) {
+            wrapper.addView(ui.divider(4));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text(label, 16, ui.primary);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        if (note != null) {
+            texts.addView(secondaryNote(note));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("", 13.5f, ui.secondary);
+        value.setSingleLine(true);
+        value.setEllipsize(TextUtils.TruncateAt.END);
+        value.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
+        valLp.setMarginStart(dp(6));
+        row.addView(value, valLp);
+
+        row.addView(rightIcon(R.drawable.settings_icon_unfold, 16));
+        row.setOnClickListener(v -> onTap.accept(row));
+        wrapper.addView(row);
+        card.addView(wrapper);
+        controls.add(row);
+        return new SelectorHolder(wrapper, row, value);
+    }
+
+    private ExpandableMultiSelect addDrawerRow(LinearLayout card, int iconRes, String label, String note,
+            boolean withDivider, Runnable onTap) {
+        LinearLayout wrapper = ui.column();
+        if (withDivider) {
+            wrapper.addView(ui.divider(iconRes != 0 ? 56 : 4));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        if (iconRes != 0) {
+            row.addView(monochromeBadge(iconRes));
+        }
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text(label, 16, ui.primary);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        if (note != null) {
+            texts.addView(secondaryNote(note));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("", 13.5f, ui.secondary);
+        value.setSingleLine(true);
+        value.setEllipsize(TextUtils.TruncateAt.END);
+        value.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
+        valLp.setMarginStart(dp(6));
+        row.addView(value, valLp);
+
+        FrameLayout endSlot = new FrameLayout(this);
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(-2, -2);
+        endLp.setMarginStart(dp(6));
+        row.addView(endSlot, endLp);
+
+        ImageView arrow = new ImageView(this);
+        arrow.setImageResource(R.drawable.settings_icon_chevron_right);
+        arrow.setImageTintList(ColorStateList.valueOf(ui.secondary));
+        arrow.setRotation(90f);
+        endSlot.addView(arrow, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        row.setOnClickListener(v -> onTap.run());
+        wrapper.addView(row);
+        ExpandableMultiSelect drawer = new ExpandableMultiSelect(wrapper, row, value, endSlot, arrow);
+        drawers.add(drawer);
+        card.addView(wrapper);
+        controls.add(row);
+        return drawer;
+    }
+
+    private Switch optionSwitch(LinearLayout content, String label, String note, String key,
+            boolean fallback, boolean withDivider) {
+        Boolean stored = DARK_THEME.equals(key) ? ThemePreferences.read(this)
+                : ThemePreferences.readNotificationOption(this, key);
+        Switch option = switchRow(content, label, note, withDivider, checked -> {
+            preferences.edit().putBoolean(key, checked).apply();
+            if (QS_THEME.equals(key)) {
+                updateQsThemeVisibility(selectedStyle);
+            }
+            requestStyle(null);
+        });
+        boolean previous = syncing;
+        syncing = true;
+        option.setChecked(stored != null ? stored : preferences.getBoolean(key, fallback));
+        syncing = previous;
+        return option;
+    }
+
+    private String appVersion() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName + " (" + info.getLongVersionCode() + ")";
+        } catch (PackageManager.NameNotFoundException unavailable) {
+            return "版本未知";
+        }
+    }
+
+    private void readDevice() {
+        new Thread(() -> {
+            DeviceStatus.Device device = DeviceStatus.read();
+            runOnUiThread(() -> {
+                if (!isDestroyed()) {
+                    deviceModel.setText(device.model());
+                    deviceSystem.setText(device.version());
+                    deviceBuild.setText(device.build());
+                }
+            });
+        }, "NotificationGlass device info").start();
+    }
+
+    private void openArtwork(String page) {
+        if (LockArtworkOwner.isManagedByStandalone(this)) {
+            standaloneArtwork = true;
+            updateControlAvailability();
+            return;
+        }
+        Intent intent = new Intent(this, LockArtworkActivity.class)
+                .putExtra(LockArtworkActivity.PAGE, page);
+        int themeMode = readUiThemeMode();
+        int baseColor = themeMode == UI_THEME_CUSTOM ? readUiCustomColor() : resolveThemeColor();
+        intent.putExtra(LockArtworkActivity.EXTRA_UI_THEME_MODE, themeMode);
+        intent.putExtra(LockArtworkActivity.EXTRA_UI_THEME_COLOR, baseColor);
+        int bgMode = readUiBgMode();
+        intent.putExtra(LockArtworkActivity.EXTRA_UI_BG_MODE, bgMode);
+        if (bgMode == SurfaceOptions.COLOR) {
+            int solid = LockWallpaper.resolvePageColor(baseColor, ui.dark);
+            int cardSurface = ui.dark ? 0xe0212331 : 0xecffffff;
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_BG_COLOR, solid);
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_CARD_COLOR, cardSurface);
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_BAR_COLOR, solid);
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_LIGHT_BARS, Color.luminance(solid) > 0.45f);
+        } else if (bgMode == SurfaceOptions.LOCK) {
+            int desktopMode = ThemePreferences.readDesktopBgMode(this);
+            if (desktopMode == SurfaceOptions.COLOR) {
+                int solid = LockWallpaper.resolvePageColor(baseColor, ui.dark);
+                int cardSurface = ui.dark ? 0xe0212331 : 0xecffffff;
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_BG_MODE, SurfaceOptions.COLOR);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_BG_COLOR, solid);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_CARD_COLOR, cardSurface);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_BAR_COLOR, solid);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_LIGHT_BARS, Color.luminance(solid) > 0.45f);
+            } else {
+                int variant = currentWallpaperVariant();
+                boolean showPhone = ThemePreferences.readPhoneArt(this);
+                boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+                boolean chibiEnabled = ThemePreferences.readChibiWallpaperEnabled(this);
+                boolean chibiFollow = variant == 3 && chibiEnabled && ThemePreferences.readChibiWallpaperFollow(this);
+                int pVariant = chibiFollow ? currentPortraitVariant() : -1;
+                SurfaceOptions.BackgroundParams params = surfaces != null
+                        ? surfaces.params() : SurfaceOptions.BackgroundParams.STANDARD;
+                int cardSurface = ui.dark ? 0xd4212331 : 0xe0ffffff;
+                int barTint = SettingsUi.blend(ui.background, baseColor, ui.dark ? 0.32f : 0.22f);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_CARD_COLOR, cardSurface);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_BAR_COLOR, barTint);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_LIGHT_BARS, !ui.dark);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_BLUR_DP,
+                        LockWallpaper.MAX_LAYER_BLUR_DP * params.layerBlur() / 100f);
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_BRIGHTNESS, params.brightness());
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_CONTRAST, params.contrast());
+                intent.putExtra(LockArtworkActivity.EXTRA_UI_SATURATION, params.saturation());
+                if (desktopMode == SurfaceOptions.CUSTOM || desktopMode == SurfaceOptions.PRESET
+                        || (chibiFollow && (pVariant == 1 || pVariant == 2))) {
+                    Bitmap followBmp = loadUiBackgroundWallpaper();
+                    if (followBmp != null && !followBmp.isRecycled()) {
+                        File cachedFile = new File(getCacheDir(), "ng_ui_bg_wallpaper.png");
+                        try (java.io.FileOutputStream out = new java.io.FileOutputStream(cachedFile)) {
+                            if (followBmp.compress(Bitmap.CompressFormat.PNG, 100, out)) {
+                                intent.putExtra(LockArtworkActivity.EXTRA_UI_WALLPAPER_FILE, cachedFile.getAbsolutePath());
+                            }
+                        } catch (IOException | RuntimeException ignored) {
+                        }
+                    }
+                }
+                int effectiveVariant = LockWallpaper.effectiveLockVariant(variant, currentPortraitVariant(), chibiEnabled);
+                if (landscape) {
+                    String[] assets = showPhone ? LockWallpaper.LANDSCAPE_IMAGES : LockWallpaper.LANDSCAPE_NO_PHONE;
+                    intent.putExtra(LockArtworkActivity.EXTRA_UI_WALLPAPER_ASSET, assets[effectiveVariant]);
+                } else {
+                    if (showPhone) {
+                        intent.putExtra(LockArtworkActivity.EXTRA_UI_WALLPAPER_ARCHIVE, LockWallpaper.ARCHIVE.getPath());
+                        intent.putExtra(LockArtworkActivity.EXTRA_UI_WALLPAPER_ENTRY, LockWallpaper.IMAGES[effectiveVariant]);
+                    }
+                    intent.putExtra(LockArtworkActivity.EXTRA_UI_WALLPAPER_ASSET, LockWallpaper.PORTRAIT_NO_PHONE[effectiveVariant]);
+                }
+            }
+        } else {
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_CARD_COLOR, ui.surface);
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_BAR_COLOR, ui.background);
+            intent.putExtra(LockArtworkActivity.EXTRA_UI_LIGHT_BARS, !ui.dark);
+        }
+        startActivity(intent);
+    }
+
+    private void navigate(int destination) {
+        if (activeDrawer != null) {
+            activeDrawer.collapse();
+        }
+        if (destination != 1 && featuresSearchActive) {
+            exitFeaturesSearch();
+        }
+        if (destination == ICON_PAGE) featureParent = 1;
+        screen = destination;
+        for (int i = 0; i < screens.size(); i++) {
+            View page = screens.get(i);
+            page.setVisibility(i == screen ? View.VISIBLE : View.GONE);
+            if (page instanceof ScrollView scroll) {
+                scroll.setClipToPadding(false);
+                scroll.setPadding(0, 0, 0, dp(i < 3 ? 112 : 20) + navBarInset);
+            }
+        }
+        if (featuresScroll != null) {
+            featuresScroll.setClipToPadding(false);
+            featuresScroll.setPadding(0, 0, 0, dp(112) + navBarInset);
+        }
+        if (screen == RUNTIME_LOGS_PAGE && currentLogText.isEmpty() && !loadingLogs) {
+            refreshRuntimeLogs();
+        }
+        title.setMaxLines(screen == SYSTEM_LOCK_STYLES_PAGE ? 1 : Integer.MAX_VALUE);
+        title.setEllipsize(screen == SYSTEM_LOCK_STYLES_PAGE ? TextUtils.TruncateAt.END : null);
+        if (screen == SYSTEM_LOCK_STYLES_PAGE) {
+            title.setText(themePickerTitle());
+        } else {
+            title.setText(PAGE_TITLES[screen]);
+        }
+        title.setTextSize(screen == 0 ? 28 : screen < 3 ? 28 : 20);
+        if (screen == 0) {
+            ui.icon(title, R.mipmap.ic_launcher, 34, null, false);
+        } else {
+            title.setCompoundDrawablesRelative(null, null, null, null);
+        }
+        back.setVisibility(screen >= 3 ? View.VISIBLE : View.GONE);
+        navigation.setVisibility(screen >= 3 ? View.GONE : View.VISIBLE);
+        invalidateDock();
+        refreshTabVisuals();
+    }
+
+    private void refreshTabVisuals() {
+        for (int i = 0; i < tabs.size(); i++) {
+            TabHolder holder = tabs.get(i);
+            boolean active = i == screen;
+            holder.container.setSelected(active);
+            if (active) {
+                GradientDrawable pill = new GradientDrawable();
+                int fill = ui.dark
+                        ? ((ui.selection & 0x00ffffff) | 0x88000000)
+                        : ((ui.selection & 0x00ffffff) | 0xb8000000);
+                pill.setColor(fill);
+                pill.setCornerRadius(dp(22));
+                pill.setStroke(Math.max(1, Math.round(ui.dpF(0.8f))), ui.dark ? 0x33ffffff : 0x66ffffff);
+                holder.container.setBackground(pill);
+            } else {
+                holder.container.setBackground(null);
+            }
+            holder.icon.setImageTintList(ColorStateList.valueOf(active ? ui.accent : ui.secondary));
+            holder.label.setTextColor(active ? ui.accent : ui.secondary);
+            holder.label.setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+        }
+        if (navigation != null) {
+            navigation.invalidate();
+        }
+    }
+
+    private int resolveThemeColor() {
+        if (appearance == null) {
+            return RenderOptions.DEFAULT_COLOR;
+        }
+        int follow = ThemePreferences.readLockFollow(this);
+        int palette = appearance.effectiveMode(-1, (follow & ThemePreferences.FOLLOW_COLOR) != 0);
+        if (palette == RenderOptions.CUSTOM) {
+            return appearance.color();
+        }
+        if (palette == RenderOptions.LOCK) {
+            int variant = currentWallpaperVariant();
+            if (variant == 3) {
+                boolean chibiEnabled = ThemePreferences.readChibiWallpaperEnabled(this);
+                boolean chibiFollow = chibiEnabled && ThemePreferences.readChibiWallpaperFollow(this);
+                int pVar = currentPortraitVariant();
+                if (!chibiEnabled || (chibiFollow && (pVar == 1 || pVar == 2))) {
+                    variant = pVar;
+                }
+            }
+            return LockWallpaper.clothesColor(variant, ui.dark);
+        }
+        return RenderOptions.DEFAULT_COLOR;
+    }
+
+    private int readUiThemeMode() {
+        return preferences.getInt(PREF_UI_THEME_MODE, UI_THEME_DEFAULT);
+    }
+
+    private int readUiCustomColor() {
+        return preferences.getInt(PREF_UI_THEME_COLOR, resolveThemeColor());
+    }
+
+    private void applyUiThemeMode() {
+        int mode = readUiThemeMode();
+        if (mode == UI_THEME_DEFAULT) {
+            ui.setMonochromeTheme();
+        } else if (mode == UI_THEME_CUSTOM) {
+            ui.setThemeColor(readUiCustomColor());
+        } else {
+            ui.setThemeColor(resolveThemeColor());
+        }
+    }
+
+    private void updateUiThemeLabel() {
+        if (uiThemeValue == null) {
+            return;
+        }
+        int mode = readUiThemeMode();
+        if (mode == UI_THEME_CUSTOM) {
+            uiThemeValue.setText(UI_THEME_CHOICES[mode] + " " + ThemeColorPicker.label(readUiCustomColor()));
+        } else {
+            uiThemeValue.setText(UI_THEME_CHOICES[mode]);
+        }
+    }
+
+    private void chooseUiTheme(View anchor) {
+        ui.showChoicePopup(anchor, UI_THEME_CHOICES, readUiThemeMode(), null, which -> {
+            if (which == UI_THEME_CUSTOM) {
+                ThemeColorPicker.show(this, readUiCustomColor(), picked -> {
+                    preferences.edit()
+                            .putInt(PREF_UI_THEME_MODE, UI_THEME_CUSTOM)
+                            .putInt(PREF_UI_THEME_COLOR, picked)
+                            .apply();
+                    applyThemeColors();
+                });
+            } else {
+                preferences.edit().putInt(PREF_UI_THEME_MODE, which).apply();
+                applyThemeColors();
+            }
+        });
+    }
+
+    private int readUiBgMode() {
+        int mode = preferences.getInt(PREF_UI_BG_MODE, SurfaceOptions.DEFAULT);
+        return Math.max(SurfaceOptions.DEFAULT, Math.min(SurfaceOptions.LOCK, mode));
+    }
+
+    private void updateUiBgLabel() {
+        if (uiBgValue != null) {
+            uiBgValue.setText(UI_BG_CHOICES[readUiBgMode()]);
+        }
+    }
+
+    private void chooseUiBackground(View anchor) {
+        ui.showChoicePopup(anchor, UI_BG_CHOICES, readUiBgMode(), null, which -> {
+            preferences.edit().putInt(PREF_UI_BG_MODE, which).apply();
+            applyUiBackground();
+            refreshSearchHistory();
+        });
+    }
+
+    private void applyEdgeToEdgeInsets() {
+        if (toolbarHeader != null) {
+            toolbarHeader.setPadding(dp(16), dp(10) + statusBarInset, dp(16), dp(8));
+        }
+        if (navigation != null && navigation.getLayoutParams() instanceof FrameLayout.LayoutParams dockLp) {
+            int targetBottom = dp(14) + navBarInset;
+            if (dockLp.bottomMargin != targetBottom) {
+                dockLp.bottomMargin = targetBottom;
+                navigation.setLayoutParams(dockLp);
+            }
+        }
+        for (int i = 0; i < screens.size(); i++) {
+            View page = screens.get(i);
+            if (page instanceof ScrollView scroll) {
+                scroll.setClipToPadding(false);
+                scroll.setPadding(0, 0, 0, dp(i < 3 ? 112 : 20) + navBarInset);
+            }
+        }
+        if (featuresScroll != null) {
+            featuresScroll.setClipToPadding(false);
+            featuresScroll.setPadding(0, 0, 0, dp(112) + navBarInset);
+        }
+        if (logsPageRoot != null) {
+            logsPageRoot.setPadding(0, 0, 0, navBarInset);
+        }
+        if (systemLockStylesPageRoot != null) {
+            systemLockStylesPageRoot.setPadding(0, 0, 0, navBarInset);
+        }
+    }
+
+    private static float sampleEffectiveWallpaperLuminance(
+            Bitmap bmp, ColorMatrix matrix, int scrimColor, boolean topStrip) {
+        if (bmp == null || bmp.isRecycled() || bmp.getWidth() <= 0 || bmp.getHeight() <= 0) {
+            return 0f;
+        }
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int yStart = topStrip ? 0 : Math.max(0, Math.round(h * 0.90f));
+        int yEnd = topStrip ? Math.max(1, Math.round(h * 0.09f)) : h;
+        int stepX = Math.max(1, w / 24);
+        int stepY = Math.max(1, (yEnd - yStart) / 6);
+        float[] m = matrix != null ? matrix.getArray() : null;
+        float scrimA = Color.alpha(scrimColor) / 255f;
+        float invScrimA = 1f - scrimA;
+        float scrimR = Color.red(scrimColor);
+        float scrimG = Color.green(scrimColor);
+        float scrimB = Color.blue(scrimColor);
+        double totalLuma = 0d;
+        int count = 0;
+        for (int y = yStart; y < yEnd; y += stepY) {
+            for (int x = 0; x < w; x += stepX) {
+                int px = bmp.getPixel(x, y);
+                float r = Color.red(px);
+                float g = Color.green(px);
+                float b = Color.blue(px);
+                if (m != null && m.length >= 20) {
+                    float nr = m[0] * r + m[1] * g + m[2] * b + m[4];
+                    float ng = m[5] * r + m[6] * g + m[7] * b + m[9];
+                    float nb = m[10] * r + m[11] * g + m[12] * b + m[14];
+                    r = Math.max(0f, Math.min(255f, nr));
+                    g = Math.max(0f, Math.min(255f, ng));
+                    b = Math.max(0f, Math.min(255f, nb));
+                }
+                float fr = r * invScrimA + scrimR * scrimA;
+                float fg = g * invScrimA + scrimG * scrimA;
+                float fb = b * invScrimA + scrimB * scrimA;
+                totalLuma += Color.luminance(Color.rgb(
+                        Math.round(Math.max(0f, Math.min(255f, fr))),
+                        Math.round(Math.max(0f, Math.min(255f, fg))),
+                        Math.round(Math.max(0f, Math.min(255f, fb)))));
+                count++;
+            }
+        }
+        return count > 0 ? (float) (totalLuma / count) : 0f;
+    }
+
+    private void applyUiBackground() {
+        updateUiBgLabel();
+        invalidateDock();
+        if (rootContainer == null || uiWallpaperLayer == null || uiScrimLayer == null) {
+            return;
+        }
+        int mode = readUiBgMode();
+        int base = readUiThemeMode() == UI_THEME_CUSTOM ? readUiCustomColor() : resolveThemeColor();
+        if (mode == SurfaceOptions.DEFAULT) {
+            uiWallpaperLayer.setVisibility(View.GONE);
+            uiWallpaperLayer.setRenderEffect(null);
+            uiWallpaperLayer.clearColorFilter();
+            uiScrimLayer.setVisibility(View.GONE);
+            rootContainer.setBackgroundColor(ui.background);
+            ui.styleCards(ui.surface);
+            if (title != null) {
+                title.setTextColor(ui.primary);
+            }
+            if (back != null) {
+                back.setBackground(ui.shape(ui.surface, 20));
+            }
+            ui.styleEdgeToEdgeBars(!ui.dark, !ui.dark);
+            return;
+        }
+        if (mode == SurfaceOptions.COLOR
+                || (mode == SurfaceOptions.LOCK
+                && ThemePreferences.readDesktopBgMode(this) == SurfaceOptions.COLOR)) {
+            uiWallpaperLayer.setVisibility(View.GONE);
+            uiWallpaperLayer.setRenderEffect(null);
+            uiWallpaperLayer.clearColorFilter();
+            uiScrimLayer.setVisibility(View.GONE);
+            int solid = LockWallpaper.resolvePageColor(base, ui.dark);
+            rootContainer.setBackgroundColor(solid);
+            int cardSurface = ui.dark ? 0xe0212331 : 0xecffffff;
+            ui.styleCards(cardSurface);
+            if (back != null) {
+                back.setBackground(ui.shape(cardSurface, 20));
+            }
+            if (navigation != null) {
+                navigation.invalidate();
+            }
+            boolean lightBars = Color.luminance(solid) > 0.45f;
+            if (title != null) {
+                title.setTextColor(lightBars ? 0xff191c2e : Color.WHITE);
+            }
+            ui.styleEdgeToEdgeBars(lightBars, lightBars);
+            return;
+        }
+        Bitmap wallpaper = loadUiBackgroundWallpaper();
+        SurfaceOptions.BackgroundParams params = surfaces != null
+                ? surfaces.params() : SurfaceOptions.BackgroundParams.STANDARD;
+        int scrimColor = ui.dark ? 0x6614151e : 0x44f4f5f9;
+        boolean lightStatusBars = !ui.dark;
+        boolean lightNavBars = !ui.dark;
+        if (wallpaper != null && !wallpaper.isRecycled()) {
+            ColorMatrix cm = LockWallpaper.buildColorMatrix(
+                    params.brightness(), params.contrast(), params.saturation(), 255);
+            uiWallpaperLayer.setImageBitmap(wallpaper);
+            uiWallpaperLayer.setColorFilter(new ColorMatrixColorFilter(cm));
+            float blurRadius = ui.dpF(LockWallpaper.MAX_LAYER_BLUR_DP * params.layerBlur() / 100f);
+            uiWallpaperLayer.setRenderEffect(blurRadius > 0.5f
+                    ? RenderEffect.createBlurEffect(blurRadius, blurRadius, Shader.TileMode.CLAMP) : null);
+            uiWallpaperLayer.setVisibility(View.VISIBLE);
+            uiScrimLayer.setBackgroundColor(scrimColor);
+            uiScrimLayer.setVisibility(View.VISIBLE);
+            lightStatusBars = sampleEffectiveWallpaperLuminance(wallpaper, cm, scrimColor, true) > 0.48f;
+            lightNavBars = sampleEffectiveWallpaperLuminance(wallpaper, cm, scrimColor, false) > 0.48f;
+        } else {
+            uiWallpaperLayer.setVisibility(View.GONE);
+            uiScrimLayer.setVisibility(View.GONE);
+            rootContainer.setBackgroundColor(ui.background);
+        }
+        int cardSurface = ui.dark ? 0xd4212331 : 0xe0ffffff;
+        ui.styleCards(cardSurface);
+        if (back != null) {
+            back.setBackground(ui.shape(cardSurface, 20));
+        }
+        if (navigation != null) {
+            navigation.invalidate();
+        }
+        if (title != null) {
+            title.setTextColor(lightStatusBars ? 0xff191c2e : Color.WHITE);
+        }
+        ui.styleEdgeToEdgeBars(lightStatusBars, lightNavBars);
+    }
+
+    private void applyThemeColors() {
+        applyUiThemeMode();
+        updateUiThemeLabel();
+        applyUiBackground();
+        refreshTabVisuals();
+        for (TextView heading : sectionHeadings) {
+            heading.setTextColor(ui.accent);
+        }
+        for (TextView collapseBtn : drawerCollapseButtons) {
+            collapseBtn.setTextColor(ui.accent);
+        }
+        recolorBadge(activationBadge, ui.selection, ui.accent, 12);
+        if (themeLockButton != null) {
+            themeLockButton.restyle(ui.accent, ui.secondary);
+        }
+        for (FrameLayout badge : monochromeBadges) {
+            recolorBadge(badge, ui.selection, ui.accent, 10);
+        }
+        for (Switch toggle : styledSwitches) {
+            ui.styleSwitchColors(toggle);
+        }
+        for (SeekBar slider : styledSliders) {
+            ui.styleSliderColors(slider);
+        }
+        for (ExpandableMultiSelect drawer : drawers) {
+            drawer.restyle();
+        }
+        int accentOnText = Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE;
+        if (refreshLogsButton != null) {
+            refreshLogsButton.setBackground(ui.shape(ui.selection, 12));
+            refreshLogsButton.setTextColor(ui.accent);
+        }
+        if (clearLogsButton != null) {
+            clearLogsButton.setBackground(ui.shape(ui.selection, 12));
+            clearLogsButton.setTextColor(ui.accent);
+        }
+        if (saveLogsButton != null) {
+            saveLogsButton.setBackground(ui.shape(ui.selection, 14));
+            saveLogsButton.setTextColor(ui.accent);
+        }
+        if (shareLogsButton != null) {
+            shareLogsButton.setBackground(ui.shape(ui.accent, 14));
+            shareLogsButton.setTextColor(accentOnText);
+        }
+        updateSystemLockStyleActionButtons();
+        updateSystemLockStyleCardsUi();
+        refreshSearchHistory();
+        if (featuresSearchCard != null) {
+            GradientDrawable searchBg = new GradientDrawable();
+            searchBg.setColor(currentCardSurfaceColor());
+            searchBg.setCornerRadius(dp(23));
+            searchBg.setStroke(Math.max(1, Math.round(ui.dpF(0.8f))),
+                    ui.dark ? 0x28ffffff : 0x18000000);
+            featuresSearchCard.setBackground(searchBg);
+        }
+        if (featuresSearchIcon != null) {
+            featuresSearchIcon.setImageTintList(ColorStateList.valueOf(ui.secondary));
+        }
+        if (featuresSearchInput != null) {
+            featuresSearchInput.setTextColor(ui.primary);
+            featuresSearchInput.setHintTextColor(ui.secondary);
+            String q = featuresSearchInput.getText() == null ? "" : featuresSearchInput.getText().toString();
+            if (!q.trim().isEmpty()) {
+                filterFeaturesSearch(q);
+            }
+        }
+        if (featuresSearchClear != null) {
+            featuresSearchClear.setTextColor(ui.secondary);
+        }
+        if (featuresSearchCancel != null) {
+            featuresSearchCancel.setTextColor(ui.accent);
+        }
+        if (featuresSearchActive) {
+            refreshSearchHistory();
+        }
+    }
+
+    private void recolorBadge(FrameLayout badge, int bgColor, int iconColor, int radiusDp) {
+        if (badge == null) {
+            return;
+        }
+        if (badge.getBackground() instanceof GradientDrawable shape) {
+            shape.setColor(bgColor);
+        } else {
+            badge.setBackground(ui.shape(bgColor, radiusDp));
+        }
+        if (badge.getChildCount() > 0 && badge.getChildAt(0) instanceof ImageView image) {
+            image.setImageTintList(ColorStateList.valueOf(iconColor));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_WARM_STYLES) {
+            StyleRequest request = warmingStyles;
+            warmingStyles = null;
+            if (request != null && request == currentStyleRequest) {
+                if (resultCode == RESULT_OK) {
+                    wallpaperReady = true;
+                    sendStyleRequest(request, false);
+                } else {
+                    warmupFailed = true;
+                    finishStyleRequest(request, false, "请检查 LSPosed 壁纸作用域并重启壁纸进程", null);
+                }
+            }
+            return;
+        }
+        if (requestCode == REQUEST_EDIT_LOCK_STYLE) {
+            if (resultCode == RESULT_OK) {
+                reloadStylesOnNextResume = true;
+            } else {
+                Toast.makeText(this, "打开系统锁屏编辑页失败，请检查 LSPosed 壁纸作用域", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        Uri uri = data.getData();
+        if (requestCode == REQUEST_SAVE_LOG) {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) {
+                    throw new IOException("无法打开目标文件");
+                }
+                out.write(currentLogText.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                RuntimeLogStore.logApp(this, "Logs", "Saved log file via SAF");
+                Toast.makeText(this, "日志已保存", Toast.LENGTH_SHORT).show();
+            } catch (IOException | SecurityException error) {
+                RuntimeLogStore.logApp(this, "Logs", "Save failed: " + error.getMessage());
+                Toast.makeText(this, "保存日志失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQUEST_EXPORT_CONFIG) {
+            try (OutputStream out = getContentResolver().openOutputStream(uri)) {
+                if (out == null) {
+                    throw new IOException("无法打开目标文件");
+                }
+                ConfigBackup.ConfigData current = ConfigBackup.readCurrent(
+                        this, preferences, PREF_UI_THEME_MODE, PREF_UI_THEME_COLOR, PREF_UI_BG_MODE);
+                String json = ConfigBackup.toJson(current, appVersion());
+                out.write(json.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+                RuntimeLogStore.logApp(this, "Config", "Exported config JSON");
+                Toast.makeText(this, "配置已导出", Toast.LENGTH_SHORT).show();
+            } catch (IOException | JSONException | SecurityException error) {
+                RuntimeLogStore.logApp(this, "Config", "Export failed: " + error.getMessage());
+                Toast.makeText(this, "导出配置失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQUEST_IMPORT_CONFIG) {
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                if (in == null) {
+                    throw new IOException("无法读取所选文件");
+                }
+                byte[] bytes = in.readNBytes(256 * 1024 + 1);
+                if (bytes.length > 256 * 1024) {
+                    throw new IOException("配置文件过大");
+                }
+                ConfigBackup.ConfigData imported = ConfigBackup.fromJson(new String(bytes, StandardCharsets.UTF_8));
+                RuntimeLogStore.logApp(this, "Config", "Imported config JSON");
+                applyConfigBackup(imported, "已导入配置");
+            } catch (IOException | JSONException | SecurityException error) {
+                RuntimeLogStore.logApp(this, "Config", "Import failed: " + error.getMessage());
+                Toast.makeText(this, "导入配置失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void addMoreActionRow(LinearLayout group, int iconRes, String label, String note,
+            boolean withDivider, Runnable action) {
+        if (withDivider) {
+            group.addView(ui.divider(56));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        row.addView(monochromeBadge(iconRes));
+        LinearLayout texts = ui.column();
+        texts.addView(ui.text(label, 16, ui.primary));
+        if (note != null) {
+            texts.addView(secondaryNote(note));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        row.setOnClickListener(v -> action.run());
+        group.addView(row);
+        controls.add(row);
+    }
+
+    private void exportConfig() {
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "notification-glass-config-" + stamp + ".json");
+        try {
+            startActivityForResult(intent, REQUEST_EXPORT_CONFIG);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void importConfig() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/json", "text/plain", "application/octet-stream"});
+        try {
+            startActivityForResult(intent, REQUEST_IMPORT_CONFIG);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void confirmResetDefaults() {
+        new AlertDialog.Builder(this)
+                .setTitle("恢复默认设置")
+                .setMessage("将重置通知样式、控制中心、锁屏、壁纸、主题、背景参数、作用域与模块配色为默认值（保留当前模块总开关状态）。确定继续？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("恢复默认", (dialog, which) -> {
+                    boolean keepEnabled = ThemePreferences.readModule(this).enabled();
+                    RuntimeLogStore.logApp(this, "Config", "Restoring default settings");
+                    applyConfigBackup(ConfigBackup.defaults(keepEnabled), "已恢复默认设置");
+                })
+                .show();
+    }
+
+    private void applyConfigBackup(ConfigBackup.ConfigData data, String successToast) {
+        preferences.edit()
+                .putInt(PREF_UI_THEME_MODE, data.uiThemeMode())
+                .putInt(PREF_UI_THEME_COLOR, data.uiThemeColor())
+                .putInt(PREF_UI_BG_MODE, data.uiBgMode())
+                .apply();
+        applyThemeColors();
+        if (!standaloneArtwork) {
+            SharedPreferences art = LockArtworkProvider.preferences(this);
+            int flags = LockArtworkProvider.flags(art);
+            int nextFlags = data.lockSignature()
+                    ? (flags | LockArtworkProvider.SIGNATURE)
+                    : (flags & ~LockArtworkProvider.SIGNATURE);
+            if (nextFlags != flags) {
+                LockArtworkProvider.save(this, art.edit().putInt(LockArtworkProvider.DISPLAY_FLAGS, nextFlags));
+            }
+        }
+        pendingConfigToast = successToast;
+        sendControl(ConfigBackup.applyToIntent(controlIntent(), data), "正在应用配置…");
+    }
+
+    private LinearLayout buildRuntimeLogsPage() {
+        LinearLayout page = ui.column();
+        page.setPadding(dp(16), dp(4), dp(16), dp(16));
+
+        LinearLayout header = ui.horizontal();
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        logStatusView = ui.text("正在准备运行日志…", 12.5f, ui.secondary);
+        logStatusView.setMaxLines(2);
+        logStatusView.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(logStatusView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        refreshLogsButton = actionChip("刷新", ui.selection, ui.accent, this::refreshRuntimeLogs);
+        refreshLogsButton.setTextSize(12.5f);
+        refreshLogsButton.setPadding(dp(12), dp(6), dp(12), dp(6));
+        LinearLayout.LayoutParams refreshLp = new LinearLayout.LayoutParams(-2, dp(32));
+        refreshLp.setMarginStart(dp(8));
+        header.addView(refreshLogsButton, refreshLp);
+
+        clearLogsButton = actionChip("清空", ui.selection, ui.accent, this::clearRuntimeLogs);
+        clearLogsButton.setTextSize(12.5f);
+        clearLogsButton.setPadding(dp(12), dp(6), dp(12), dp(6));
+        LinearLayout.LayoutParams clearLp = new LinearLayout.LayoutParams(-2, dp(32));
+        clearLp.setMarginStart(dp(6));
+        header.addView(clearLogsButton, clearLp);
+
+        LinearLayout.LayoutParams headerLp = new LinearLayout.LayoutParams(-1, -2);
+        headerLp.bottomMargin = dp(10);
+        page.addView(header, headerLp);
+
+        FrameLayout logCard = new FrameLayout(this);
+        logCard.setBackground(ui.shape(ui.surface, 18));
+        logCard.setElevation(dp(2));
+        logScrollView = new ScrollView(this);
+        logScrollView.setVerticalScrollBarEnabled(true);
+        logScrollView.setClipToPadding(false);
+        logScrollView.setPadding(dp(14), dp(12), dp(14), dp(12));
+        logContentView = ui.text("正在抓取模块日志与系统 logcat…", 11.5f, ui.primary);
+        logContentView.setTypeface(Typeface.MONOSPACE);
+        logContentView.setTextIsSelectable(true);
+        logContentView.setLineSpacing(ui.dpF(2), 1.0f);
+        logScrollView.addView(logContentView, new FrameLayout.LayoutParams(-1, -2));
+        logCard.addView(logScrollView, new FrameLayout.LayoutParams(-1, -1));
+        page.addView(logCard, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout actions = ui.horizontal();
+        LinearLayout.LayoutParams actionsLp = new LinearLayout.LayoutParams(-1, -2);
+        actionsLp.topMargin = dp(12);
+        saveLogsButton = actionChip("保存日志", ui.selection, ui.accent, this::saveRuntimeLogs);
+        LinearLayout.LayoutParams saveLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        saveLp.setMarginEnd(dp(10));
+        actions.addView(saveLogsButton, saveLp);
+
+        shareLogsButton = actionChip("分享日志", ui.accent, Color.WHITE, this::shareRuntimeLogs);
+        actions.addView(shareLogsButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+        page.addView(actions, actionsLp);
+        return page;
+    }
+
+    private void refreshRuntimeLogs() {
+        if (loadingLogs) {
+            return;
+        }
+        loadingLogs = true;
+        if (logStatusView != null) {
+            logStatusView.setText("正在抓取运行日志与系统 logcat…");
+        }
+        String version = appVersion();
+        String fw = framework != null ? framework.getText().toString() : "";
+        new Thread(() -> {
+            RuntimeLogCollector.Snapshot snapshot = RuntimeLogCollector.collect(getApplicationContext(), version, fw);
+            runOnUiThread(() -> {
+                loadingLogs = false;
+                if (isDestroyed()) {
+                    return;
+                }
+                currentLogText = snapshot.text();
+                if (logStatusView != null) {
+                    logStatusView.setText(snapshot.summary());
+                }
+                if (logContentView != null) {
+                    logContentView.setText(currentLogText.isEmpty() ? "暂无日志内容" : currentLogText);
+                }
+                if (logScrollView != null) {
+                    logScrollView.post(() -> logScrollView.fullScroll(View.FOCUS_DOWN));
+                }
+            });
+        }, "NotificationGlass runtime logs").start();
+    }
+
+    private void clearRuntimeLogs() {
+        if (loadingLogs) {
+            return;
+        }
+        loadingLogs = true;
+        if (logStatusView != null) {
+            logStatusView.setText("正在清空模块运行日志…");
+        }
+        new Thread(() -> {
+            RuntimeLogCollector.clearLogs(getApplicationContext());
+            runOnUiThread(() -> {
+                loadingLogs = false;
+                if (!isDestroyed()) {
+                    Toast.makeText(this, "模块运行日志已清空", Toast.LENGTH_SHORT).show();
+                    refreshRuntimeLogs();
+                }
+            });
+        }, "NotificationGlass clear logs").start();
+    }
+
+    private String logFileName() {
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        return "notification-glass-log-" + stamp + ".txt";
+    }
+
+    private void saveRuntimeLogs() {
+        if (currentLogText == null || currentLogText.isBlank()) {
+            Toast.makeText(this, "暂无可保存的日志", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("text/plain");
+        intent.putExtra(Intent.EXTRA_TITLE, logFileName());
+        try {
+            startActivityForResult(intent, REQUEST_SAVE_LOG);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void shareRuntimeLogs() {
+        if (currentLogText == null || currentLogText.isBlank()) {
+            Toast.makeText(this, "暂无可分享的日志", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            String name = logFileName();
+            Uri uri = RuntimeLogProvider.writeShareFile(this, name, currentLogText);
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_STREAM, uri);
+            send.putExtra(Intent.EXTRA_SUBJECT, name);
+            send.setClipData(ClipData.newRawUri(name, uri));
+            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            RuntimeLogStore.logApp(this, "Logs", "Shared log file: " + name);
+            startActivity(Intent.createChooser(send, "分享运行日志"));
+        } catch (IOException | RuntimeException error) {
+            RuntimeLogStore.logApp(this, "Logs", "Share failed: " + error.getMessage());
+            Toast.makeText(this, "分享日志失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putInt("screen", screen);
+        state.putInt("feature_parent", featureParent);
+        state.putInt("theme_picker_mode", themePickerMode);
+        state.putInt("theme_picker_parent", themePickerParent);
+        state.putInt("theme_picker_selection", selectedSystemLockStyleId);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (screen == 1 && featuresSearchActive) {
+            exitFeaturesSearch();
+            return;
+        }
+        if (screen == BACKGROUND_PARAMS_PAGE) {
+            navigate(WALLPAPER_PAGE);
+        } else if (screen == SYSTEM_LOCK_STYLES_PAGE) {
+            if (applyingSystemLockStyle) {
+                Toast.makeText(this, "正在应用，请稍候", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            navigate(themePickerParent);
+        } else if (screen >= 3) {
+            navigate(featureParent);
+        } else if (screen != 0) {
+            navigate(0);
+        } else {
+            super.onBackPressed();
+        }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        lockArtworkPackages = LockArtworkOwner.watchStandalone(this, installed -> {
+            standaloneArtwork = installed;
+            updateControlAvailability();
+        });
+    }
+
+    @Override
+    protected void onStop() {
+        if (lockArtworkPackages != null) {
+            unregisterReceiver(lockArtworkPackages);
+            lockArtworkPackages = null;
+        }
+        super.onStop();
+    }
+
+    private void registerSystemAodObserver() {
+        if (systemAodObserver != null) {
+            return;
+        }
+        ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
+            @Override
+            public void onChange(boolean selfChange, Uri uri) {
+                if (!isDestroyed()) {
+                    updateControlAvailability();
+                }
+            }
+        };
+        try {
+            for (Uri uri : new Uri[]{
+                    ThemePreferences.systemAodSwitchUri(),
+                    ThemePreferences.systemAodEnableUri(),
+                    ThemePreferences.systemDozeEnabledUri()}) {
+                if (uri != null) {
+                    getContentResolver().registerContentObserver(uri, false, observer);
+                }
+            }
+            systemAodObserver = observer;
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (systemAodObserver != null) {
+            try {
+                getContentResolver().unregisterContentObserver(systemAodObserver);
+            } catch (RuntimeException ignored) {
+            }
+            systemAodObserver = null;
+        }
+        if (staleScopeDialog != null && staleScopeDialog.isShowing()) {
+            staleScopeDialog.dismiss();
+        }
+        staleScopeDialog = null;
+        if (invalidScopeDialog != null && invalidScopeDialog.isShowing()) {
+            invalidScopeDialog.dismiss();
+        }
+        invalidScopeDialog = null;
+        super.onDestroy();
+    }
+
+    @Override
+    protected void onPause() {
+        stylesResumed = false;
+        super.onPause();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        stylesResumed = true;
+        if (reloadStylesOnNextResume && screen == SYSTEM_LOCK_STYLES_PAGE) {
+            reloadStylesOnNextResume = false;
+            loadSystemLockStyles();
+        } else {
+            pumpStyleRequests();
+        }
+        customThemeActive = ThemePreferences.isCustomThemeApplied();
+        updateControlAvailability();
+        if (!waiting) {
+            sendControl(controlIntent().putExtra(SHORTCUT_QUERY, true), "正在读取模块状态…");
+        }
+    }
+
+    private int dp(int value) {
+        return ui.dp(value);
+    }
+
+    private TextView section(LinearLayout content, String label) {
+        TextView heading = ui.heading(label);
+        sectionHeadings.add(heading);
+        content.addView(heading);
+        return heading;
+    }
+
+    private LinearLayout addEmptyStateCard(LinearLayout page, String message) {
+        LinearLayout card = ui.group(page);
+        TextView text = ui.text(message, 14f, ui.secondary);
+        text.setGravity(Gravity.CENTER);
+        text.setPadding(dp(16), dp(22), dp(16), dp(22));
+        card.addView(text, new LinearLayout.LayoutParams(-1, -2));
+        card.setVisibility(View.GONE);
+        return card;
+    }
+
+    private void chooseSurface(View anchor, boolean card, int scope) {
+        String[] modes = card ? CARD_CHOICES : BACKGROUND_CHOICES;
+        String[] items;
+        if (scope < 0) {
+            items = modes;
+        } else {
+            items = new String[modes.length + 1];
+            items[0] = "跟随全局";
+            System.arraycopy(modes, 0, items, 1, modes.length);
+        }
+        SurfaceOptions.Choice saved = scope < 0 ? null : surfaces.scopes().get(scope);
+        int current = scope < 0 ? (card ? surfaces.cards() : surfaces.background())
+                : (card ? saved.cards() : saved.background()) + 1;
+        ui.showChoicePopup(anchor, items, current, null, position ->
+                requestSurfaces(surfaces.withMode(card, scope, position - (scope < 0 ? 0 : 1))));
+    }
+
+    private void backgroundParamsControls(LinearLayout page) {
+        bgPreviewSectionHeading = section(page, "实时效果预览");
+        LinearLayout previewCard = ui.group(page);
+        bgPreviewCard = previewCard;
+        previewCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        bgGeneralPreviewBox = buildGeneralPreview();
+        previewCard.addView(bgGeneralPreviewBox, previewLayoutParams(118));
+        bgShadePreviewBox = buildShadePreview();
+        previewCard.addView(bgShadePreviewBox, previewLayoutParams(132));
+        bgPreviewNote = ui.text("透明度和背景模糊仅作用于通知与控制中心界面；通用调整作用于全部启用页面。", 12.5f, ui.secondary);
+        previewCard.addView(bgPreviewNote);
+
+        bgParamsSectionHeading = section(page, "背景参数调节");
+        LinearLayout drawerCard = ui.group(page);
+        bgDrawerCard = drawerCard;
+        cardGroups.add(drawerCard);
+
+        LinearLayout generalContent = ui.column();
+        generalContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        LinearLayout generalRow1 = sliderRow(generalContent);
+        layerBlurSlider = backgroundSlider(generalRow1, "图层模糊", 100, "%", false);
+        brightnessSlider = backgroundSlider(generalRow1, "亮度", 200, "%", true);
+        LinearLayout generalRow2 = sliderRow(generalContent);
+        contrastSlider = backgroundSlider(generalRow2, "对比度", 200, "%", false);
+        saturationSlider = backgroundSlider(generalRow2, "饱和度", 200, "%", true);
+
+        LinearLayout shadeContent = ui.column();
+        shadeContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        LinearLayout shadeRow = sliderRow(shadeContent);
+        transparencySlider = backgroundSlider(shadeRow, "透明度", 100, "%", false);
+        backdropBlurSlider = backgroundSlider(shadeRow, "背景模糊", 100, "%", true);
+
+        addBackgroundDrawer(drawerCard, "通用调整", "图层模糊、亮度、对比度与饱和度",
+                false, true, generalContent, () -> {
+                    SurfaceOptions.BackgroundParams std = SurfaceOptions.BackgroundParams.STANDARD;
+                    loadBackgroundSliders(new SurfaceOptions.BackgroundParams(
+                            transparencySlider.getProgress(),
+                            std.layerBlur(),
+                            backdropBlurSlider.getProgress(),
+                            std.brightness(),
+                            std.contrast(),
+                            std.saturation(),
+                            surfaces.params().blurRadius()));
+                    saveBackgroundParams();
+                });
+        addBackgroundDrawer(drawerCard, "通知与控制中心调整", "透明度与背景模糊",
+                true, false, shadeContent, () -> {
+                    SurfaceOptions.BackgroundParams std = SurfaceOptions.BackgroundParams.STANDARD;
+                    loadBackgroundSliders(new SurfaceOptions.BackgroundParams(
+                            std.transparency(),
+                            layerBlurSlider.getProgress(),
+                            std.backdropBlur(),
+                            brightnessSlider.getProgress(),
+                            contrastSlider.getProgress(),
+                            saturationSlider.getProgress(),
+                            surfaces.params().blurRadius()));
+                    saveBackgroundParams();
+                });
+        bgParamsEmptyCard = addEmptyStateCard(page, "当前页面背景均为「保持原样」或模块未生效，暂无可调节的背景参数");
+
+        loadBackgroundSliders(surfaces.params());
+    }
+
+    private void addBackgroundDrawer(LinearLayout card, String label, String note, boolean withDivider,
+            boolean isGeneral, View content, Runnable onResetSection) {
+        LinearLayout wrapper = ui.column();
+        if (withDivider) {
+            wrapper.addView(ui.divider(4));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text(label, 16, ui.primary);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        TextView noteView = null;
+        if (note != null) {
+            noteView = secondaryNote(note);
+            texts.addView(noteView);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("标准", 13.5f, ui.secondary);
+        value.setSingleLine(true);
+        value.setEllipsize(TextUtils.TruncateAt.END);
+        value.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
+        valLp.setMarginStart(dp(6));
+        row.addView(value, valLp);
+
+        FrameLayout endSlot = new FrameLayout(this);
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(-2, -2);
+        endLp.setMarginStart(dp(6));
+        row.addView(endSlot, endLp);
+
+        ImageView arrow = new ImageView(this);
+        arrow.setImageResource(R.drawable.settings_icon_chevron_right);
+        arrow.setImageTintList(ColorStateList.valueOf(ui.secondary));
+        arrow.setRotation(90f);
+        endSlot.addView(arrow, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        wrapper.addView(row);
+
+        LinearLayout drawer = ui.column();
+        drawer.setVisibility(View.GONE);
+        drawer.setPadding(dp(4), 0, dp(4), dp(4));
+        drawer.addView(ui.divider(10));
+        drawer.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        drawer.addView(ui.divider(10));
+
+        LinearLayout drawerActions = ui.horizontal();
+        drawerActions.setPadding(0, dp(4), 0, dp(2));
+        TextView resetBtn = ui.text("恢复默认", 14, ui.secondary);
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setMinHeight(dp(40));
+        resetBtn.setBackground(ui.ripple(12));
+        resetBtn.setOnClickListener(v -> onResetSection.run());
+        drawerActions.addView(resetBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        controls.add(resetBtn);
+
+        TextView collapseBtn = ui.text("收起", 14, ui.accent);
+        collapseBtn.setTypeface(null, Typeface.BOLD);
+        collapseBtn.setGravity(Gravity.CENTER);
+        collapseBtn.setMinHeight(dp(40));
+        collapseBtn.setBackground(ui.ripple(12));
+        collapseBtn.setOnClickListener(v -> toggleBackgroundDrawer(isGeneral, wrapper));
+        drawerActions.addView(collapseBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        drawerCollapseButtons.add(collapseBtn);
+        drawer.addView(drawerActions, new LinearLayout.LayoutParams(-1, -2));
+
+        wrapper.addView(drawer);
+        row.setOnClickListener(v -> toggleBackgroundDrawer(isGeneral, wrapper));
+        card.addView(wrapper);
+        controls.add(row);
+
+        if (isGeneral) {
+            bgGeneralDrawerWrapper = wrapper;
+            bgGeneralDrawerNote = noteView;
+            generalDrawerValue = value;
+            generalDrawerBody = drawer;
+            generalDrawerArrow = arrow;
+        } else {
+            bgShadeDrawerWrapper = wrapper;
+            shadeDrawerValue = value;
+            shadeDrawerBody = drawer;
+            shadeDrawerArrow = arrow;
+        }
+    }
+
+    private void toggleBackgroundDrawer(boolean isGeneral, View wrapper) {
+        View targetBody = isGeneral ? generalDrawerBody : shadeDrawerBody;
+        ImageView targetArrow = isGeneral ? generalDrawerArrow : shadeDrawerArrow;
+        View otherBody = isGeneral ? shadeDrawerBody : generalDrawerBody;
+        ImageView otherArrow = isGeneral ? shadeDrawerArrow : generalDrawerArrow;
+        if (targetBody == null || targetArrow == null) {
+            return;
+        }
+        boolean opening = targetBody.getVisibility() != View.VISIBLE;
+        if (opening && otherBody != null && otherBody.getVisibility() == View.VISIBLE) {
+            otherBody.setVisibility(View.GONE);
+            if (otherArrow != null) {
+                otherArrow.setRotation(90f);
+            }
+        }
+        targetBody.setVisibility(opening ? View.VISIBLE : View.GONE);
+        targetArrow.setRotation(opening ? 270f : 90f);
+        if (opening) {
+            wrapper.post(() -> wrapper.requestRectangleOnScreen(
+                    new Rect(0, 0, wrapper.getWidth(), wrapper.getHeight()), false));
+        }
+    }
+
+    private void updateBackgroundDrawerSummaries() {
+        if (layerBlurSlider == null) {
+            return;
+        }
+        SurfaceOptions.BackgroundParams std = SurfaceOptions.BackgroundParams.STANDARD;
+        if (generalDrawerValue != null) {
+            int blur = layerBlurSlider.getProgress();
+            int brightness = brightnessSlider.getProgress();
+            int contrast = contrastSlider.getProgress();
+            int saturation = saturationSlider.getProgress();
+            boolean standardGeneral = blur == std.layerBlur() && brightness == std.brightness()
+                    && contrast == std.contrast() && saturation == std.saturation();
+            generalDrawerValue.setText(standardGeneral ? "标准"
+                    : "模糊 " + blur + "% · 亮度 " + brightness + "%");
+        }
+        if (shadeDrawerValue != null) {
+            int transparency = transparencySlider.getProgress();
+            int backdropBlur = backdropBlurSlider.getProgress();
+            boolean standardShade = transparency == std.transparency() && backdropBlur == std.backdropBlur();
+            shadeDrawerValue.setText(standardShade ? "标准"
+                    : "透明 " + transparency + "% · 模糊 " + backdropBlur + "%");
+        }
+    }
+
+    private void materialParamsControls(LinearLayout page) {
+        LinearLayout previewCard = ui.group(page);
+        matPreviewCard = previewCard;
+        previewCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        previewCard.addView(buildMaterialPreview(), previewLayoutParams(156));
+        TextView previewTip = ui.text(
+                "统一作用于所有选用「液态玻璃」或「纯色」的通知、控制中心、音量条、电源滑块与系统卡片。",
+                12.5f, ui.secondary);
+        previewCard.addView(previewTip);
+
+        LinearLayout drawerCard = ui.group(page);
+        LinearLayout.LayoutParams drawerLp = (LinearLayout.LayoutParams) drawerCard.getLayoutParams();
+        if (drawerLp != null && drawerLp.topMargin < dp(12)) {
+            drawerLp.topMargin = dp(12);
+        }
+        matDrawerCard = drawerCard;
+        cardGroups.add(drawerCard);
+
+        LinearLayout glassContent = ui.column();
+        glassContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        LinearLayout glassPresets = ui.horizontal();
+        glassPresets.setPadding(0, 0, 0, dp(10));
+        addMaterialPresetChip(glassPresets, "通透", false, () -> applyGlassPreset(115, 90, 60, 110, 55));
+        addMaterialPresetChip(glassPresets, "标准", true, () -> applyGlassPreset(100, 100, 100, 100, 100));
+        addMaterialPresetChip(glassPresets, "磨砂", true, () -> applyGlassPreset(70, 50, 165, 65, 165));
+        addMaterialPresetChip(glassPresets, "去高光", true, () -> applyGlassPreset(80, 0, 140, 0, 140));
+        glassContent.addView(glassPresets, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout glassRow1 = sliderRow(glassContent);
+        glassRefractionSlider = materialSlider(glassRow1, "折射强度",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
+        glassDispersionSlider = materialSlider(glassRow1, "色散强度",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, true);
+        LinearLayout glassRow2 = sliderRow(glassContent);
+        glassBlurSlider = materialSlider(glassRow2, "玻璃模糊",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
+        glassSpecularSlider = materialSlider(glassRow2, "高光亮边",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, true);
+        LinearLayout glassRow3 = sliderRow(glassContent);
+        glassTintSlider = materialSlider(glassRow3, "底色浓度",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
+        View glassSpacer = new View(this);
+        LinearLayout.LayoutParams spacerLp = new LinearLayout.LayoutParams(0, 1, 1f);
+        spacerLp.leftMargin = dp(12);
+        glassRow3.addView(glassSpacer, spacerLp);
+
+        LinearLayout solidContent = ui.column();
+        solidContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        LinearLayout solidPresets = ui.horizontal();
+        solidPresets.setPadding(0, 0, 0, dp(10));
+        addMaterialPresetChip(solidPresets, "标准", false, () -> applySolidPreset(
+                MaterialParams.DEFAULT_SOLID_ALPHA, MaterialParams.DEFAULT_SOLID_BRIGHTNESS,
+                MaterialParams.DEFAULT_SOLID_SATURATION, MaterialParams.DEFAULT_SOLID_BORDER));
+        addMaterialPresetChip(solidPresets, "柔亮", true, () -> applySolidPreset(88, 118, 78, 110));
+        addMaterialPresetChip(solidPresets, "深邃", true, () -> applySolidPreset(92, 74, 104, 125));
+        addMaterialPresetChip(solidPresets, "微透", true, () -> applySolidPreset(64, 102, 82, 155));
+        solidContent.addView(solidPresets, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout solidRow1 = sliderRow(solidContent);
+        solidAlphaSlider = materialSlider(solidRow1, "不透明度",
+                MaterialParams.SOLID_ALPHA_MIN, MaterialParams.SOLID_ALPHA_MAX, false);
+        solidBrightnessSlider = materialSlider(solidRow1, "纯色亮度",
+                MaterialParams.SOLID_BRIGHTNESS_MIN, MaterialParams.SOLID_BRIGHTNESS_MAX, true);
+        LinearLayout solidRow2 = sliderRow(solidContent);
+        solidSaturationSlider = materialSlider(solidRow2, "纯色饱和度",
+                MaterialParams.SOLID_SATURATION_MIN, MaterialParams.SOLID_SATURATION_MAX, false);
+        solidBorderSlider = materialSlider(solidRow2, "描边强度",
+                MaterialParams.SOLID_BORDER_MIN, MaterialParams.SOLID_BORDER_MAX, true);
+
+        addMaterialDrawer(drawerCard, "液态玻璃参数", "折射、色散、模糊、高光与底色",
+                false, true, glassContent, () -> applyGlassPreset(100, 100, 100, 100, 100));
+        addMaterialDrawer(drawerCard, "纯色参数", "不透明度、亮度、饱和度与描边强度",
+                true, false, solidContent, () -> applySolidPreset(
+                        MaterialParams.DEFAULT_SOLID_ALPHA, MaterialParams.DEFAULT_SOLID_BRIGHTNESS,
+                        MaterialParams.DEFAULT_SOLID_SATURATION, MaterialParams.DEFAULT_SOLID_BORDER));
+        matParamsEmptyCard = addEmptyStateCard(page, "当前未启用任何液态玻璃或纯色样式，暂无可调节的材质参数");
+
+        loadMaterialSliders(materialParams);
+    }
+
+    private void addMaterialDrawer(LinearLayout card, String label, String note, boolean withDivider,
+            boolean isGlass, View content, Runnable onResetSection) {
+        LinearLayout wrapper = ui.column();
+        if (withDivider) {
+            wrapper.addView(ui.divider(4));
+        }
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text(label, 16, ui.primary);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        if (note != null) {
+            texts.addView(secondaryNote(note));
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("标准", 13.5f, ui.secondary);
+        value.setSingleLine(true);
+        value.setEllipsize(TextUtils.TruncateAt.END);
+        value.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
+        valLp.setMarginStart(dp(6));
+        row.addView(value, valLp);
+
+        FrameLayout endSlot = new FrameLayout(this);
+        LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(-2, -2);
+        endLp.setMarginStart(dp(6));
+        row.addView(endSlot, endLp);
+
+        ImageView arrow = new ImageView(this);
+        arrow.setImageResource(R.drawable.settings_icon_chevron_right);
+        arrow.setImageTintList(ColorStateList.valueOf(ui.secondary));
+        arrow.setRotation(90f);
+        endSlot.addView(arrow, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
+        wrapper.addView(row);
+
+        LinearLayout drawer = ui.column();
+        drawer.setVisibility(View.GONE);
+        drawer.setPadding(dp(4), 0, dp(4), dp(4));
+        drawer.addView(ui.divider(10));
+        drawer.addView(content, new LinearLayout.LayoutParams(-1, -2));
+        drawer.addView(ui.divider(10));
+
+        LinearLayout drawerActions = ui.horizontal();
+        drawerActions.setPadding(0, dp(4), 0, dp(2));
+        TextView resetBtn = ui.text("恢复默认", 14, ui.secondary);
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setMinHeight(dp(40));
+        resetBtn.setBackground(ui.ripple(12));
+        resetBtn.setOnClickListener(v -> onResetSection.run());
+        drawerActions.addView(resetBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        controls.add(resetBtn);
+
+        TextView collapseBtn = ui.text("收起", 14, ui.accent);
+        collapseBtn.setTypeface(null, Typeface.BOLD);
+        collapseBtn.setGravity(Gravity.CENTER);
+        collapseBtn.setMinHeight(dp(40));
+        collapseBtn.setBackground(ui.ripple(12));
+        collapseBtn.setOnClickListener(v -> toggleMaterialDrawer(isGlass, wrapper));
+        drawerActions.addView(collapseBtn, new LinearLayout.LayoutParams(0, -2, 1f));
+        drawerCollapseButtons.add(collapseBtn);
+        drawer.addView(drawerActions, new LinearLayout.LayoutParams(-1, -2));
+
+        wrapper.addView(drawer);
+        row.setOnClickListener(v -> toggleMaterialDrawer(isGlass, wrapper));
+        card.addView(wrapper);
+        controls.add(row);
+
+        if (isGlass) {
+            matGlassDrawerWrapper = wrapper;
+            glassDrawerValue = value;
+            glassDrawerBody = drawer;
+            glassDrawerArrow = arrow;
+        } else {
+            matSolidDrawerWrapper = wrapper;
+            solidDrawerValue = value;
+            solidDrawerBody = drawer;
+            solidDrawerArrow = arrow;
+        }
+    }
+
+    private void toggleMaterialDrawer(boolean isGlass, View wrapper) {
+        View targetBody = isGlass ? glassDrawerBody : solidDrawerBody;
+        ImageView targetArrow = isGlass ? glassDrawerArrow : solidDrawerArrow;
+        View otherBody = isGlass ? solidDrawerBody : glassDrawerBody;
+        ImageView otherArrow = isGlass ? solidDrawerArrow : glassDrawerArrow;
+        if (targetBody == null || targetArrow == null) {
+            return;
+        }
+        boolean opening = targetBody.getVisibility() != View.VISIBLE;
+        if (opening && otherBody != null && otherBody.getVisibility() == View.VISIBLE) {
+            otherBody.setVisibility(View.GONE);
+            if (otherArrow != null) {
+                otherArrow.setRotation(90f);
+            }
+        }
+        targetBody.setVisibility(opening ? View.VISIBLE : View.GONE);
+        targetArrow.setRotation(opening ? 270f : 90f);
+        if (opening) {
+            wrapper.post(() -> wrapper.requestRectangleOnScreen(
+                    new Rect(0, 0, wrapper.getWidth(), wrapper.getHeight()), false));
+        }
+    }
+
+    private void updateMaterialDrawerSummaries() {
+        MaterialParams mp = readMaterialSliders();
+        if (glassDrawerValue != null) {
+            boolean standardGlass = mp.glassRefraction() == 100 && mp.glassDispersion() == 100
+                    && mp.glassBlur() == 100 && mp.glassSpecular() == 100 && mp.glassTint() == 100;
+            glassDrawerValue.setText(standardGlass ? "标准"
+                    : "高光 " + mp.glassSpecular() + "% · 浓度 " + mp.glassTint() + "%");
+        }
+        if (solidDrawerValue != null) {
+            boolean standardSolid = mp.solidAlpha() == MaterialParams.DEFAULT_SOLID_ALPHA
+                    && mp.solidBrightness() == MaterialParams.DEFAULT_SOLID_BRIGHTNESS
+                    && mp.solidSaturation() == MaterialParams.DEFAULT_SOLID_SATURATION
+                    && mp.solidBorder() == MaterialParams.DEFAULT_SOLID_BORDER;
+            solidDrawerValue.setText(standardSolid ? "标准"
+                    : "不透明度 " + mp.solidAlpha() + "% · 亮度 " + mp.solidBrightness() + "%");
+        }
+    }
+
+    private void addMaterialPresetChip(LinearLayout row, String label, boolean withMargin, Runnable onTap) {
+        TextView chip = ui.text(label, 12.5f, ui.primary);
+        chip.setTypeface(null, Typeface.BOLD);
+        chip.setGravity(Gravity.CENTER);
+        chip.setBackground(ui.shape(ui.selection, 12));
+        chip.setOnClickListener(v -> onTap.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(34), 1f);
+        if (withMargin) {
+            lp.leftMargin = dp(6);
+        }
+        row.addView(chip, lp);
+        controls.add(chip);
+    }
+
+    private FrameLayout buildMaterialPreview() {
+        FrameLayout frame = previewFrame();
+        materialPreviewCanvas = new View(this) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Rect glassBounds = new Rect();
+            private final Rect solidBounds = new Rect();
+            private final RectF rectF = new RectF();
+            private final Path glassPath = new Path();
+            private final Path solidPath = new Path();
+            private final float[] corners = new float[4];
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                int w = getWidth();
+                int h = getHeight();
+                if (w <= 0 || h <= 0) {
+                    return;
+                }
+                Bitmap wallpaper = loadPreviewWallpaper();
+                drawBackdrop(canvas, w, h, wallpaper);
+
+                MaterialParams mp = readMaterialSliders();
+                MaterialParams.setActive(mp);
+
+                int pad = dp(12);
+                int gap = dp(10);
+                int cardW = Math.max(1, (w - pad * 2 - gap) / 2);
+                int cardH = Math.max(1, h - pad * 2);
+                float radius = ui.dpF(18);
+
+                glassBounds.set(pad, pad, pad + cardW, pad + cardH);
+                rectF.set(glassBounds);
+                glassPath.rewind();
+                glassPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+                LiquidGlass.setUniformRadius(corners, radius);
+                boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, this, glassBounds,
+                        corners, glassPath, 6f, 20f, 24f, .42f, 255,
+                        (recording, padded) -> {
+                            drawBackdrop(recording, w, h, wallpaper);
+                            return true;
+                        });
+                LiquidGlass.drawSpecularOverlay(canvas, this, glassBounds, corners, glassPath,
+                        true, !refracted, 255, 0x42101826);
+
+                int solidLeft = pad + cardW + gap;
+                solidBounds.set(solidLeft, pad, solidLeft + cardW, pad + cardH);
+                rectF.set(solidBounds);
+                solidPath.rewind();
+                solidPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+                int sampleBase = appearance != null && appearance.colorEnabled()
+                        ? appearance.color() : RenderOptions.DEFAULT_COLOR;
+                int solidColor = mp.applySolidArgb(sampleBase, 255);
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(solidColor);
+                canvas.drawPath(solidPath, paint);
+                int borderAlpha = mp.scaleBorderAlpha(0x36);
+                if (borderAlpha > 0) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(ui.dpF(1.3f));
+                    paint.setColor((borderAlpha << 24) | 0x00ffffff);
+                    canvas.drawPath(solidPath, paint);
+                }
+
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                textPaint.setTextSize(ui.dpF(13.5f));
+                textPaint.setColor(Color.WHITE);
+                float cy = pad + cardH * 0.46f;
+                canvas.drawText("液态玻璃", glassBounds.exactCenterX(), cy, textPaint);
+
+                double lum = Color.luminance(0xff000000 | (solidColor & 0x00ffffff));
+                textPaint.setColor(lum > 0.55 ? 0xff101826 : Color.WHITE);
+                canvas.drawText("纯色效果", solidBounds.exactCenterX(), cy, textPaint);
+
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(ui.dpF(11f));
+                textPaint.setColor(0xd8ffffff);
+                canvas.drawText("高光 " + mp.glassSpecular() + "% · 浓度 " + mp.glassTint() + "%",
+                        glassBounds.exactCenterX(), cy + ui.dpF(20), textPaint);
+                textPaint.setColor(lum > 0.55 ? 0xb0101826 : 0xd8ffffff);
+                canvas.drawText("不透明度 " + mp.solidAlpha() + "% · 亮度 " + mp.solidBrightness() + "%",
+                        solidBounds.exactCenterX(), cy + ui.dpF(20), textPaint);
+            }
+
+            private void drawBackdrop(Canvas canvas, int w, int h, Bitmap wallpaper) {
+                if (wallpaper != null && !wallpaper.isRecycled()) {
+                    float scale = Math.max((float) w / wallpaper.getWidth(), (float) h / wallpaper.getHeight());
+                    float dw = wallpaper.getWidth() * scale;
+                    float dh = wallpaper.getHeight() * scale;
+                    float left = (w - dw) * 0.5f;
+                    float top = (h - dh) * 0.5f;
+                    rectF.set(left, top, left + dw, top + dh);
+                    paint.setShader(null);
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setColor(Color.WHITE);
+                    canvas.drawBitmap(wallpaper, null, rectF, paint);
+                } else {
+                    paint.setStyle(Paint.Style.FILL);
+                    paint.setShader(new android.graphics.LinearGradient(0, 0, w, h,
+                            new int[]{0xff1e3a8a, 0xff6d28d9, 0xffbe185d}, null, Shader.TileMode.CLAMP));
+                    canvas.drawRect(0, 0, w, h, paint);
+                    paint.setShader(null);
+                }
+            }
+        };
+        frame.addView(materialPreviewCanvas, new FrameLayout.LayoutParams(-1, -1));
+        return frame;
+    }
+
+    private SeekBar materialSlider(LinearLayout row, String name, int min, int max, boolean endColumn) {
+        LinearLayout column = ui.column();
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (endColumn) {
+            colParams.leftMargin = dp(12);
+        }
+        row.addView(column, colParams);
+
+        LinearLayout header = ui.horizontal();
+        TextView label = ui.text(name, 13, ui.primary);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("100%", 13, ui.secondary);
+        header.addView(value, new LinearLayout.LayoutParams(-2, -2));
+        column.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(max - min);
+        slider.setTag(min);
+        slider.setContentDescription(name);
+        ui.styleSliderColors(slider);
+        int pad = dp(8);
+        slider.setPadding(pad, dp(2), pad, dp(2));
+        slider.setThumbOffset(pad);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText((progress + min) + "%");
+                updateMaterialDrawerSummaries();
+                updateDependentSliderStates();
+                if (materialPreviewCanvas != null) {
+                    materialPreviewCanvas.invalidate();
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                saveMaterialParams();
+            }
+        });
+        column.addView(slider, new LinearLayout.LayoutParams(-1, dp(34)));
+        controls.add(slider);
+        styledSliders.add(slider);
+        return slider;
+    }
+
+    private static int sliderValue(SeekBar slider, int fallback) {
+        if (slider == null) {
+            return fallback;
+        }
+        int min = slider.getTag() instanceof Integer offset ? offset : 0;
+        return slider.getProgress() + min;
+    }
+
+    private static void setSliderValue(SeekBar slider, int actual) {
+        if (slider == null) {
+            return;
+        }
+        int min = slider.getTag() instanceof Integer offset ? offset : 0;
+        slider.setProgress(Math.max(0, Math.min(slider.getMax(), actual - min)));
+    }
+
+    private MaterialParams readMaterialSliders() {
+        if (glassRefractionSlider == null) {
+            return materialParams;
+        }
+        return new MaterialParams(
+                sliderValue(glassRefractionSlider, 100),
+                sliderValue(glassDispersionSlider, 100),
+                sliderValue(glassBlurSlider, 100),
+                sliderValue(glassSpecularSlider, 100),
+                sliderValue(glassTintSlider, 100),
+                sliderValue(solidAlphaSlider, MaterialParams.DEFAULT_SOLID_ALPHA),
+                sliderValue(solidBrightnessSlider, MaterialParams.DEFAULT_SOLID_BRIGHTNESS),
+                sliderValue(solidSaturationSlider, MaterialParams.DEFAULT_SOLID_SATURATION),
+                sliderValue(solidBorderSlider, MaterialParams.DEFAULT_SOLID_BORDER)
+        );
+    }
+
+    private void loadMaterialSliders(MaterialParams params) {
+        if (glassRefractionSlider == null || params == null) {
+            return;
+        }
+        boolean wasSyncing = syncing;
+        syncing = true;
+        setSliderValue(glassRefractionSlider, params.glassRefraction());
+        setSliderValue(glassDispersionSlider, params.glassDispersion());
+        setSliderValue(glassBlurSlider, params.glassBlur());
+        setSliderValue(glassSpecularSlider, params.glassSpecular());
+        setSliderValue(glassTintSlider, params.glassTint());
+        setSliderValue(solidAlphaSlider, params.solidAlpha());
+        setSliderValue(solidBrightnessSlider, params.solidBrightness());
+        setSliderValue(solidSaturationSlider, params.solidSaturation());
+        setSliderValue(solidBorderSlider, params.solidBorder());
+        syncing = wasSyncing;
+        updateMaterialDrawerSummaries();
+        if (materialPreviewCanvas != null) {
+            materialPreviewCanvas.invalidate();
+        }
+    }
+
+    private void applyGlassPreset(int refraction, int dispersion, int blur, int specular, int tint) {
+        MaterialParams cur = readMaterialSliders();
+        loadMaterialSliders(new MaterialParams(refraction, dispersion, blur, specular, tint,
+                cur.solidAlpha(), cur.solidBrightness(), cur.solidSaturation(), cur.solidBorder()));
+        saveMaterialParams();
+    }
+
+    private void applySolidPreset(int alpha, int brightness, int saturation, int border) {
+        MaterialParams cur = readMaterialSliders();
+        loadMaterialSliders(new MaterialParams(cur.glassRefraction(), cur.glassDispersion(),
+                cur.glassBlur(), cur.glassSpecular(), cur.glassTint(),
+                alpha, brightness, saturation, border));
+        saveMaterialParams();
+    }
+
+    private void saveMaterialParams() {
+        if (syncing || waiting || glassRefractionSlider == null) {
+            return;
+        }
+        MaterialParams next = readMaterialSliders();
+        materialParams = next;
+        MaterialParams.setActive(next);
+        sendControl(controlIntent().putExtra(MATERIAL_PARAMS, next.encode()), "正在保存材质参数…");
+    }
+
+    private TextView actionChip(String label, int bgColor, int textColor, Runnable onTap) {
+        TextView chip = ui.text(label, 14, textColor);
+        chip.setTypeface(null, Typeface.BOLD);
+        chip.setGravity(Gravity.CENTER);
+        chip.setBackground(ui.shape(bgColor, 14));
+        chip.setOnClickListener(v -> onTap.run());
+        return chip;
+    }
+
+    private LinearLayout.LayoutParams previewLayoutParams(int heightDp) {
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, dp(heightDp));
+        params.bottomMargin = dp(10);
+        return params;
+    }
+
+    private FrameLayout previewFrame() {
+        FrameLayout frame = new FrameLayout(this);
+        float radius = ui.dpF(16);
+        frame.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), radius);
+            }
+        });
+        frame.setClipToOutline(true);
+        return frame;
+    }
+
+    private FrameLayout buildGeneralPreview() {
+        FrameLayout frame = previewFrame();
+        generalPreviewLayer = new ImageView(this);
+        generalPreviewLayer.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(generalPreviewLayer, new FrameLayout.LayoutParams(-1, -1));
+
+        View overlay = new View(this) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF rect = new RectF();
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float w = getWidth();
+                float h = getHeight();
+                float pad = ui.dpF(12);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x52ffffff);
+                rect.set(pad, pad, pad + w * 0.34f, pad + ui.dpF(12));
+                canvas.drawRoundRect(rect, ui.dpF(6), ui.dpF(6), paint);
+
+                paint.setColor(0x36ffffff);
+                rect.set(pad, pad + ui.dpF(22), w - pad, pad + ui.dpF(56));
+                canvas.drawRoundRect(rect, ui.dpF(12), ui.dpF(12), paint);
+                rect.set(pad, pad + ui.dpF(64), w - pad, h - pad);
+                canvas.drawRoundRect(rect, ui.dpF(12), ui.dpF(12), paint);
+
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(ui.dpF(1));
+                paint.setColor(0x58ffffff);
+                rect.set(ui.dpF(0.5f), ui.dpF(0.5f), w - ui.dpF(0.5f), h - ui.dpF(0.5f));
+                canvas.drawRoundRect(rect, ui.dpF(16), ui.dpF(16), paint);
+            }
+        };
+        frame.addView(overlay, new FrameLayout.LayoutParams(-1, -1));
+        frame.addView(previewBadge("通用页面效果"), badgeLayoutParams());
+        return frame;
+    }
+
+    private FrameLayout buildShadePreview() {
+        FrameLayout frame = previewFrame();
+        shadePreviewUnderlying = new View(this) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF rect = new RectF();
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float w = getWidth();
+                float h = getHeight();
+                boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                        == Configuration.UI_MODE_NIGHT_YES;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(dark ? 0xff1b2134 : 0xffeef2fb);
+                canvas.drawRect(0, 0, w, h, paint);
+
+                float pad = ui.dpF(12);
+                float iconSize = ui.dpF(36);
+                float gap = (w - pad * 2 - iconSize * 4) / 3f;
+                int[] iconColors = {0xff4c7cf3, 0xff2eb88a, 0xffef7a55, 0xff9d6af2};
+                float iconTop = ui.dpF(20);
+                for (int i = 0; i < 4; i++) {
+                    float left = pad + i * (iconSize + gap);
+                    paint.setColor(iconColors[i]);
+                    rect.set(left, iconTop, left + iconSize, iconTop + iconSize);
+                    canvas.drawRoundRect(rect, ui.dpF(10), ui.dpF(10), paint);
+                    paint.setColor(dark ? 0xffd5dcf2 : 0xff2b3145);
+                    rect.set(left + ui.dpF(4), iconTop + iconSize + ui.dpF(6),
+                            left + iconSize - ui.dpF(4), iconTop + iconSize + ui.dpF(12));
+                    canvas.drawRoundRect(rect, ui.dpF(3), ui.dpF(3), paint);
+                }
+
+                float cardTop = iconTop + iconSize + ui.dpF(22);
+                paint.setColor(dark ? 0xff2a324b : 0xffffffff);
+                rect.set(pad, cardTop, w - pad, h - ui.dpF(14));
+                canvas.drawRoundRect(rect, ui.dpF(12), ui.dpF(12), paint);
+
+                paint.setColor(dark ? 0xffa6b3d6 : 0xff5a6687);
+                rect.set(pad + ui.dpF(12), cardTop + ui.dpF(12), w * 0.58f, cardTop + ui.dpF(21));
+                canvas.drawRoundRect(rect, ui.dpF(4), ui.dpF(4), paint);
+                paint.setColor(dark ? 0xff6f7c9e : 0xff9aa5c2);
+                rect.set(pad + ui.dpF(12), cardTop + ui.dpF(29), w - pad - ui.dpF(16), cardTop + ui.dpF(37));
+                canvas.drawRoundRect(rect, ui.dpF(4), ui.dpF(4), paint);
+            }
+        };
+        frame.addView(shadePreviewUnderlying, new FrameLayout.LayoutParams(-1, -1));
+
+        shadePreviewLayer = new ImageView(this);
+        shadePreviewLayer.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(shadePreviewLayer, new FrameLayout.LayoutParams(-1, -1));
+
+        View shadeOverlay = new View(this) {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final RectF rect = new RectF();
+
+            @Override
+            protected void onDraw(Canvas canvas) {
+                float w = getWidth();
+                float h = getHeight();
+                float pad = ui.dpF(12);
+                float half = (w - pad * 3) / 2f;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(0x52ffffff);
+                rect.set(pad, ui.dpF(14), pad + half, ui.dpF(48));
+                canvas.drawRoundRect(rect, ui.dpF(14), ui.dpF(14), paint);
+                rect.set(pad * 2 + half, ui.dpF(14), w - pad, ui.dpF(48));
+                canvas.drawRoundRect(rect, ui.dpF(14), ui.dpF(14), paint);
+
+                paint.setColor(0x40ffffff);
+                rect.set(pad, ui.dpF(56), w - pad, ui.dpF(92));
+                canvas.drawRoundRect(rect, ui.dpF(14), ui.dpF(14), paint);
+                rect.set(pad, ui.dpF(100), w - pad, h - ui.dpF(12));
+                canvas.drawRoundRect(rect, ui.dpF(14), ui.dpF(14), paint);
+
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(ui.dpF(1));
+                paint.setColor(0x60ffffff);
+                rect.set(ui.dpF(0.5f), ui.dpF(0.5f), w - ui.dpF(0.5f), h - ui.dpF(0.5f));
+                canvas.drawRoundRect(rect, ui.dpF(16), ui.dpF(16), paint);
+            }
+        };
+        frame.addView(shadeOverlay, new FrameLayout.LayoutParams(-1, -1));
+        frame.addView(previewBadge("通知与控制中心"), badgeLayoutParams());
+        return frame;
+    }
+
+    private TextView previewBadge(String label) {
+        TextView badge = ui.text(label, 11, Color.WHITE);
+        badge.setBackground(ui.shape(0x78000000, 10));
+        badge.setPadding(dp(8), dp(3), dp(8), dp(3));
+        return badge;
+    }
+
+    private FrameLayout.LayoutParams badgeLayoutParams() {
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.BOTTOM);
+        lp.rightMargin = dp(8);
+        lp.bottomMargin = dp(8);
+        return lp;
+    }
+
+    private LinearLayout sliderRow(LinearLayout group) {
+        LinearLayout row = ui.horizontal();
+        row.setGravity(Gravity.TOP);
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(2);
+        params.bottomMargin = dp(6);
+        group.addView(row, params);
+        return row;
+    }
+
+    private void saveBackgroundParams() {
+        if (syncing || waiting || layerBlurSlider == null) {
+            return;
+        }
+        requestSurfaces(surfaces.withParams(new SurfaceOptions.BackgroundParams(
+                transparencySlider.getProgress(),
+                layerBlurSlider.getProgress(),
+                backdropBlurSlider.getProgress(),
+                brightnessSlider.getProgress(),
+                contrastSlider.getProgress(),
+                saturationSlider.getProgress(),
+                surfaces.params().blurRadius())));
+    }
+
+    private SeekBar backgroundSlider(LinearLayout row, String name, int max, String unit, boolean endColumn) {
+        LinearLayout column = ui.column();
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (endColumn) {
+            colParams.leftMargin = dp(12);
+        }
+        row.addView(column, colParams);
+
+        LinearLayout header = ui.horizontal();
+        TextView label = ui.text(name, 13, ui.primary);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("0" + unit, 13, ui.secondary);
+        header.addView(value, new LinearLayout.LayoutParams(-2, -2));
+        column.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(max);
+        slider.setContentDescription(name);
+        ui.styleSliderColors(slider);
+        int pad = dp(8);
+        slider.setPadding(pad, dp(2), pad, dp(2));
+        slider.setThumbOffset(pad);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText(progress + unit);
+                updateDependentSliderStates();
+                updateBackgroundPreviews();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                saveBackgroundParams();
+            }
+        });
+        column.addView(slider, new LinearLayout.LayoutParams(-1, dp(34)));
+        controls.add(slider);
+        styledSliders.add(slider);
+        return slider;
+    }
+
+    private void loadBackgroundSliders(SurfaceOptions.BackgroundParams params) {
+        if (layerBlurSlider == null) {
+            return;
+        }
+        layerBlurSlider.setProgress(params.layerBlur());
+        brightnessSlider.setProgress(params.brightness());
+        contrastSlider.setProgress(params.contrast());
+        saturationSlider.setProgress(params.saturation());
+        transparencySlider.setProgress(params.transparency());
+        backdropBlurSlider.setProgress(params.backdropBlur());
+        updateBackgroundPreviews();
+    }
+
+    private void updateBackgroundPreviews() {
+        if (generalPreviewLayer == null || shadePreviewLayer == null || shadePreviewUnderlying == null
+                || layerBlurSlider == null) {
+            return;
+        }
+        int layerBlur = layerBlurSlider.getProgress();
+        int brightness = brightnessSlider.getProgress();
+        int contrast = contrastSlider.getProgress();
+        int saturation = saturationSlider.getProgress();
+        int transparency = transparencySlider.getProgress();
+        int backdropBlur = backdropBlurSlider.getProgress();
+
+        ColorMatrixColorFilter filter = new ColorMatrixColorFilter(
+                LockWallpaper.buildColorMatrix(brightness, contrast, saturation, 255));
+        float layerRadius = ui.dpF(LockWallpaper.MAX_LAYER_BLUR_DP * layerBlur / 100f);
+        RenderEffect layerEffect = layerRadius > 0.5f
+                ? RenderEffect.createBlurEffect(layerRadius, layerRadius, Shader.TileMode.CLAMP) : null;
+
+        boolean colorMode = surfaces != null && surfaces.background() == SurfaceOptions.COLOR;
+        if (colorMode) {
+            int base = resolveThemeColor();
+            int solid = LockWallpaper.resolvePageColor(base, ui.dark);
+            applyColorPreview(generalPreviewLayer, solid, filter);
+            applyColorPreview(shadePreviewLayer, solid, filter);
+        } else {
+            Bitmap wallpaper = loadPreviewWallpaper();
+            applyBitmapPreview(generalPreviewLayer, wallpaper, filter, layerEffect);
+            applyBitmapPreview(shadePreviewLayer, wallpaper, filter, layerEffect);
+        }
+
+        shadePreviewLayer.setAlpha((100 - transparency) / 100f);
+        float backdropRadius = ui.dpF(20f * backdropBlur / 100f);
+        shadePreviewUnderlying.setRenderEffect(backdropRadius > 0.5f
+                ? RenderEffect.createBlurEffect(backdropRadius, backdropRadius, Shader.TileMode.CLAMP) : null);
+        updateBackgroundDrawerSummaries();
+    }
+
+    private static void applyColorPreview(ImageView target, int solid, ColorMatrixColorFilter filter) {
+        ColorDrawable drawable = new ColorDrawable(solid);
+        drawable.setColorFilter(filter);
+        target.clearColorFilter();
+        target.setRenderEffect(null);
+        target.setImageDrawable(drawable);
+    }
+
+    private static void applyBitmapPreview(ImageView target, Bitmap bitmap, ColorMatrixColorFilter filter,
+            RenderEffect effect) {
+        target.setImageBitmap(bitmap);
+        target.setColorFilter(filter);
+        target.setRenderEffect(effect);
+    }
+
+    private int currentWallpaperVariant() {
+        int count = LockWallpaper.PREVIEW_ASSETS.length;
+        int variant = 1;
+        try {
+            variant = Settings.Global.getInt(getContentResolver(), LockWallpaper.MIRROR, 1);
+        } catch (RuntimeException ignored) {
+        }
+        return LockWallpaper.effectiveLockVariant(variant < 0 || variant >= count ? 1 : variant,
+                currentPortraitVariant(), ThemePreferences.readChibiWallpaperEnabled(this));
+    }
+
+    private int currentPortraitVariant() {
+        int variant = 0;
+        try {
+            variant = Settings.Global.getInt(getContentResolver(), LockWallpaper.PORTRAIT_MIRROR, 0);
+        } catch (RuntimeException ignored) {
+        }
+        return (variant < 0 || variant > 2) ? 0 : variant;
+    }
+
+    private Rect resolveFullDisplayBounds() {
+        try {
+            Rect bounds = getWindowManager().getCurrentWindowMetrics().getBounds();
+            if (bounds != null && bounds.width() > 0 && bounds.height() > 0) {
+                return bounds;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new Rect(0, 0, Math.max(1, dm.widthPixels), Math.max(1, dm.heightPixels));
+    }
+
+    private static Bitmap scaleToDisplayCrisp(Bitmap source, int targetW, int targetH) {
+        if (source == null || source.isRecycled() || targetW <= 0 || targetH <= 0) {
+            return source;
+        }
+        int sw = source.getWidth();
+        int sh = source.getHeight();
+        if (sw <= 0 || sh <= 0) {
+            return source;
+        }
+        if (sw == targetW && sh == targetH && source.getConfig() == Bitmap.Config.ARGB_8888) {
+            return source;
+        }
+        float scale = Math.max((float) targetW / sw, (float) targetH / sh);
+        int cropW = Math.max(1, Math.min(sw, Math.round(targetW / scale)));
+        int cropH = Math.max(1, Math.min(sh, Math.round(targetH / scale)));
+        int left = Math.max(0, (sw - cropW) / 2);
+        int top = Math.max(0, (sh - cropH) / 2);
+        try {
+            Bitmap out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(out);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+            c.drawBitmap(source, new Rect(left, top, left + cropW, top + cropH),
+                    new Rect(0, 0, targetW, targetH), p);
+            return out;
+        } catch (OutOfMemoryError | RuntimeException ignored) {
+            return source;
+        }
+    }
+
+    private Bitmap loadUiBackgroundWallpaper() {
+        int desktopMode = ThemePreferences.readDesktopBgMode(this);
+        int desktopPreset = ThemePreferences.readDesktopBgPreset(this);
+        String desktopCustomId = ThemePreferences.readDesktopBgCustomId(this);
+        int variant = currentWallpaperVariant();
+        boolean showPhone = ThemePreferences.readPhoneArt(this);
+        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean chibiEnabled = ThemePreferences.readChibiWallpaperEnabled(this);
+        boolean chibiFollow = variant == 3 && chibiEnabled && ThemePreferences.readChibiWallpaperFollow(this);
+        int pVariant = (chibiFollow || (variant == 3 && !chibiEnabled) || desktopMode == SurfaceOptions.LOCK)
+                ? currentPortraitVariant() : -1;
+        Rect display = resolveFullDisplayBounds();
+        int targetW = display.width();
+        int targetH = display.height();
+        if (uiBgWallpaper != null && !uiBgWallpaper.isRecycled()
+                && uiBgWallpaperDesktopMode == desktopMode
+                && uiBgWallpaperDesktopPreset == desktopPreset
+                && desktopCustomId.equals(uiBgWallpaperDesktopCustomId)
+                && uiBgWallpaperVariant == variant
+                && uiBgWallpaperPhoneArt == showPhone
+                && uiBgWallpaperLandscape == landscape
+                && uiBgWallpaperChibiEnabled == chibiEnabled
+                && uiBgWallpaperChibiFollow == chibiFollow
+                && uiBgWallpaperPortraitVariant == pVariant
+                && uiBgWallpaperTargetW == targetW
+                && uiBgWallpaperTargetH == targetH) {
+            return uiBgWallpaper;
+        }
+        Bitmap decoded = null;
+        if (desktopMode == SurfaceOptions.CUSTOM && !desktopCustomId.isEmpty()) {
+            decoded = CustomWallpaperStore.decodeBitmap(this, desktopCustomId);
+        }
+        if (decoded == null && desktopMode == SurfaceOptions.PRESET) {
+            decoded = CustomWallpaperStore.decodePreset(this, desktopPreset, landscape, showPhone);
+        }
+        if (decoded == null && chibiFollow && (pVariant == 1 || pVariant == 2)) {
+            decoded = ChibiWallpaperFollow.build(this, pVariant, landscape, showPhone);
+        }
+        int resolvedVariant = desktopMode == SurfaceOptions.PRESET
+                ? Math.max(0, Math.min(LockWallpaper.IMAGES.length - 1, desktopPreset))
+                : (desktopMode == SurfaceOptions.LOCK
+                        ? ((pVariant >= 0 && pVariant < 3) ? pVariant : 0)
+                        : LockWallpaper.effectiveLockVariant(variant, pVariant, chibiEnabled));
+        if (decoded == null && landscape) {
+            decoded = CustomWallpaperStore.decodePreset(this, resolvedVariant, true, showPhone);
+        }
+        if (decoded == null) {
+            BitmapFactory.Options options = new BitmapFactory.Options();
+            options.inSampleSize = 1;
+            options.inScaled = false;
+            options.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            if (showPhone) {
+                File archive = LockWallpaper.ARCHIVE;
+                if (archive.isFile() && archive.canRead()) {
+                    try (ZipFile zip = new ZipFile(archive)) {
+                        ZipEntry entry = zip.getEntry(LockWallpaper.IMAGES[resolvedVariant]);
+                        if (entry != null) {
+                            try (InputStream stream = zip.getInputStream(entry)) {
+                                decoded = BitmapFactory.decodeStream(stream, null, options);
+                            }
+                        }
+                    } catch (IOException | RuntimeException ignored) {
+                    }
+                }
+            }
+            if (decoded == null) {
+                try (InputStream stream = getAssets().open(LockWallpaper.PORTRAIT_NO_PHONE[resolvedVariant])) {
+                    decoded = BitmapFactory.decodeStream(stream, null, options);
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        if (decoded != null && !decoded.isRecycled()) {
+            Bitmap prepared = scaleToDisplayCrisp(decoded, targetW, targetH);
+            if (prepared != decoded && decoded != previewWallpaper) {
+                decoded.recycle();
+            }
+            uiBgWallpaper = prepared;
+            uiBgWallpaperDesktopMode = desktopMode;
+            uiBgWallpaperDesktopPreset = desktopPreset;
+            uiBgWallpaperDesktopCustomId = desktopCustomId;
+            uiBgWallpaperVariant = variant;
+            uiBgWallpaperPhoneArt = showPhone;
+            uiBgWallpaperLandscape = landscape;
+            uiBgWallpaperChibiEnabled = chibiEnabled;
+            uiBgWallpaperChibiFollow = chibiFollow;
+            uiBgWallpaperPortraitVariant = pVariant;
+            uiBgWallpaperTargetW = targetW;
+            uiBgWallpaperTargetH = targetH;
+        }
+        return uiBgWallpaper;
+    }
+
+    private final class IconPreview extends LinearLayout {
+        private final TextView themeBadge;
+        private final TextView summary;
+        private final LinearLayout samples;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        private final RectF destination = new RectF();
+        private final Bitmap[] rawSampleBitmaps = new Bitmap[3];
+        private final Bitmap[] renderedBitmaps = new Bitmap[3];
+        private final String[] sampleLabels = {"系统应用", "第三方应用", "第三方应用"};
+        private GlobalIconStyle.PreviewAssets themeAssets;
+        private int style;
+        private int radiusDelta;
+        private float exposure;
+        private float crop = 1.0f;
+        private float scale = 1.0f;
+
+        IconPreview() {
+            super(ControlActivity.this);
+            setOrientation(VERTICAL);
+            setWillNotDraw(false);
+            setClipToOutline(true);
+            setOutlineProvider(new ViewOutlineProvider() {
+                @Override public void getOutline(View v, Outline outline) {
+                    outline.setRoundRect(0, 0, v.getWidth(), v.getHeight(), dp(22));
+                }
+            });
+            loadRealSamples();
+            FrameLayout stage = new FrameLayout(ControlActivity.this);
+            samples = ui.horizontal();
+            for (int i = 0; i < 3; i++) {
+                samples.addView(new SampleIcon(i), new LinearLayout.LayoutParams(0, dp(132), 1));
+            }
+            stage.addView(samples, new FrameLayout.LayoutParams(-1, -2));
+            themeBadge = previewBadge("");
+            FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.TOP);
+            badgeLp.leftMargin = dp(10);
+            badgeLp.topMargin = dp(10);
+            stage.addView(themeBadge, badgeLp);
+            addView(stage, new LinearLayout.LayoutParams(-1, -2));
+            summary = ui.text("", 12, Color.WHITE);
+            summary.setGravity(Gravity.CENTER);
+            summary.setPadding(dp(8), dp(9), dp(8), dp(9));
+            summary.setBackgroundColor(0x990b1326);
+            addView(summary, new LinearLayout.LayoutParams(-1, -2));
+        }
+
+        private void loadRealSamples() {
+            themeAssets = GlobalIconStyle.loadPreviewAssets();
+            PackageManager pm = getPackageManager();
+            int iconPx = dp(72);
+            if (themeAssets != null && themeAssets.rawSystemIcon != null) {
+                rawSampleBitmaps[0] = themeAssets.rawSystemIcon;
+                sampleLabels[0] = themeAssets.systemIconLabel != null ? themeAssets.systemIconLabel : "系统应用";
+            } else {
+                String[] preferredSystem = {
+                        "com.coloros.weather2", "com.heytap.weather", "com.android.settings",
+                        "com.android.mms", "com.android.contacts"
+                };
+                for (String pkg : preferredSystem) {
+                    try {
+                        ApplicationInfo ai = pm.getApplicationInfo(pkg, 0);
+                        rawSampleBitmaps[0] = drawableToBitmap(pm.getApplicationIcon(ai), iconPx);
+                        sampleLabels[0] = shortLabel(pm.getApplicationLabel(ai), "系统应用");
+                        break;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+            try {
+                Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                List<ResolveInfo> resolved = pm.queryIntentActivities(query, 0);
+                String selfPkg = getPackageName();
+                int slot = 1;
+                for (ResolveInfo info : resolved) {
+                    if (slot >= 3) break;
+                    if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
+                    ApplicationInfo ai = info.activityInfo.applicationInfo;
+                    String pkg = ai.packageName;
+                    if (pkg == null || pkg.equals(selfPkg)) continue;
+                    if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
+                    rawSampleBitmaps[slot] = drawableToBitmap(loadRawAppIcon(pm, info), iconPx);
+                    sampleLabels[slot] = shortLabel(info.loadLabel(pm), "第三方应用");
+                    slot++;
+                }
+                if (slot < 3) {
+                    for (ResolveInfo info : resolved) {
+                        if (slot >= 3) break;
+                        if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
+                        ApplicationInfo ai = info.activityInfo.applicationInfo;
+                        String pkg = ai.packageName;
+                        if (pkg == null || pkg.equals(selfPkg)) continue;
+                        rawSampleBitmaps[slot] = drawableToBitmap(loadRawAppIcon(pm, info), iconPx);
+                        sampleLabels[slot] = shortLabel(info.loadLabel(pm), "应用");
+                        slot++;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        private Drawable loadRawAppIcon(PackageManager pm, ResolveInfo info) {
+            try {
+                ApplicationInfo ai = info.activityInfo.applicationInfo;
+                int iconRes = info.activityInfo.icon != 0 ? info.activityInfo.icon : ai.icon;
+                if (iconRes != 0) {
+                    Drawable raw = pm.getResourcesForApplication(ai).getDrawable(iconRes, null);
+                    if (raw != null) {
+                        return raw;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return info.loadIcon(pm);
+        }
+
+        private Bitmap drawableToBitmap(Drawable drawable, int size) {
+            if (drawable == null || size <= 0) return null;
+            Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            drawable.setBounds(0, 0, size, size);
+            drawable.draw(c);
+            return bmp;
+        }
+
+        private String shortLabel(CharSequence raw, String fallback) {
+            String s = raw == null ? "" : raw.toString().trim();
+            if (s.isEmpty()) return fallback;
+            return s.length() > 5 ? s.substring(0, 5) + "…" : s;
+        }
+
+        private void rebuildRenderedBitmaps() {
+            if (themeAssets == null || themeAssets.stamp != GlobalIconStyle.themeArchiveStamp()) {
+                loadRealSamples();
+            }
+            for (int i = 0; i < 3; i++) {
+                if (renderedBitmaps[i] != null && renderedBitmaps[i] != rawSampleBitmaps[i]
+                        && !renderedBitmaps[i].isRecycled()) {
+                    renderedBitmaps[i].recycle();
+                }
+                renderedBitmaps[i] = null;
+            }
+            Bitmap sysRendered = GlobalIconStyle.renderPreviewSystemIcon(ControlActivity.this, themeAssets, style);
+            renderedBitmaps[0] = sysRendered != null ? sysRendered : rawSampleBitmaps[0];
+            for (int i = 1; i < 3; i++) {
+                Bitmap thirdRendered = GlobalIconStyle.renderPreviewThirdPartyIcon(
+                        ControlActivity.this, themeAssets, rawSampleBitmaps[i], style, radiusDelta, crop, scale);
+                renderedBitmaps[i] = thirdRendered != null ? thirdRendered : rawSampleBitmaps[i];
+            }
+        }
+
+        void update(Intent pending) {
+            style = ThemePreferences.readIconStyle(ControlActivity.this);
+            radiusDelta = ThemePreferences.readThirdPartyIconRadius(ControlActivity.this);
+            crop = ThemePreferences.readThirdPartyIconCrop(ControlActivity.this);
+            scale = ThemePreferences.readThirdPartyIconScale(ControlActivity.this);
+            if (pending != null) {
+                style = pending.getIntExtra(ICON_STYLE, style);
+                radiusDelta = pending.getIntExtra(THIRD_PARTY_ICON_RADIUS, radiusDelta);
+                crop = pending.getFloatExtra(THIRD_PARTY_ICON_CROP, crop);
+                scale = pending.getFloatExtra(THIRD_PARTY_ICON_SCALE, scale);
+                if (pending.hasExtra(ICON_STYLE) && iconStyleSelector != null) {
+                    iconStyleSelector.value.setText(ICON_STYLE_CHOICES[Math.max(0,
+                            Math.min(ICON_STYLE_CHOICES.length - 1, style))]);
+                }
+                if (pending.hasExtra(THIRD_PARTY_ICON_RADIUS) && thirdPartyIconRadiusSelector != null) {
+                    thirdPartyIconRadiusSelector.value.setText(
+                            THIRD_PARTY_RADIUS_CHOICES[thirdPartyRadiusIndex(radiusDelta)]);
+                }
+                if (pending.hasExtra(THIRD_PARTY_ICON_CROP) && thirdPartyIconCropSelector != null) {
+                    thirdPartyIconCropSelector.value.setText(
+                            THIRD_PARTY_CROP_CHOICES[thirdPartyCropIndex(crop)]);
+                }
+                if (pending.hasExtra(THIRD_PARTY_ICON_SCALE) && thirdPartyIconScaleSelector != null) {
+                    thirdPartyIconScaleSelector.value.setText(
+                            THIRD_PARTY_SCALE_CHOICES[thirdPartyScaleIndex(scale)]);
+                }
+            }
+            exposure = (65f + radiusDelta) / 120f;
+            rebuildRenderedBitmaps();
+            String themeName = ThemePreferences.readCurrentThemeName(ControlActivity.this);
+            themeBadge.setText(themeName);
+            if (GlobalIconStyle.hasThirdPartyMaskAsset()) {
+                summary.setText("样式：" + ICON_STYLE_CHOICES[style]
+                        + " · 露出 " + (int) Math.rint(exposure * 100) + "%"
+                        + " · 裁剪 " + Math.round(crop * 100f) + "%"
+                        + " · 缩放 " + scale);
+            } else {
+                summary.setText("样式：" + ICON_STYLE_CHOICES[style] + " · 当前图标包无第三方遮罩");
+            }
+            invalidate();
+            for (int i = 0; i < samples.getChildCount(); i++) samples.getChildAt(i).invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            drawSky(canvas, loadPreviewWallpaper());
+        }
+
+        private void drawSky(Canvas canvas, Bitmap image) {
+            int w = getWidth(), h = getHeight();
+            if (image != null && !image.isRecycled()) {
+                float zoom = Math.max((float) w / image.getWidth(), (float) h / image.getHeight());
+                float x = (w - image.getWidth() * zoom) / 2, y = (h - image.getHeight() * zoom) / 2;
+                destination.set(x, y, w - x, h - y);
+                canvas.drawBitmap(image, null, destination, paint);
+            } else {
+                paint.setShader(new LinearGradient(0, 0, w, h, ui.dark ? 0xff283851 : 0xff9dbde8,
+                        ui.dark ? 0xff514369 : 0xffe1b9ce, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, 0, w, h, paint);
+                paint.setShader(null);
+            }
+            canvas.drawColor(ui.dark ? 0x42091223 : 0x20091223);
+        }
+
+        private final class SampleIcon extends View {
+            private final int index;
+            private final RectF iconRect = new RectF();
+            private final Paint ink = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+
+            SampleIcon(int index) {
+                super(ControlActivity.this);
+                this.index = index;
+            }
+
+            @Override protected void onDraw(Canvas canvas) {
+                int side = Math.min(dp(64), getWidth() * 3 / 4);
+                if (side <= 0) return;
+                int left = (getWidth() - side) / 2, top = dp(62) - side / 2;
+                float x = left + side / 2f;
+                Bitmap bmp = renderedBitmaps[index];
+                ink.reset();
+                ink.setAntiAlias(true);
+                ink.setFilterBitmap(true);
+                if (bmp != null && !bmp.isRecycled()) {
+                    iconRect.set(left, top, left + side, top + side);
+                    canvas.drawBitmap(bmp, null, iconRect, ink);
+                }
+                ink.setTextAlign(Paint.Align.CENTER);
+                ink.setColor(Color.WHITE);
+                ink.setShadowLayer(dp(3), 0, dp(1), 0x99000000);
+                ink.setTextSize(dp(12));
+                canvas.drawText(sampleLabels[index], x, dp(116), ink);
+            }
+        }
+    }
+
+    private Bitmap loadPreviewWallpaper() {
+        int bgMode = surfaces != null ? surfaces.background() : SurfaceOptions.LOCK;
+        boolean showPhone = ThemePreferences.readPhoneArt(this);
+        String id = bgMode == SurfaceOptions.CUSTOM ? ThemePreferences.readPageCustomWallpaperId(this) : "";
+        int preset = -1;
+        if (bgMode == SurfaceOptions.PRESET) {
+            preset = ThemePreferences.readPagePresetWallpaper(this);
+        } else if (bgMode != SurfaceOptions.CUSTOM) {
+            preset = currentWallpaperVariant();
+            if (preset == 3 && ThemePreferences.readChibiWallpaperFollow(this)) {
+                int portrait = currentPortraitVariant();
+                if (portrait == 1 || portrait == 2) preset = portrait == 1 ? 4 : 5;
+            }
+        }
+        if (previewWallpaper != null && !previewWallpaper.isRecycled() && previewWallpaperBgMode == bgMode
+                && previewWallpaperPreset == preset && previewWallpaperPhoneArt == showPhone
+                && id.equals(previewWallpaperCustomId)) {
+            return previewWallpaper;
+        }
+        previewWallpaper = bgMode == SurfaceOptions.CUSTOM
+                ? CustomWallpaperStore.decodeBitmap(this, id)
+                : CustomWallpaperStore.decodePreset(this, preset, true, showPhone);
+        previewWallpaperBgMode = bgMode;
+        previewWallpaperPreset = preset;
+        previewWallpaperPhoneArt = showPhone;
+        previewWallpaperCustomId = id;
+        return previewWallpaper;
+    }
+
+    private void requestSurfaces(SurfaceOptions options) {
+        sendControl(controlIntent().putExtra(SURFACE_OPTIONS, options.encode()), "正在保存页面外观…");
+    }
+
+    private void updateAppearance() {
+        boolean wasSyncing = syncing;
+        syncing = true;
+        int follow = ThemePreferences.readLockFollow(this);
+        modificationScopes = ThemePreferences.readScopes(this);
+        scopeCustomization.setChecked(appearance.perScope());
+        immersive.setChecked(appearance.immersive());
+        phoneArt.setChecked(ThemePreferences.readPhoneArt(this));
+        chibiWallpaperEnabled.setChecked(ThemePreferences.readChibiWallpaperEnabled(this));
+        chibiWallpaperFollow.setChecked(ThemePreferences.readChibiWallpaperFollow(this));
+        wallpaperEffectEnabled.setChecked(ThemePreferences.readWallpaperEffectEnabled(this));
+        wallpaperEffectSelector.value.setText(WALLPAPER_EFFECT_CHOICES[ThemePreferences.readWallpaperEffect(this)]);
+        globalAdaptation.setChecked(ThemePreferences.readGlobalAdaptation(this));
+        disableFlagSecure.setChecked(ThemePreferences.readDisableFlagSecure(this));
+        disableScreenRecordProtect.setChecked(ThemePreferences.readDisableScreenRecordProtect(this));
+        otaCard.setChecked(ThemePreferences.readOtaCard(this));
+        browserHideSearchCard.setChecked(ThemePreferences.readBrowserHideSearchCard(this));
+        cardClockThemeGradient.setChecked(ThemePreferences.readCardClockThemeGradient(this));
+        iconPreview.update(null);
+        iconStyleSelector.value.setText(ICON_STYLE_CHOICES[ThemePreferences.readIconStyle(this)]);
+        thirdPartyIconRadiusSelector.value.setText(
+                THIRD_PARTY_RADIUS_CHOICES[thirdPartyRadiusIndex(ThemePreferences.readThirdPartyIconRadius(this))]);
+        thirdPartyIconCropSelector.value.setText(
+                THIRD_PARTY_CROP_CHOICES[thirdPartyCropIndex(ThemePreferences.readThirdPartyIconCrop(this))]);
+        thirdPartyIconScaleSelector.value.setText(
+                THIRD_PARTY_SCALE_CHOICES[thirdPartyScaleIndex(ThemePreferences.readThirdPartyIconScale(this))]);
+        bannerSync.setChecked(ThemePreferences.readBannerSync(this));
+        volumeStyleSelector.value.setText(VOLUME_STYLE_CHOICES[ThemePreferences.readVolumeStyle(this)]);
+        powerSliderSelector.value.setText(POWER_SLIDER_CHOICES[ThemePreferences.readPowerSliderStyle(this)]);
+        qsCornerSelector.value.setText(qsCornerLabel(ThemePreferences.readQsCornerRadius(this)));
+        characterArt.setChecked(ThemePreferences.readCharacterArt(this));
+        autoBrightnessDim.setChecked(ThemePreferences.readAutoBrightnessDim(this));
+        muteVolumeDim.setChecked(ThemePreferences.readMuteVolumeDim(this));
+        largeTileGlow.setChecked(ThemePreferences.readLargeTileGlow(this));
+        tileLiquidGlass.setChecked(ThemePreferences.readTileLiquidGlass(this));
+        sliderLiquidEffect.setChecked(ThemePreferences.readSliderLiquidEffect(this));
+        tileBlurStyle.setChecked(ThemePreferences.readTileBlurStyle(this));
+        applyUiBackground();
+        fluidCloudGlass.setChecked(ThemePreferences.readFluidCloudGlass(this));
+        lockNotificationGlass.setChecked(ThemePreferences.readLockNotificationGlass(this));
+        lockShortcuts.setChecked(ThemePreferences.readLockShortcuts(this));
+        lockSignature.setChecked((LockArtworkProvider.flags(LockArtworkProvider.preferences(this))
+                & LockArtworkProvider.SIGNATURE) != 0);
+        boolean themeChargingOn = ThemePreferences.readLockThemeCharging(this);
+        lockThemeCharging.setChecked(themeChargingOn);
+        int chargingStyle = ThemePreferences.readChibiCharge(this) ? 2
+                : (follow & ThemePreferences.FOLLOW_CHARGING) != 0 ? 1 : 0;
+        lockChargingSelector.value.setText(LOCK_CHARGING_CHOICES[chargingStyle]);
+        boolean fpStyleOn = ThemePreferences.readFingerprintThemeStyle(this);
+        fingerprintThemeStyle.setChecked(fpStyleOn);
+        fingerprintAccentFollow.setChecked(ThemePreferences.readFingerprintAccentFollow(this));
+        boolean bgSyncOn = ThemePreferences.readLockPageBgSync(this);
+        lockPageBgSync.setChecked(bgSyncOn);
+        lockCardShift.setChecked(ThemePreferences.readLockCardShift(this));
+        lockHighRefreshRate.setChecked(ThemePreferences.readLockHighRefreshRate(this));
+        lockEntryAnimation.setChecked(ThemePreferences.readLockEntryAnimation(this));
+        lockWidgetStyleFollow.setChecked(ThemePreferences.readLockWidgetStyleFollow(this));
+        boolean cyclicOn = ThemePreferences.readLockCyclicSwipe(this);
+        boolean customOn = ThemePreferences.readLockCustomPage(this);
+        lockCyclicSwipe.setChecked(cyclicOn);
+        lockCustomPage.setChecked(customOn);
+        lockPanoramicAod.setChecked(ThemePreferences.readLockPanoramicAod(this));
+        String lockOrderRaw = ThemePreferences.readLockPageOrder(this);
+        lockBlankTapSelector.value.setText(formatLockBlankTapPages(
+                ThemePreferences.readLockBlankTapPages(this), bgSyncOn, customOn, lockOrderRaw));
+        themeLocked = ThemePreferences.readLockSystemApplyGuard(this);
+        updateThemeLockUi(false);
+        lockPageManagerNote.setText("当前顺序：" + formatLockPageOrder(lockOrderRaw, customOn));
+
+        shortcutsSelector.value.setText("左：" + LockScreenShortcuts.label(startShortcut)
+                + "\n右：" + LockScreenShortcuts.label(endShortcut));
+
+        int palette = appearance.effectiveMode(-1, (follow & ThemePreferences.FOLLOW_COLOR) != 0);
+        colorModeSelector.value.setText(PALETTE_CHOICES[palette] + (palette == RenderOptions.CUSTOM
+                ? " " + ThemeColorPicker.label(appearance.color()) : ""));
+        cardModeSelector.value.setText(CARD_CHOICES[surfaces.cards()]);
+        int bgIdx = Math.max(0, Math.min(BACKGROUND_CHOICES.length - 1, surfaces.background()));
+        backgroundModeSelector.value.setText(BACKGROUND_CHOICES[bgIdx]);
+        int pagePreset = ThemePreferences.readPagePresetWallpaper(this);
+        pagePresetSelector.value.setText(CustomWallpaperStore.PRESET_TITLES[pagePreset]);
+        pageCustomWallpaperSelector.value.setText(
+                CustomWallpaperStore.themeLabel(ThemePreferences.readPageCustomWallpaperId(this)));
+        int desktopMode = ThemePreferences.readDesktopBgMode(this);
+        desktopBgModeSelector.value.setText(BACKGROUND_CHOICES[desktopMode]);
+        int desktopPreset = ThemePreferences.readDesktopBgPreset(this);
+        desktopBgPresetSelector.value.setText(CustomWallpaperStore.PRESET_TITLES[desktopPreset]);
+        desktopBgCustomSelector.value.setText(
+                CustomWallpaperStore.themeLabel(ThemePreferences.readDesktopBgCustomId(this)));
+
+        boolean perScope = appearance.perScope();
+        scopeCardsSelector.value.setText(scopeSummary(CARD_SCOPES,
+                i -> surfaces.scopes().get(i).cards() != SurfaceOptions.INHERIT));
+        scopeBackgroundsSelector.value.setText(scopeSummary(PAGE_SCOPES,
+                i -> surfaces.scopes().get(i).background() != SurfaceOptions.INHERIT));
+        scopeColorsSelector.value.setText(scopeSummary(PAGE_SCOPES,
+                i -> appearance.overrides().get(i).colorMode() != RenderOptions.INHERIT));
+        scopeLandscapeSelector.value.setText(scopeSummary(PAGE_SCOPES,
+                i -> appearance.overrides().get(i).landscape() != RenderOptions.INHERIT));
+
+        scopeModDrawer.wrapper.setVisibility(perScope ? View.VISIBLE : View.GONE);
+        if (!perScope && scopeModDrawer.open) {
+            scopeModDrawer.collapse();
+        }
+        scopeModDrawer.setCollapsedValue(switch (modificationScopes) {
+            case 0 -> "全部停用";
+            case ThemePreferences.ALL_MODIFICATION_SCOPES -> "全选（" + ThemePreferences.SCOPE_COUNT + " 项）";
+            default -> "已启用 " + Integer.bitCount(modificationScopes) + " / " + ThemePreferences.SCOPE_COUNT + " 项";
+        });
+
+        applyThemeColors();
+        updateBackgroundPreviews();
+        if (materialPreviewCanvas != null) materialPreviewCanvas.invalidate();
+        updateScopeHealthUi(false);
+        updateControlAvailability();
+        syncing = wasSyncing;
+    }
+
+    private void updateModule(ThemePreferences.ModuleOptions options) {
+        boolean previous = syncing;
+        syncing = true;
+        moduleEnabled.setChecked(options.enabled());
+        selectedStyle = options.style();
+        styleSelector.value.setText(selectedStyle.label);
+        updateQsThemeVisibility(selectedStyle);
+        updateControlAvailability();
+        syncing = previous;
+    }
+
+    private boolean isSystemUiAvailable() {
+        return appearance == null || !appearance.perScope()
+                || (modificationScopes & (1 << ThemePreferences.modificationScopeIndex(SYSTEM_UI))) != 0;
+    }
+
+    private boolean isScopeEnabled(int scopeIndex) {
+        if (scopeIndex < 0) {
+            return false;
+        }
+        return appearance == null || !appearance.perScope()
+                || (modificationScopes & (1 << scopeIndex)) != 0;
+    }
+
+    private int effectivePageBg(int scopeIndex) {
+        if (surfaces == null) {
+            return SurfaceOptions.DEFAULT;
+        }
+        if (appearance != null && appearance.perScope()
+                && scopeIndex >= 0 && scopeIndex < surfaces.scopes().size()) {
+            int override = surfaces.scopes().get(scopeIndex).background();
+            if (override != SurfaceOptions.INHERIT) {
+                return override;
+            }
+        }
+        return surfaces.background();
+    }
+
+    private boolean hasEffectivePageBgMode(int targetMode) {
+        if (surfaces == null) {
+            return false;
+        }
+        boolean perScope = appearance != null && appearance.perScope();
+        if (!perScope) {
+            return surfaces.background() == targetMode;
+        }
+        int mask = PAGE_SCOPES & modificationScopes;
+        for (int i = 0; i < surfaces.scopes().size(); i++) {
+            if ((mask & (1 << i)) != 0 && effectivePageBg(i) == targetMode) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasAnyEffectivePageBg(int... targetModes) {
+        for (int mode : targetModes) {
+            if (hasEffectivePageBgMode(mode)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasAnyEffectiveCardMode(int targetMode) {
+        if (surfaces == null) {
+            return false;
+        }
+        boolean perScope = appearance != null && appearance.perScope();
+        if (!perScope) {
+            return surfaces.cards() == targetMode;
+        }
+        int mask = CARD_SCOPES & modificationScopes;
+        for (int i = 0; i < surfaces.scopes().size(); i++) {
+            if ((mask & (1 << i)) == 0) {
+                continue;
+            }
+            int override = surfaces.scopes().get(i).cards();
+            int effective = override == SurfaceOptions.INHERIT ? surfaces.cards() : override;
+            if (effective == targetMode) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void setVisible(View view, boolean visible) {
+        if (view != null) {
+            view.setVisibility(visible ? View.VISIBLE : View.GONE);
+        }
+    }
+
+    private void updateDependentSliderStates() {
+        if (backdropBlurSlider != null && transparencySlider != null) {
+            boolean active = transparencySlider.getProgress() > 0;
+            backdropBlurSlider.setEnabled(active && !waiting);
+            if (backdropBlurSlider.getParent() instanceof View col) {
+                col.setAlpha(active ? 1f : 0.45f);
+            }
+        }
+        if (glassDispersionSlider != null && glassRefractionSlider != null) {
+            boolean active = sliderValue(glassRefractionSlider, 100) > 0;
+            glassDispersionSlider.setEnabled(active && !waiting);
+            if (glassDispersionSlider.getParent() instanceof View col) {
+                col.setAlpha(active ? 1f : 0.45f);
+            }
+        }
+    }
+
+    private boolean isViewEffectivelyVisible(View view) {
+        if (view == null) {
+            return false;
+        }
+        View cur = view;
+        while (cur != null) {
+            if (cur != view && (cur instanceof ScrollView || screens.contains(cur))) {
+                return true;
+            }
+            if (cur.getVisibility() != View.VISIBLE) {
+                return false;
+            }
+            cur = cur.getParent() instanceof View parent ? parent : null;
+        }
+        return true;
+    }
+
+    private void updateQsThemeVisibility(Style style) {
+        boolean x = isSystemUiAvailable() && customThemeActive && moduleEnabled.isChecked();
+        boolean isOff = style == Style.OFF;
+        boolean isColor = style == Style.COLOR;
+        boolean qsOptionsVisible = x && (isOff || qsTheme.isChecked());
+        styleSpecificOptionsCard.setVisibility(x && isColor ? View.VISIBLE : View.GONE);
+        ongoingGradientRow.setVisibility(x && isColor ? View.VISIBLE : View.GONE);
+        notificationDarkSolidRow.setVisibility(x && isColor ? View.VISIBLE : View.GONE);
+        notificationDarkSolidDivider.setVisibility(x && isColor ? View.VISIBLE : View.GONE);
+        qsThemeRow.setVisibility(x && !isOff ? View.VISIBLE : View.GONE);
+        tileBlurStyleRow.setVisibility(x && !isOff && !qsTheme.isChecked() ? View.VISIBLE : View.GONE);
+        qsCornerSelector.wrapper.setVisibility(qsOptionsVisible ? View.VISIBLE : View.GONE);
+        qsCornerDivider.setVisibility(!isOff && qsOptionsVisible ? View.VISIBLE : View.GONE);
+        characterArtRow.setVisibility(qsOptionsVisible ? View.VISIBLE : View.GONE);
+        autoBrightnessDimRow.setVisibility(qsOptionsVisible ? View.VISIBLE : View.GONE);
+        muteVolumeDimRow.setVisibility(qsOptionsVisible ? View.VISIBLE : View.GONE);
+        largeTileGlowRow.setVisibility(qsOptionsVisible ? View.VISIBLE : View.GONE);
+        tileLiquidGlassRow.setVisibility(qsOptionsVisible ? View.VISIBLE : View.GONE);
+        sliderLiquidEffectRow.setVisibility((qsOptionsVisible && tileLiquidGlass.isChecked()) ? View.VISIBLE : View.GONE);
+        setVisible(wrapperOf(bannerSync), x && !isOff);
+        syncCardGroupDividers(styleSpecificOptionsCard);
+        syncCardGroupDividers(controlCenterOptionsCard);
+        syncCardGroupDividers(notificationOptionsCard);
+    }
+
+    private void updateControlAvailability() {
+        for (View view : controls) {
+            setRowEnabled(view, !waiting);
+        }
+        boolean moduleSwitchAvailable = !waiting && customThemeActive;
+        setRowEnabled(moduleEnabled, moduleSwitchAvailable);
+        if (moduleEnabledRow != null) {
+            setRowEnabled(moduleEnabledRow, moduleSwitchAvailable);
+        }
+        updateModuleEnabledNote();
+        if (appearance == null || surfaces == null) {
+            return;
+        }
+
+        boolean m = customThemeActive && moduleEnabled.isChecked();
+        boolean systemUiAvailable = isSystemUiAvailable();
+        boolean x = systemUiAvailable && m;
+        for (View view : systemUiControls) {
+            setVisible(wrapperOf(view), x);
+        }
+        updateQsThemeVisibility(selectedStyle);
+        setVisible(notificationsEmptyCard, !x);
+
+        // Lockscreen page linkages
+        int[] activeLockPages = ThemePreferences.parseLockPageOrder(
+                ThemePreferences.readLockPageOrder(this), lockCustomPage.isChecked());
+        boolean hasCardPage = containsLockPage(activeLockPages, ThemePreferences.LOCK_PAGE_CARD);
+        boolean hasSystemLockPage = containsLockPage(activeLockPages, ThemePreferences.LOCK_PAGE_SYSTEM);
+        setVisible(lockPanoramicAodRow, x && ThemePreferences.isSystemAodEnabled(this));
+        setVisible(systemLockStylesRow, x && lockCustomPage.isChecked() && hasSystemLockPage);
+        setVisible(shortcutsSelector.wrapper, x && lockShortcuts.isChecked());
+        setVisible(lockChargingSelector.wrapper, x && lockThemeCharging.isChecked());
+        setVisible(wrapperOf(fingerprintAccentFollow), x && fingerprintThemeStyle.isChecked());
+        setVisible(wrapperOf(lockWidgetStyleFollow),
+                x && ThemePreferences.readIconStyle(this) != ThemePreferences.ICON_STYLE_DEFAULT);
+        setVisible(wrapperOf(lockPageBgSync), x && activeLockPages.length > 1);
+        setVisible(wrapperOf(lockCyclicSwipe), x && activeLockPages.length > 1);
+        setVisible(lockLogoRow, x && !standaloneArtwork);
+        setVisible(lockPhoneRow, x && !standaloneArtwork);
+        setVisible(lockArtworkOwnerHint, x && standaloneArtwork);
+        setVisible(wrapperOf(lockSignature), x);
+        setVisible(lockEmptyCard, !x);
+
+        // Wallpaper page linkages
+        boolean perScope = appearance.perScope();
+        boolean hasPageScopes = !perScope || (modificationScopes & PAGE_SCOPES) != 0;
+        boolean hasCardScopes = !perScope || (modificationScopes & CARD_SCOPES) != 0;
+        boolean hasColorful = isScopeEnabled(ThemePreferences.modificationScopeIndex(DesktopWallpaperArt.PACKAGE));
+        boolean hasLauncher = isScopeEnabled(ThemePreferences.modificationScopeIndex("com.android.launcher"));
+        boolean hasSettings = isScopeEnabled(ThemePreferences.modificationScopeIndex("com.android.settings"));
+        boolean hasBrowser = isScopeEnabled(ThemePreferences.modificationScopeIndex("com.heytap.browser"));
+        boolean hasDesktopScope = !perScope || hasColorful || systemUiAvailable;
+
+        boolean hasAnyPageBgNonDefault = hasPageScopes && hasAnyEffectivePageBg(
+                SurfaceOptions.COLOR, SurfaceOptions.LOCK, SurfaceOptions.PRESET, SurfaceOptions.CUSTOM);
+        boolean hasLandscapeEligible = m && hasPageScopes && hasAnyEffectivePageBg(
+                SurfaceOptions.LOCK, SurfaceOptions.PRESET);
+        int desktopMode = ThemePreferences.readDesktopBgMode(this);
+
+        setVisible(wrapperOf(globalAdaptation), m && hasAnyPageBgNonDefault);
+        setVisible(backgroundModeSelector.wrapper, m && hasPageScopes);
+        setVisible(pagePresetSelector.wrapper, m && hasPageScopes && hasEffectivePageBgMode(SurfaceOptions.PRESET));
+        setVisible(pageCustomWallpaperSelector.wrapper,
+                m && hasPageScopes && hasEffectivePageBgMode(SurfaceOptions.CUSTOM));
+        setVisible(scopeBackgroundsSelector.wrapper, m && perScope && hasPageScopes);
+        setVisible(backgroundParamsRow, m && (hasAnyPageBgNonDefault || readUiBgMode() == SurfaceOptions.LOCK));
+
+        setVisible(desktopBgModeSelector.wrapper, m && hasDesktopScope);
+        setVisible(desktopBgPresetSelector.wrapper, m && hasDesktopScope && desktopMode == SurfaceOptions.PRESET);
+        setVisible(desktopBgCustomSelector.wrapper, m && hasDesktopScope && desktopMode == SurfaceOptions.CUSTOM);
+
+        setVisible(immersiveRow, hasLandscapeEligible);
+        setVisible(scopeLandscapeSelector.wrapper, perScope && hasLandscapeEligible);
+
+        boolean phoneArtRelevant = m && (
+                (hasPageScopes && hasAnyEffectivePageBg(SurfaceOptions.LOCK, SurfaceOptions.PRESET))
+                || (hasDesktopScope && desktopMode != SurfaceOptions.COLOR && desktopMode != SurfaceOptions.CUSTOM)
+                || (x && (hasCardPage || lockThemeCharging.isChecked() || characterArt.isChecked()))
+                || (hasSettings && otaCard.isChecked()));
+        setVisible(wrapperOf(phoneArt), phoneArtRelevant);
+
+        boolean desktopChibiEligible = hasDesktopScope
+                && (desktopMode == SurfaceOptions.DEFAULT || desktopMode == SurfaceOptions.LOCK);
+        boolean pageChibiEligible = hasPageScopes && hasEffectivePageBgMode(SurfaceOptions.LOCK);
+        boolean chibiRelevant = m && hasCardPage && (desktopChibiEligible || pageChibiEligible);
+        setVisible(chibiWallpaperEnabledRow, chibiRelevant);
+        if (chibiWallpaperEnabledNote != null) {
+            chibiWallpaperEnabledNote.setText(desktopChibiEligible && pageChibiEligible
+                    ? "锁屏切到卡片页时，桌面、跟随锁屏的页面背景与主题色切换为 Q 版；关闭则保持锁屏主页样式"
+                    : desktopChibiEligible
+                            ? "锁屏切到卡片页时，桌面壁纸与主题色切换为 Q 版；关闭则保持锁屏主页样式"
+                            : "锁屏切到卡片页时，跟随锁屏的页面背景与主题色切换为 Q 版；关闭则保持锁屏主页样式");
+        }
+        setVisible(chibiWallpaperFollowRow, chibiRelevant && chibiWallpaperEnabled.isChecked());
+        if (chibiWallpaperFollowNote != null) {
+            chibiWallpaperFollowNote.setText(desktopChibiEligible && pageChibiEligible
+                    ? "锁屏卡片页小人及 Q 版桌面、页面壁纸同步跟随当前锁屏主页款式"
+                    : desktopChibiEligible
+                            ? "锁屏卡片页小人及 Q 版桌面壁纸同步跟随当前锁屏主页款式"
+                            : "锁屏卡片页小人及 Q 版页面壁纸同步跟随当前锁屏主页款式");
+        }
+
+        boolean effectRelevant = m && (x || hasColorful);
+        setVisible(wrapperOf(wallpaperEffectEnabled), effectRelevant);
+        setVisible(wallpaperEffectSelector.wrapper, effectRelevant && wallpaperEffectEnabled.isChecked());
+        setVisible(wallpaperEmptyCard, !m || (!hasPageScopes && !hasDesktopScope && !x));
+
+        // Theme page linkages
+        setVisible(cardModeSelector.wrapper, m && hasCardScopes);
+        setVisible(scopeCardsSelector.wrapper, m && perScope && hasCardScopes);
+        boolean showIcons = m && (hasLauncher || x);
+        setVisible(iconPreview, showIcons);
+        setVisible(iconGroup, showIcons);
+        setVisible(iconEmptyCard, !showIcons);
+        setVisible(iconStyleSelector.wrapper, showIcons);
+        boolean showThirdPartyMask = m && hasLauncher && GlobalIconStyle.hasThirdPartyMaskAsset();
+        setVisible(thirdPartyIconRadiusSelector.wrapper, showThirdPartyMask);
+        setVisible(thirdPartyIconCropSelector.wrapper, showThirdPartyMask);
+        setVisible(thirdPartyIconScaleSelector.wrapper, showThirdPartyMask);
+        setVisible(colorModeSelector.wrapper, m && (hasPageScopes || hasLauncher || hasDesktopScope));
+        setVisible(scopeColorsSelector.wrapper, m && perScope && hasPageScopes);
+        setVisible(wrapperOf(darkTheme), m);
+        setVisible(wrapperOf(otaCard), m && hasSettings);
+        setVisible(wrapperOf(browserHideSearchCard), m && hasBrowser);
+        setVisible(wrapperOf(cardClockThemeGradient), m && (hasLauncher || hasColorful));
+        setVisible(themeEmptyCard, !m);
+
+        // More page module-dependent toggles
+        setVisible(disableFlagSecureDivider, m);
+        setVisible(wrapperOf(disableFlagSecure), m);
+        setVisible(disableScreenRecordProtectDivider, m);
+        setVisible(wrapperOf(disableScreenRecordProtect), m);
+
+        // Background params page linkages
+        boolean hasImageBg = (hasPageScopes && hasAnyEffectivePageBg(
+                SurfaceOptions.LOCK, SurfaceOptions.PRESET, SurfaceOptions.CUSTOM))
+                || readUiBgMode() == SurfaceOptions.LOCK;
+        boolean bgGeneralVisible = m && (hasAnyPageBgNonDefault || readUiBgMode() == SurfaceOptions.LOCK);
+        boolean bgShadeVisible = x && effectivePageBg(ThemePreferences.modificationScopeIndex(SYSTEM_UI))
+                != SurfaceOptions.DEFAULT;
+        boolean anyBgDrawer = bgGeneralVisible || bgShadeVisible;
+        setVisible(bgGeneralDrawerWrapper, bgGeneralVisible);
+        setVisible(bgShadeDrawerWrapper, bgShadeVisible);
+        if (bgGeneralDrawerNote != null) {
+            bgGeneralDrawerNote.setText(hasImageBg ? "图层模糊、亮度、对比度与饱和度" : "亮度、对比度与饱和度");
+        }
+        setVisible(bgGeneralPreviewBox, bgGeneralVisible);
+        setVisible(bgShadePreviewBox, bgShadeVisible);
+        if (bgPreviewNote != null) {
+            bgPreviewNote.setText(bgGeneralVisible && bgShadeVisible
+                    ? "透明度和背景模糊仅作用于通知与控制中心界面；通用调整作用于全部启用页面。"
+                    : bgGeneralVisible ? "通用调整作用于全部启用页面。"
+                    : "透明度和背景模糊仅作用于通知与控制中心界面。");
+        }
+        if (layerBlurSlider != null && layerBlurSlider.getParent() instanceof View col) {
+            setVisible(col, hasImageBg);
+        }
+        setVisible(bgPreviewSectionHeading, anyBgDrawer);
+        setVisible(bgPreviewCard, anyBgDrawer);
+        setVisible(bgParamsSectionHeading, anyBgDrawer);
+        setVisible(bgParamsEmptyCard, !anyBgDrawer);
+
+        // Material params page linkages
+        int volumeStyle = ThemePreferences.readVolumeStyle(this);
+        int powerStyle = ThemePreferences.readPowerSliderStyle(this);
+        int iconStyle = ThemePreferences.readIconStyle(this);
+        boolean qsOptionsVisible = x && (selectedStyle == Style.OFF || qsTheme.isChecked());
+        boolean hasGlassConsumer = m && (
+                (x && (selectedStyle == Style.LIQUID_GLASS || fluidCloudGlass.isChecked()
+                        || lockNotificationGlass.isChecked() || (qsOptionsVisible && tileLiquidGlass.isChecked())
+                        || volumeStyle == ThemePreferences.VOLUME_STYLE_GLASS
+                        || volumeStyle == ThemePreferences.VOLUME_STYLE_LIQUID_GLASS
+                        || powerStyle == 2 || iconStyle == 2))
+                || (hasCardScopes && hasAnyEffectiveCardMode(SurfaceOptions.GLASS))
+                || (hasLauncher && iconStyle == 2));
+        boolean hasSolidConsumer = m && (
+                (x && (selectedStyle == Style.COLOR || volumeStyle == 2 || powerStyle == 1))
+                || (hasCardScopes && hasAnyEffectiveCardMode(SurfaceOptions.COLOR)));
+        boolean showMatParams = m;
+        setVisible(matGlassDrawerWrapper, showMatParams);
+        setVisible(matSolidDrawerWrapper, showMatParams);
+        setVisible(matPreviewCard, showMatParams);
+        setVisible(matParamsEmptyCard, !showMatParams);
+
+        updateDependentSliderStates();
+        syncAllCardDividers();
+        if (featuresSearchInput != null && !featuresSearchInput.getText().toString().trim().isEmpty()) {
+            filterFeaturesSearch(featuresSearchInput.getText().toString());
+        }
+    }
+
+    private void syncAllCardDividers() {
+        syncCardGroupDividers(styleCardGroup);
+        syncCardGroupDividers(styleSpecificOptionsCard);
+        syncCardGroupDividers(controlCenterOptionsCard);
+        syncCardGroupDividers(notificationOptionsCard);
+        for (LinearLayout group : cardGroups) {
+            syncCardGroupDividers(group);
+        }
+    }
+
+    private View wrapperOf(View view) {
+        if (view == null) {
+            return null;
+        }
+        if (view instanceof Switch toggle) {
+            return toggle.getTag() instanceof View wrapper ? wrapper : null;
+        }
+        if (view == systemLockStylesRow) {
+            return view;
+        }
+        return view.getParent() instanceof View parent ? parent : null;
+    }
+
+    private static void syncCardGroupDividers(View cardView) {
+        if (!(cardView instanceof ViewGroup card)) {
+            return;
+        }
+        boolean seenVisible = false;
+        for (int i = 0; i < card.getChildCount(); i++) {
+            View child = card.getChildAt(i);
+            if (child.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            if (child instanceof ViewGroup wrapper && wrapper.getChildCount() >= 2) {
+                View first = wrapper.getChildAt(0);
+                if (!(first instanceof ViewGroup) && !(first instanceof TextView)
+                        && !(first instanceof ImageView)) {
+                    first.setVisibility(seenVisible ? View.VISIBLE : View.GONE);
+                }
+            }
+            seenVisible = true;
+        }
+        card.setVisibility(seenVisible ? View.VISIBLE : View.GONE);
+    }
+
+    private static boolean containsLockPage(int[] pages, int target) {
+        for (int page : pages) {
+            if (page == target) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static TextView noteViewOf(Switch toggle) {
+        if (!(toggle.getTag() instanceof ViewGroup wrapper) || wrapper.getChildCount() == 0) {
+            return null;
+        }
+        View last = wrapper.getChildAt(wrapper.getChildCount() - 1);
+        if (last instanceof ViewGroup row && row.getChildCount() > 0
+                && row.getChildAt(0) instanceof ViewGroup texts && texts.getChildCount() > 1
+                && texts.getChildAt(1) instanceof TextView noteView) {
+            return noteView;
+        }
+        return null;
+    }
+
+    private void updateModuleEnabledNote() {
+        if (moduleEnabledNote == null) {
+            return;
+        }
+        if (!customThemeActive) {
+            moduleEnabledNote.setText("未启用适配主题\n模块修改未生效");
+        } else if (moduleEnabled.isChecked()) {
+            moduleEnabledNote.setText("已启用适配主题\n模块修改已生效");
+        } else {
+            moduleEnabledNote.setText("已启用适配主题\n开启后启用模块修改");
+        }
+    }
+
+    private static void setRowEnabled(View target, boolean enabled) {
+        target.setEnabled(enabled);
+        target.setAlpha(enabled ? 1f : 0.45f);
+    }
+
+    private static String formatLockPageOrder(String rawOrder, boolean systemAllowed) {
+        int[] pages = ThemePreferences.parseLockPageOrder(rawOrder, systemAllowed);
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < pages.length; i++) {
+            if (i > 0) {
+                sb.append(" → ");
+            }
+            sb.append(ThemePreferences.lockPageLabel(pages[i]));
+        }
+        if (pages.length == 1) {
+            sb.append("（单页）");
+        }
+        return sb.toString();
+    }
+
+    private static String formatLockBlankTapPages(int mask, boolean bgSyncOn, boolean customOn, String rawOrder) {
+        int[] pages = ThemePreferences.parseLockPageOrder(rawOrder, customOn);
+        StringBuilder sb = new StringBuilder();
+        for (int pageId : pages) {
+            boolean eligible = pageId == ThemePreferences.LOCK_PAGE_PORTRAIT || bgSyncOn;
+            if (eligible && (mask & (1 << pageId)) != 0) {
+                if (sb.length() > 0) {
+                    sb.append("、");
+                }
+                sb.append(ThemePreferences.lockPageLabel(pageId));
+            }
+        }
+        return sb.length() == 0 ? "已关闭" : sb.toString();
+    }
+
+    private void chooseLockBlankTapPages(View anchor) {
+        boolean bgSyncOn = ThemePreferences.readLockPageBgSync(this);
+        boolean customOn = ThemePreferences.readLockCustomPage(this);
+        int savedMask = ThemePreferences.readLockBlankTapPages(this);
+        int[] pages = ThemePreferences.parseLockPageOrder(
+                ThemePreferences.readLockPageOrder(this), customOn);
+
+        LinearLayout container = ui.column();
+        container.setPadding(dp(18), dp(12), dp(18), dp(6));
+        TextView hint = ui.text(bgSyncOn
+                ? "勾选允许点击空白处切换壁纸的锁屏页面"
+                : "未开启锁屏页面背景同步时，使用独立/默认壁纸的页面不可勾选", 12.5f, ui.secondary);
+        hint.setPadding(dp(2), 0, dp(2), dp(10));
+        container.addView(hint);
+
+        CheckBox[] boxes = new CheckBox[pages.length];
+        boolean[] enabledFlags = new boolean[pages.length];
+        for (int i = 0; i < pages.length; i++) {
+            int pageId = pages[i];
+            boolean enabled = pageId == ThemePreferences.LOCK_PAGE_PORTRAIT || bgSyncOn;
+            enabledFlags[i] = enabled;
+
+            LinearLayout row = ui.horizontal();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(10), dp(8));
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setColor(ui.surface);
+            rowBg.setCornerRadius(dp(12));
+            rowBg.setStroke(dp(1), ui.divider);
+            row.setBackground(rowBg);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            rowLp.bottomMargin = dp(8);
+
+            CheckBox box = new CheckBox(this);
+            box.setChecked(enabled && (savedMask & (1 << pageId)) != 0);
+            box.setEnabled(enabled);
+            boxes[i] = box;
+            row.addView(box);
+
+            LinearLayout texts = ui.column();
+            texts.addView(ui.text(ThemePreferences.lockPageLabel(pageId), 15, ui.primary));
+            if (!enabled) {
+                String disabledReason = pageId == ThemePreferences.LOCK_PAGE_SYSTEM
+                        ? "使用系统默认壁纸（需先开启背景同步）"
+                        : "未同步锁屏主页壁纸（需先开启背景同步）";
+                texts.addView(ui.text(disabledReason, 12, ui.secondary));
+                row.setAlpha(0.45f);
+            } else {
+                row.setOnClickListener(v -> box.setChecked(!box.isChecked()));
+            }
+            LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            textLp.setMarginStart(dp(6));
+            row.addView(texts, textLp);
+            container.addView(row, rowLp);
+        }
+
+        new AlertDialog.Builder(this)
+                .setTitle("点击空白切换壁纸页面")
+                .setView(container)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    int nextMask = savedMask;
+                    for (int i = 0; i < pages.length; i++) {
+                        int bit = 1 << pages[i];
+                        if (enabledFlags[i]) {
+                            if (boxes[i].isChecked()) {
+                                nextMask |= bit;
+                            } else {
+                                nextMask &= ~bit;
+                            }
+                        }
+                    }
+                    sendControl(controlIntent().putExtra(LOCK_BLANK_TAP_PAGES, nextMask),
+                            "正在保存点击空白切换壁纸页面…");
+                })
+                .show();
+    }
+
+    private void chooseLockPageOrder(View anchor) {
+        boolean systemAllowed = ThemePreferences.readLockCustomPage(this);
+        String savedOrder = ThemePreferences.readLockPageOrder(this);
+        int[] active = ThemePreferences.parseLockPageOrder(savedOrder, systemAllowed);
+
+        List<Integer> order = new ArrayList<>();
+        List<Boolean> checked = new ArrayList<>();
+        for (int id : active) {
+            order.add(id);
+            checked.add(true);
+        }
+        int[] candidates = systemAllowed
+                ? new int[]{ThemePreferences.LOCK_PAGE_CARD, ThemePreferences.LOCK_PAGE_PORTRAIT,
+                        ThemePreferences.LOCK_PAGE_SYSTEM}
+                : new int[]{ThemePreferences.LOCK_PAGE_CARD, ThemePreferences.LOCK_PAGE_PORTRAIT};
+        for (int candidate : candidates) {
+            if (!order.contains(candidate)) {
+                order.add(candidate);
+                checked.add(false);
+            }
+        }
+
+        LinearLayout container = ui.column();
+        container.setPadding(dp(18), dp(12), dp(18), dp(6));
+        TextView hint = ui.text("按住右侧 ≡ 上下拖动调整顺序，勾选启用页面（锁屏主页不可删除）", 12.5f, ui.secondary);
+        hint.setPadding(dp(2), 0, dp(2), dp(6));
+        container.addView(hint);
+
+        TextView preview = ui.text("", 13.5f, ui.accent);
+        preview.setPadding(dp(2), 0, dp(2), dp(10));
+        container.addView(preview);
+
+        LinearLayout listContainer = ui.column();
+        listContainer.setClipChildren(false);
+        listContainer.setClipToPadding(false);
+        container.setClipChildren(false);
+        container.setClipToPadding(false);
+        container.addView(listContainer);
+
+        Runnable updatePreview = () -> {
+            StringBuilder sb = new StringBuilder("当前顺序：");
+            int enabledCount = 0;
+            for (int i = 0; i < order.size(); i++) {
+                if (checked.get(i)) {
+                    if (enabledCount > 0) {
+                        sb.append(" → ");
+                    }
+                    sb.append(ThemePreferences.lockPageLabel(order.get(i)));
+                    enabledCount++;
+                }
+            }
+            if (enabledCount == 1) {
+                sb.append("（单页）");
+            }
+            preview.setText(sb.toString());
+        };
+
+        for (int i = 0; i < order.size(); i++) {
+            int pageId = order.get(i);
+            boolean lockedHome = pageId == ThemePreferences.LOCK_PAGE_PORTRAIT;
+            LinearLayout row = ui.horizontal();
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(10), dp(8), dp(6), dp(8));
+            GradientDrawable rowBg = new GradientDrawable();
+            rowBg.setColor(ui.surface);
+            rowBg.setCornerRadius(dp(12));
+            rowBg.setStroke(dp(1), ui.divider);
+            row.setBackground(rowBg);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            rowLp.bottomMargin = dp(8);
+
+            CheckBox box = new CheckBox(this);
+            box.setChecked(lockedHome || checked.get(i));
+            if (lockedHome) {
+                checked.set(i, true);
+                box.setEnabled(false);
+                box.setAlpha(0.45f);
+            } else {
+                box.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                    int currentIdx = listContainer.indexOfChild(row);
+                    if (currentIdx < 0 || currentIdx >= checked.size()) {
+                        return;
+                    }
+                    checked.set(currentIdx, isChecked);
+                    updatePreview.run();
+                });
+            }
+            row.addView(box);
+
+            String pageTitle = lockedHome
+                    ? ThemePreferences.lockPageLabel(pageId) + "（不可删除）"
+                    : ThemePreferences.lockPageLabel(pageId);
+            TextView label = ui.text(pageTitle, 15, ui.primary);
+            LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(0, -2, 1f);
+            labelLp.setMarginStart(dp(4));
+            row.addView(label, labelLp);
+
+            TextView dragHandle = ui.text("≡", 20, ui.secondary);
+            dragHandle.setGravity(Gravity.CENTER);
+            dragHandle.setMinimumWidth(dp(44));
+            dragHandle.setMinimumHeight(dp(40));
+            final float[] startRawY = new float[1];
+            dragHandle.setOnTouchListener((v, event) -> {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN -> {
+                        startRawY[0] = event.getRawY();
+                        row.setElevation(dp(6));
+                        row.setAlpha(0.92f);
+                        if (row.getParent() != null) {
+                            row.getParent().requestDisallowInterceptTouchEvent(true);
+                        }
+                        return true;
+                    }
+                    case MotionEvent.ACTION_MOVE -> {
+                        int idx = listContainer.indexOfChild(row);
+                        if (idx < 0) {
+                            return true;
+                        }
+                        float dy = event.getRawY() - startRawY[0];
+                        int step = Math.max(dp(48), row.getHeight() + dp(8));
+                        if (dy > step * 0.5f && idx < order.size() - 1) {
+                            int movedId = order.remove(idx);
+                            boolean movedChecked = checked.remove(idx);
+                            order.add(idx + 1, movedId);
+                            checked.add(idx + 1, movedChecked);
+                            listContainer.removeViewAt(idx);
+                            listContainer.addView(row, idx + 1);
+                            startRawY[0] += step;
+                            dy = event.getRawY() - startRawY[0];
+                            updatePreview.run();
+                        } else if (dy < -step * 0.5f && idx > 0) {
+                            int movedId = order.remove(idx);
+                            boolean movedChecked = checked.remove(idx);
+                            order.add(idx - 1, movedId);
+                            checked.add(idx - 1, movedChecked);
+                            listContainer.removeViewAt(idx);
+                            listContainer.addView(row, idx - 1);
+                            startRawY[0] -= step;
+                            dy = event.getRawY() - startRawY[0];
+                            updatePreview.run();
+                        }
+                        row.setTranslationY(dy);
+                        return true;
+                    }
+                    case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        row.animate().translationY(0f).setDuration(120L).start();
+                        row.setElevation(0f);
+                        row.setAlpha(1f);
+                        if (row.getParent() != null) {
+                            row.getParent().requestDisallowInterceptTouchEvent(false);
+                        }
+                        updatePreview.run();
+                        return true;
+                    }
+                    default -> {
+                        return false;
+                    }
+                }
+            });
+            row.addView(dragHandle);
+            listContainer.addView(row, rowLp);
+        }
+        updatePreview.run();
+
+        new AlertDialog.Builder(this)
+                .setTitle("锁屏页面管理")
+                .setView(container)
+                .setNegativeButton("取消", null)
+                .setPositiveButton("保存", (dialog, which) -> {
+                    StringBuilder out = new StringBuilder();
+                    for (int i = 0; i < order.size(); i++) {
+                        if (checked.get(i)) {
+                            if (out.length() > 0) {
+                                out.append(',');
+                            }
+                            out.append(order.get(i));
+                        }
+                    }
+                    if (!systemAllowed && savedOrder.contains(String.valueOf(ThemePreferences.LOCK_PAGE_SYSTEM))) {
+                        if (out.length() > 0) {
+                            out.append(',');
+                        }
+                        out.append(ThemePreferences.LOCK_PAGE_SYSTEM);
+                    }
+                    String normalized = ThemePreferences.normalizeLockPageOrder(out.toString(), true);
+                    sendControl(controlIntent().putExtra(LOCK_PAGE_ORDER, normalized),
+                            "正在保存锁屏页面顺序…");
+                })
+                .show();
+    }
+
+    private void chooseShortcutSide(View anchor) {
+        String[] parentItems = {
+                "左侧：" + LockScreenShortcuts.label(startShortcut),
+                "右侧：" + LockScreenShortcuts.label(endShortcut)
+        };
+        ui.showCascadingChoicePopup(anchor, parentItems, null, new SettingsUi.CascadingListener() {
+            @Override
+            public SettingsUi.ChoiceList subChoices(int parentIndex) {
+                String current = parentIndex == 0 ? startShortcut : endShortcut;
+                String[] labels = LockScreenShortcuts.ACTION_LABELS;
+                boolean[] enabledMask = new boolean[labels.length];
+                for (int i = 0; i < labels.length; i++) {
+                    enabledMask[i] = pictorialAvailable || !"pictorial".equals(LockScreenShortcuts.ACTIONS.get(i));
+                }
+                int selected = LockScreenShortcuts.ACTIONS.indexOf(current == null ? "" : current);
+                return new SettingsUi.ChoiceList(labels, selected, enabledMask);
+            }
+
+            @Override
+            public void onSubSelect(int parentIndex, int childIndex) {
+                sendControl(controlIntent().putExtra(SHORTCUT_SIDE, parentIndex)
+                        .putExtra(SHORTCUT_ACTION, LockScreenShortcuts.ACTIONS.get(childIndex)),
+                        "正在保存锁屏快捷入口…");
+            }
+        });
+    }
+
+    private static int countScopes(int applicable, IntPredicate matches) {
+        int count = 0;
+        for (int scope = 0; scope < ThemePreferences.SCOPE_COUNT; scope++) {
+            if ((applicable & (1 << scope)) != 0 && matches.test(scope)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static String scopeSummary(int applicable, IntPredicate customized) {
+        int count = countScopes(applicable, customized);
+        return count == 0 ? "全部跟随全局" : "已自定义 " + count + " 项";
+    }
+
+    private void chooseScopeCascading(View anchor, int applicable, SettingsUi.CascadingListener listener) {
+        String[] scopeLabels = scopeChoices().labels();
+        String[] labels = new String[Integer.bitCount(applicable)];
+        boolean[] enabledMask = new boolean[labels.length];
+        int[] indices = new int[labels.length];
+        int row = 0;
+        for (int scope = 0; scope < scopeLabels.length; scope++) {
+            int bit = 1 << scope;
+            if ((applicable & bit) != 0) {
+                labels[row] = scopeLabels[scope];
+                enabledMask[row] = (modificationScopes & bit) != 0;
+                indices[row++] = scope;
+            }
+        }
+        ui.showCascadingChoicePopup(anchor, labels, enabledMask, new SettingsUi.CascadingListener() {
+            @Override
+            public SettingsUi.ChoiceList subChoices(int parentIndex) {
+                return listener.subChoices(indices[parentIndex]);
+            }
+
+            @Override
+            public void onSubSelect(int parentIndex, int childIndex) {
+                listener.onSubSelect(indices[parentIndex], childIndex);
+            }
+        });
+    }
+
+    private void chooseScopeSurface(View anchor, boolean card, int available) {
+        String[] modes = card ? CARD_CHOICES : BACKGROUND_CHOICES;
+        String[] items = new String[modes.length + 1];
+        items[0] = "跟随全局";
+        System.arraycopy(modes, 0, items, 1, modes.length);
+        chooseScopeCascading(anchor, available, new SettingsUi.CascadingListener() {
+            @Override
+            public SettingsUi.ChoiceList subChoices(int scope) {
+                SurfaceOptions.Choice saved = surfaces.scopes().get(scope);
+                int current = (card ? saved.cards() : saved.background()) + 1;
+                return new SettingsUi.ChoiceList(items, current, null);
+            }
+
+            @Override
+            public void onSubSelect(int scope, int position) {
+                requestSurfaces(surfaces.withMode(card, scope, position - 1));
+            }
+        });
+    }
+
+    private void chooseScopeColor(View anchor, int available) {
+        String[] choices = {"跟随全局", "保持原样", "锁屏主页取色", "自定义颜色"};
+        chooseScopeCascading(anchor, available, new SettingsUi.CascadingListener() {
+            @Override
+            public SettingsUi.ChoiceList subChoices(int scope) {
+                RenderOptions.Override value = appearance.overrides().get(scope);
+                return new SettingsUi.ChoiceList(choices, value.colorMode() + 1, null);
+            }
+
+            @Override
+            public void onSubSelect(int scope, int which) {
+                int selected = which - 1;
+                int color = appearance.overrides().get(scope).color();
+                if (selected == RenderOptions.CUSTOM) {
+                    ThemeColorPicker.show(ControlActivity.this, color,
+                            picked -> saveColor(scope, selected, picked));
+                } else {
+                    saveColor(scope, selected, color);
+                }
+            }
+        });
+    }
+
+    private void chooseColor(View anchor, int scope) {
+        boolean isGlobal = scope < 0;
+        RenderOptions.Override value = isGlobal ? null : appearance.overrides().get(scope);
+        String[] choices = isGlobal ? PALETTE_CHOICES
+                : new String[]{"跟随全局", "保持原样", "锁屏主页取色", "自定义颜色"};
+        int current = isGlobal ? appearance.effectiveMode(-1,
+                (ThemePreferences.readLockFollow(this) & ThemePreferences.FOLLOW_COLOR) != 0)
+                : value.colorMode() + 1;
+        ui.showChoicePopup(anchor, choices, current, null, which -> {
+            int selected = isGlobal ? which : which - 1;
+            int color = isGlobal ? appearance.color() : value.color();
+            if (selected == RenderOptions.CUSTOM) {
+                ThemeColorPicker.show(this, color, picked -> saveColor(scope, selected, picked));
+            } else {
+                saveColor(scope, selected, color);
+            }
+        });
+    }
+
+    private void saveColor(int scope, int mode, int color) {
+        int follow = ThemePreferences.readLockFollow(this);
+        int global = scope < 0 ? mode : appearance.effectiveMode(-1, (follow & ThemePreferences.FOLLOW_COLOR) != 0);
+        RenderOptions updated = new RenderOptions(appearance.perScope(), true, global,
+                scope < 0 ? color : appearance.color(), appearance.immersive(), appearance.overrides());
+        if (scope >= 0) {
+            updated = updated.withOverride(scope, new RenderOptions.Override(mode, color,
+                    appearance.overrides().get(scope).landscape()));
+        }
+        sendControl(controlIntent().putExtra(RENDER_OPTIONS, updated.encode())
+                        .putExtra(LOCK_FOLLOW, follow & ~ThemePreferences.FOLLOW_COLOR),
+                "正在保存主题色来源…");
+    }
+
+    private void chooseScopeLandscape(View anchor, int available) {
+        int eligibleMask = 0;
+        for (int i = 0; i < surfaces.scopes().size(); i++) {
+            int bit = 1 << i;
+            if ((available & bit) != 0) {
+                int bg = effectivePageBg(i);
+                if (bg == SurfaceOptions.LOCK || bg == SurfaceOptions.PRESET) {
+                    eligibleMask |= bit;
+                }
+            }
+        }
+        if (eligibleMask == 0) {
+            return;
+        }
+        String[] choices = {"跟随全局", "显示完整壁纸", "启用横屏壁纸放大"};
+        chooseScopeCascading(anchor, eligibleMask, new SettingsUi.CascadingListener() {
+            @Override
+            public SettingsUi.ChoiceList subChoices(int scope) {
+                RenderOptions.Override value = appearance.overrides().get(scope);
+                return new SettingsUi.ChoiceList(choices, value.landscape() + 1, null);
+            }
+
+            @Override
+            public void onSubSelect(int scope, int which) {
+                RenderOptions.Override value = appearance.overrides().get(scope);
+                requestAppearance(appearance.withOverride(scope, new RenderOptions.Override(
+                        value.colorMode(), value.color(), which - 1)));
+            }
+        });
+    }
+
+    private void requestAppearance(RenderOptions options) {
+        sendControl(controlIntent().putExtra(RENDER_OPTIONS, options.encode()), "正在保存外观选项…");
+    }
+
+    private Intent controlIntent() {
+        return new Intent(CONTROL).setPackage(SYSTEM_UI);
+    }
+
+    private void requestStyle(Style style) {
+        Intent request = controlIntent().putExtra(QS_THEME, qsTheme.isChecked())
+                .putExtra(ONGOING_SNOWFLAKES, ongoingGradient.isChecked())
+                .putExtra(NOTIFICATION_DARK_SOLID, notificationDarkSolid.isChecked())
+                .putExtra(DARK_THEME, darkTheme.isChecked());
+        if (style != null) {
+            request.putExtra(STYLE, style.name());
+        }
+        sendControl(request, "正在应用选项…");
+    }
+
+    private void toggleScopeModifications() {
+        String[] labels = scopeChoices().labels();
+        boolean[] selected = new boolean[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            selected[i] = (modificationScopes & (1 << i)) != 0;
+        }
+        scopeModDrawer.toggle(labels, selected, null, "保存", true, nextChecked -> {
+            int next = mask(nextChecked) & ThemePreferences.ALL_MODIFICATION_SCOPES;
+            sendControl(controlIntent().putExtra(MODULE_SCOPES, next), "正在保存作用域设置…");
+            return true;
+        });
+    }
+
+    private static int mask(boolean[] selected) {
+        int result = 0;
+        for (int i = 0; i < selected.length; i++) {
+            if (selected[i]) {
+                result |= 1 << i;
+            }
+        }
+        return result;
+    }
+
+    private record ScopeChoices(List<String> packages, String[] labels) {}
+
+    private ScopeChoices scopeChoices() {
+        String[] rawPackages = getResources().getStringArray(R.array.xposed_scope);
+        String[] baseLabels = getResources().getStringArray(R.array.restart_scope_labels);
+        List<String> packages = new ArrayList<>();
+        List<String> labels = new ArrayList<>();
+        for (String pkg : rawPackages) {
+            if (ThemePreferences.modificationScopeIndex(pkg) < 0) {
+                continue;
+            }
+            int i = packages.size();
+            packages.add(pkg);
+            labels.add(i < baseLabels.length ? baseLabels[i] : switch (pkg) {
+                case "com.oplus.wallpapers" -> "动态壁纸";
+                case "com.android.phone" -> "电话服务（通话与移动网络）";
+                case "com.android.launcher" -> "桌面";
+                case "com.heytap.themestore" -> "壁纸与个性化";
+                default -> SubSettingsBackgrounds.labelFor(pkg);
+            });
+        }
+        return new ScopeChoices(packages, labels.toArray(new String[0]));
+    }
+
+    private void toggleRestartScopes() {
+        ScopeChoices choices = scopeChoices();
+        boolean[] selected = new boolean[choices.labels().length];
+        Arrays.fill(selected, true);
+        restartDrawer.toggle(choices.labels(), selected, null, "重启", true, nextChecked -> {
+            int bitmask = mask(nextChecked);
+            if (bitmask == 0) {
+                Toast.makeText(this, "请至少勾选一个作用域。", Toast.LENGTH_SHORT).show();
+                return false;
+            }
+            restartScopes(choices.packages(), bitmask);
+            return true;
+        });
+    }
+
+    private void restartScopes(List<String> packages, int mask) {
+        List<String> requested = new ArrayList<>();
+        for (int i = 0; i < packages.size(); i++) {
+            if ((mask & (1 << i)) != 0) {
+                requested.add(packages.get(i));
+            }
+        }
+        if (requested.isEmpty()) {
+            return;
+        }
+        boolean restartPhone = requested.remove(PhoneSettingsBackgrounds.PACKAGE);
+        if (restartPhone && requested.isEmpty()) {
+            sendControl(new Intent(RESTART_PHONE).setPackage(PhoneSettingsBackgrounds.PACKAGE),
+                    "正在重启电话服务…", null);
+            return;
+        }
+        if (restartPhone) {
+            if (waiting) {
+                return;
+            }
+            waiting = true;
+            controls.forEach(view -> view.setEnabled(false));
+            Intent phoneIntent = new Intent(RESTART_PHONE).setPackage(PhoneSettingsBackgrounds.PACKAGE);
+            sendOrderedBroadcast(phoneIntent, null, new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent response) {
+                    waiting = false;
+                    if (isDestroyed()) {
+                        return;
+                    }
+                    String phoneResult = getResultCode() == RESULT_OK
+                            ? (getResultData() != null ? getResultData() : "电话服务即将重启。")
+                            : "电话服务未响应（首次升级请先重启手机一次）。";
+                    Intent request = new Intent(RESTART).setPackage(SYSTEM_UI)
+                            .putExtra(RESTART_PACKAGES, requested.toArray(new String[0]));
+                    sendControl(request, "正在重启所选作用域…", phoneResult);
+                }
+            }, null, RESULT_CANCELED, null, null);
+            return;
+        }
+        Intent request = new Intent(RESTART).setPackage(SYSTEM_UI)
+                .putExtra(RESTART_PACKAGES, requested.toArray(new String[0]));
+        sendControl(request, "正在重启所选作用域…", null);
+    }
+
+    private void sendControl(Intent intent, String message) {
+        sendControl(intent, message, null);
+    }
+
+    private void sendControl(Intent intent, String message, String extraMessage) {
+        if (waiting) {
+            return;
+        }
+        if (intent.hasExtra(ICON_STYLE) || intent.hasExtra(THIRD_PARTY_ICON_RADIUS)
+                || intent.hasExtra(THIRD_PARTY_ICON_CROP)
+                || intent.hasExtra(THIRD_PARTY_ICON_SCALE)) {
+            iconPreview.update(intent);
+        }
+        waiting = true;
+        controls.forEach(view -> view.setEnabled(false));
+        sendOrderedBroadcast(intent, null, new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent response) {
+                waiting = false;
+                if (isDestroyed()) {
+                    return;
+                }
+                String text = getResultData();
+                String resultMessage = text == null ? "未收到模块响应，请检查 LSPosed 作用域。" : text;
+                String fullMessage = extraMessage != null && !extraMessage.isEmpty()
+                        ? extraMessage + "\n" + resultMessage : resultMessage;
+                boolean isRestart = RESTART.equals(intent.getAction()) || RESTART_PHONE.equals(intent.getAction());
+                boolean volumeSaveFailed = intent.hasExtra(VOLUME_STYLE)
+                        && ThemePreferences.readVolumeStyle(ControlActivity.this)
+                            != intent.getIntExtra(VOLUME_STYLE, ThemePreferences.VOLUME_STYLE_GRADIENT);
+                boolean powerSaveFailed = intent.hasExtra(POWER_SLIDER_STYLE)
+                        && ThemePreferences.readPowerSliderStyle(ControlActivity.this)
+                            != intent.getIntExtra(POWER_SLIDER_STYLE, ThemePreferences.POWER_SLIDER_GLASS);
+                boolean iconStyleSaveFailed = intent.hasExtra(ICON_STYLE)
+                        && ThemePreferences.readIconStyle(ControlActivity.this)
+                            != intent.getIntExtra(ICON_STYLE, ThemePreferences.ICON_STYLE_DEFAULT);
+                boolean thirdPartyRadiusSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_RADIUS)
+                        && ThemePreferences.readThirdPartyIconRadius(ControlActivity.this)
+                            != intent.getIntExtra(THIRD_PARTY_ICON_RADIUS,
+                                    ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT);
+                boolean thirdPartyCropSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_CROP)
+                        && Math.abs(ThemePreferences.readThirdPartyIconCrop(ControlActivity.this)
+                            - intent.getFloatExtra(THIRD_PARTY_ICON_CROP,
+                                    ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT)) > 0.015f;
+                boolean thirdPartyScaleSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_SCALE)
+                        && Math.abs(ThemePreferences.readThirdPartyIconScale(ControlActivity.this)
+                            - intent.getFloatExtra(THIRD_PARTY_ICON_SCALE,
+                                    ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT)) > 0.015f;
+                boolean wallpaperEffectSaveFailed = intent.hasExtra(WALLPAPER_EFFECT)
+                        && ThemePreferences.readWallpaperEffect(ControlActivity.this)
+                            != intent.getIntExtra(WALLPAPER_EFFECT, ThemePreferences.WALLPAPER_EFFECT_DEFAULT);
+                boolean wallpaperEffectEnabledSaveFailed = intent.hasExtra(WALLPAPER_EFFECT_ENABLED)
+                        && ThemePreferences.readWallpaperEffectEnabled(ControlActivity.this)
+                            != intent.getBooleanExtra(WALLPAPER_EFFECT_ENABLED, true);
+                boolean pagePresetSaveFailed = intent.hasExtra(PAGE_PRESET_WALLPAPER)
+                        && ThemePreferences.readPagePresetWallpaper(ControlActivity.this)
+                            != intent.getIntExtra(PAGE_PRESET_WALLPAPER, 0);
+                boolean pageCustomSaveFailed = intent.hasExtra(PAGE_CUSTOM_WALLPAPER_ID)
+                        && !ThemePreferences.readPageCustomWallpaperId(ControlActivity.this)
+                            .equals(String.valueOf(intent.getStringExtra(PAGE_CUSTOM_WALLPAPER_ID)));
+                boolean desktopBgModeSaveFailed = intent.hasExtra(DESKTOP_BG_MODE)
+                        && ThemePreferences.readDesktopBgMode(ControlActivity.this)
+                            != intent.getIntExtra(DESKTOP_BG_MODE, SurfaceOptions.DEFAULT);
+                boolean desktopBgPresetSaveFailed = intent.hasExtra(DESKTOP_BG_PRESET)
+                        && ThemePreferences.readDesktopBgPreset(ControlActivity.this)
+                            != intent.getIntExtra(DESKTOP_BG_PRESET, 0);
+                boolean desktopBgCustomSaveFailed = intent.hasExtra(DESKTOP_BG_CUSTOM_ID)
+                        && !ThemePreferences.readDesktopBgCustomId(ControlActivity.this)
+                            .equals(String.valueOf(intent.getStringExtra(DESKTOP_BG_CUSTOM_ID)));
+                if (isRestart || volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
+                        || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
+                        || wallpaperEffectSaveFailed || wallpaperEffectEnabledSaveFailed
+                        || pagePresetSaveFailed || pageCustomSaveFailed
+                        || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed
+                        || (screen != 0 && getResultCode() != RESULT_OK)) {
+                    Toast.makeText(ControlActivity.this, fullMessage,
+                            isRestart ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+                }
+                if (isRestart && staleScopeRequired) {
+                    if (getResultCode() == RESULT_OK) {
+                        staleScopeRequired = false;
+                        staleScopeRetriedFallback = false;
+                    } else if (!staleScopeRetriedFallback && RESTART.equals(intent.getAction())
+                            && resultMessage.contains("无效的作用域")) {
+                        staleScopeRetriedFallback = true;
+                        Intent fallback = new Intent(RESTART).setPackage(SYSTEM_UI)
+                                .putExtra(RESTART_PACKAGES, new String[]{SYSTEM_UI});
+                        sendControl(fallback, "旧版系统界面不识别新增作用域，正在兼容重启系统界面…", null);
+                        return;
+                    } else {
+                        showStaleScopeDialog(fullMessage);
+                    }
+                }
+                syncing = true;
+                updateModule(ThemePreferences.readModule(ControlActivity.this));
+                updateOption(qsTheme, ThemePreferences.readNotificationOption(ControlActivity.this, QS_THEME));
+                updateQsThemeVisibility(selectedStyle);
+                updateOption(ongoingGradient, ThemePreferences.readNotificationOption(
+                        ControlActivity.this, ONGOING_SNOWFLAKES));
+                updateOption(notificationDarkSolid, ThemePreferences.readNotificationOption(
+                        ControlActivity.this, NOTIFICATION_DARK_SOLID));
+                updateOption(darkTheme, ThemePreferences.read(ControlActivity.this));
+                appearance = RenderOptions.read(ControlActivity.this);
+                surfaces = SurfaceOptions.read(ControlActivity.this, appearance);
+                materialParams = MaterialParams.refresh(ControlActivity.this);
+                if (layerBlurSlider != null) {
+                    loadBackgroundSliders(surfaces.params());
+                }
+                if (glassRefractionSlider != null) {
+                    loadMaterialSliders(materialParams);
+                }
+                if (intent.hasExtra(SURFACE_OPTIONS)) {
+                    boolean saved = surfaces.encode().equals(intent.getStringExtra(SURFACE_OPTIONS));
+                    String batchToast = pendingConfigToast;
+                    pendingConfigToast = null;
+                    if (batchToast != null) {
+                        Toast.makeText(ControlActivity.this, saved ? batchToast : "配置应用失败，请检查模块是否已激活",
+                                Toast.LENGTH_SHORT).show();
+                    } else {
+                        Toast.makeText(ControlActivity.this, saved ? "已保存页面外观" : "页面外观保存失败",
+                                Toast.LENGTH_SHORT).show();
+                    }
+                } else if (intent.hasExtra(MATERIAL_PARAMS)) {
+                    boolean saved = materialParams.encode().equals(intent.getStringExtra(MATERIAL_PARAMS));
+                    pendingConfigToast = null;
+                    Toast.makeText(ControlActivity.this, saved ? "已保存材质参数" : "材质参数保存失败",
+                            Toast.LENGTH_SHORT).show();
+                } else {
+                    pendingConfigToast = null;
+                }
+                Bundle result = getResultExtras(false);
+                if (intent.getBooleanExtra(SHORTCUT_QUERY, false)) {
+                    int api = result == null ? 0 : result.getInt(FRAMEWORK_API, 0);
+                    boolean active = api > 0 || getResultCode() == RESULT_OK;
+                    customThemeActive = result != null && result.containsKey(CUSTOM_THEME_ACTIVE)
+                            ? result.getBoolean(CUSTOM_THEME_ACTIVE)
+                            : ThemePreferences.isCustomThemeApplied();
+                    activation.setText(active ? "模块已激活" : "未确认模块激活");
+                    framework.setText(api > 0 ? "Xposed API " + api
+                            : active ? "SystemUI 已响应" : "等待 SystemUI 响应");
+                    scopeProbeReceived = true;
+                    int systemUiBit = 1 << ThemePreferences.modificationScopeIndex(SYSTEM_UI);
+                    invalidScopeMask = active && result != null
+                            ? result.getInt(INVALID_SCOPES, 0) : systemUiBit;
+                    String currentApk = getApplicationInfo() != null ? getApplicationInfo().sourceDir : null;
+                    String loadedApk = result == null ? null : result.getString(MODULE_PATH);
+                    if (active && currentApk != null && !currentApk.equals(loadedApk)) {
+                        staleScopeRequired = true;
+                        showStaleScopeDialog(null);
+                    } else {
+                        staleScopeRequired = false;
+                        staleScopeRetriedFallback = false;
+                        if (staleScopeDialog != null && staleScopeDialog.isShowing()) {
+                            staleScopeDialog.dismiss();
+                        }
+                    }
+                    updateScopeHealthUi(true);
+                }
+                if (result != null && result.containsKey(SHORTCUT_START_VALUE)) {
+                    startShortcut = result.getString(SHORTCUT_START_VALUE);
+                    endShortcut = result.getString(SHORTCUT_END_VALUE);
+                    pictorialAvailable = result.getBoolean(SHORTCUT_PICTORIAL_AVAILABLE);
+                }
+                updateAppearance();
+                refreshWallpaperPickerState();
+                syncing = false;
+            }
+        }, null, RESULT_CANCELED, null, null);
+    }
+
+    private void updateScopeHealthUi(boolean allowDialog) {
+        if (activationTagline == null) {
+            return;
+        }
+        int checkedMask = appearance != null && appearance.perScope()
+                ? (modificationScopes & ThemePreferences.ALL_MODIFICATION_SCOPES)
+                : ThemePreferences.ALL_MODIFICATION_SCOPES;
+        int totalCount = ThemePreferences.SCOPE_COUNT;
+        int checkedCount = Integer.bitCount(checkedMask);
+        if (!scopeProbeReceived) {
+            activationTagline.setText("作用域一共" + totalCount + "个\n已勾选" + checkedCount + "个，正在检测…");
+            return;
+        }
+        int effectiveInvalid = checkedMask & invalidScopeMask;
+        int invalidCount = Integer.bitCount(effectiveInvalid);
+        int activeCount = Math.max(0, checkedCount - invalidCount);
+        activationTagline.setText("作用域一共" + totalCount + "个\n已勾选" + checkedCount + "个，生效" + activeCount + "个");
+        if (allowDialog && effectiveInvalid != 0 && effectiveInvalid != lastAlertedInvalidMask
+                && (staleScopeDialog == null || !staleScopeDialog.isShowing())) {
+            lastAlertedInvalidMask = effectiveInvalid;
+            showInvalidScopeDialog(effectiveInvalid);
+        }
+    }
+
+    private void showInvalidScopeDialog(int invalidMask) {
+        if (isFinishing() || isDestroyed() || (invalidScopeDialog != null && invalidScopeDialog.isShowing())) {
+            return;
+        }
+        String[] labels = scopeChoices().labels();
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < labels.length; i++) {
+            if ((invalidMask & (1 << i)) != 0) {
+                if (names.length() > 0) {
+                    names.append('\n');
+                }
+                names.append("· ").append(labels[i]);
+            }
+        }
+        if (names.length() == 0) {
+            return;
+        }
+        invalidScopeDialog = new AlertDialog.Builder(this)
+                .setTitle("存在无效作用域")
+                .setMessage("以下已勾选的作用域注入无效（未安装、已停用或未成功注入）：\n\n" + names)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    private void showStaleScopeDialog(String failureMessage) {
+        if (isFinishing() || isDestroyed() || (staleScopeDialog != null && staleScopeDialog.isShowing())) {
+            return;
+        }
+        String message = "检测到模块已更新，但系统界面等作用域仍在运行旧版代码。请先重启作用域以使新版本生效。";
+        if (failureMessage != null && !failureMessage.isEmpty()) {
+            message += "\n\n上次重启失败：" + failureMessage;
+        }
+        staleScopeDialog = new AlertDialog.Builder(this)
+                .setTitle("模块已更新")
+                .setMessage(message)
+                .setCancelable(false)
+                .setNegativeButton("退出", (dialog, which) -> finish())
+                .setPositiveButton("重启作用域", (dialog, which) -> {
+                    staleScopeRetriedFallback = false;
+                    ScopeChoices choices = scopeChoices();
+                    boolean[] selected = new boolean[choices.labels().length];
+                    Arrays.fill(selected, true);
+                    restartScopes(choices.packages(), mask(selected));
+                })
+                .show();
+    }
+
+    private static int thirdPartyRadiusIndex(int radiusDelta) {
+        int best = 0;
+        int bestDiff = Math.abs(THIRD_PARTY_RADIUS_VALUES[0] - radiusDelta);
+        for (int i = 1; i < THIRD_PARTY_RADIUS_VALUES.length; i++) {
+            int diff = Math.abs(THIRD_PARTY_RADIUS_VALUES[i] - radiusDelta);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static int thirdPartyCropIndex(float crop) {
+        int best = 0;
+        float bestDiff = Math.abs(THIRD_PARTY_CROP_VALUES[0] - crop);
+        for (int i = 1; i < THIRD_PARTY_CROP_VALUES.length; i++) {
+            float diff = Math.abs(THIRD_PARTY_CROP_VALUES[i] - crop);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static int thirdPartyScaleIndex(float scale) {
+        int best = 0;
+        float bestDiff = Math.abs(THIRD_PARTY_SCALE_VALUES[0] - scale);
+        for (int i = 1; i < THIRD_PARTY_SCALE_VALUES.length; i++) {
+            float diff = Math.abs(THIRD_PARTY_SCALE_VALUES[i] - scale);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                best = i;
+            }
+        }
+        return best;
+    }
+
+    private static int qsCornerIndex(int radiusDp) {
+        for (int i = 0; i < QS_CORNER_VALUES.length; i++) {
+            if (QS_CORNER_VALUES[i] == radiusDp) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
+    private static String qsCornerLabel(int radiusDp) {
+        for (int i = 0; i < QS_CORNER_VALUES.length; i++) {
+            if (QS_CORNER_VALUES[i] == radiusDp) {
+                return QS_CORNER_CHOICES[i];
+            }
+        }
+        return radiusDp <= 0 ? QS_CORNER_CHOICES[0] : radiusDp + "dp";
+    }
+
+    private static void updateOption(Switch toggle, Boolean saved) {
+        if (saved != null) {
+            toggle.setChecked(saved);
+        }
+    }
+
+    private record TabHolder(LinearLayout container, ImageView icon, TextView label) {
+    }
+
+    private record SelectorHolder(View wrapper, View row, TextView value) {
+    }
+
+    private final class TriStateCheckView extends View {
+        static final int STATE_NONE = 0;
+        static final int STATE_PARTIAL = 1;
+        static final int STATE_ALL = 2;
+
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glyphPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF boxRect = new RectF();
+        private final Path checkPath = new Path();
+        private int state = STATE_NONE;
+
+        TriStateCheckView() {
+            super(ControlActivity.this);
+            setClickable(true);
+            setFocusable(true);
+            setBackground(ui.ripple(10));
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            glyphPaint.setStyle(Paint.Style.STROKE);
+            glyphPaint.setStrokeCap(Paint.Cap.ROUND);
+            glyphPaint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        int getState() {
+            return state;
+        }
+
+        void setState(int nextState) {
+            if (state != nextState) {
+                state = nextState;
+                setContentDescription(switch (state) {
+                    case STATE_ALL -> "取消全选（当前全选）";
+                    case STATE_PARTIAL -> "全选（当前部分选）";
+                    default -> "全选（当前全不选）";
+                });
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float density = getResources().getDisplayMetrics().density;
+            float box = 20f * density;
+            float radius = 6f * density;
+            float cx = getWidth() * 0.5f;
+            float cy = getHeight() * 0.5f;
+            float half = box * 0.5f;
+
+            if (state == STATE_NONE) {
+                float stroke = 1.8f * density;
+                strokePaint.setStrokeWidth(stroke);
+                strokePaint.setColor(ui.secondary);
+                float inset = stroke * 0.5f;
+                boxRect.set(cx - half + inset, cy - half + inset, cx + half - inset, cy + half - inset);
+                canvas.drawRoundRect(boxRect, radius - inset * 0.5f, radius - inset * 0.5f, strokePaint);
+                return;
+            }
+
+            fillPaint.setColor(ui.accent);
+            boxRect.set(cx - half, cy - half, cx + half, cy + half);
+            canvas.drawRoundRect(boxRect, radius, radius, fillPaint);
+
+            glyphPaint.setStrokeWidth(2.1f * density);
+            glyphPaint.setColor(Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE);
+            if (state == STATE_PARTIAL) {
+                float barHalf = box * 0.25f;
+                canvas.drawLine(cx - barHalf, cy, cx + barHalf, cy, glyphPaint);
+            } else {
+                checkPath.reset();
+                checkPath.moveTo(cx - box * 0.26f, cy + box * 0.01f);
+                checkPath.lineTo(cx - box * 0.06f, cy + box * 0.21f);
+                checkPath.lineTo(cx + box * 0.27f, cy - box * 0.19f);
+                canvas.drawPath(checkPath, glyphPaint);
+            }
+        }
+    }
+
+    private final class ExpandableMultiSelect {
+        private static final int MAX_VISIBLE_ROWS = 5;
+
+        final ViewGroup wrapper;
+        final View row;
+        final TextView value;
+        final ImageView arrow;
+        final TriStateCheckView selectAllIndicator;
+        final LinearLayout drawer;
+        final LinearLayout list;
+        final ScrollView scroller;
+        final GradientDrawable scrollThumb = new GradientDrawable();
+        final GradientDrawable scrollTrack = new GradientDrawable();
+        final TextView cancelButton;
+        final TextView confirmButton;
+        final List<Switch> itemSwitches = new ArrayList<>();
+        boolean open;
+        boolean showingSelectAll;
+        CharSequence collapsedValue = "";
+        boolean[] checked;
+        boolean[] itemEnabled;
+        Predicate<boolean[]> confirmAction;
+
+        ExpandableMultiSelect(ViewGroup wrapper, View row, TextView value, FrameLayout endSlot, ImageView arrow) {
+            this.wrapper = wrapper;
+            this.row = row;
+            this.value = value;
+            this.arrow = arrow;
+
+            selectAllIndicator = new TriStateCheckView();
+            selectAllIndicator.setVisibility(View.GONE);
+            endSlot.addView(selectAllIndicator, new FrameLayout.LayoutParams(dp(32), dp(32), Gravity.CENTER));
+
+            drawer = ui.column();
+            drawer.setVisibility(View.GONE);
+            drawer.setPadding(dp(4), 0, dp(4), dp(4));
+            drawer.addView(ui.divider(10));
+
+            list = ui.column();
+            scroller = new ScrollView(ControlActivity.this) {
+                private float previousY;
+
+                @Override
+                protected void onMeasure(int widthSpec, int heightSpec) {
+                    super.onMeasure(widthSpec, heightSpec);
+                    if (list.getChildCount() > MAX_VISIBLE_ROWS) {
+                        int height = 0;
+                        for (int i = 0; i < MAX_VISIBLE_ROWS; i++) {
+                            height += list.getChildAt(i).getMeasuredHeight();
+                        }
+                        setMeasuredDimension(getMeasuredWidthAndState(), height);
+                    }
+                }
+
+                @Override
+                public boolean dispatchTouchEvent(MotionEvent event) {
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN -> {
+                            previousY = event.getY();
+                            getParent().requestDisallowInterceptTouchEvent(
+                                    canScrollVertically(1) || canScrollVertically(-1));
+                        }
+                        case MotionEvent.ACTION_MOVE -> {
+                            float y = event.getY();
+                            if (y != previousY) {
+                                getParent().requestDisallowInterceptTouchEvent(
+                                        canScrollVertically(y < previousY ? 1 : -1));
+                            }
+                            previousY = y;
+                        }
+                        default -> { }
+                    }
+                    return super.dispatchTouchEvent(event);
+                }
+            };
+            int barWidth = dp(4);
+            scroller.setVerticalScrollBarEnabled(false);
+            scroller.setScrollbarFadingEnabled(false);
+            scroller.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
+            scroller.setScrollBarSize(barWidth);
+            scrollThumb.setCornerRadius(barWidth / 2f);
+            scrollThumb.setSize(barWidth, dp(24));
+            scrollTrack.setCornerRadius(barWidth / 2f);
+            scrollTrack.setSize(barWidth, 0);
+            scroller.setVerticalScrollbarThumbDrawable(scrollThumb);
+            scroller.setVerticalScrollbarTrackDrawable(scrollTrack);
+            scroller.addView(list, new FrameLayout.LayoutParams(-1, -2));
+            LinearLayout.LayoutParams scrollPlacement = new LinearLayout.LayoutParams(-1, -2);
+            scrollPlacement.topMargin = dp(4);
+            scrollPlacement.bottomMargin = dp(4);
+            drawer.addView(scroller, scrollPlacement);
+            drawer.addView(ui.divider(10));
+
+            LinearLayout actions = ui.horizontal();
+            actions.setPadding(0, dp(6), 0, dp(2));
+
+            cancelButton = ui.text("取消", 14.5f, ui.secondary);
+            cancelButton.setGravity(Gravity.CENTER);
+            cancelButton.setMinHeight(dp(40));
+            cancelButton.setBackground(ui.ripple(12));
+            cancelButton.setOnClickListener(v -> collapse());
+            actions.addView(cancelButton, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            confirmButton = ui.text("保存", 14.5f, ui.accent);
+            confirmButton.setTypeface(null, Typeface.BOLD);
+            confirmButton.setGravity(Gravity.CENTER);
+            confirmButton.setMinHeight(dp(40));
+            confirmButton.setBackground(ui.ripple(12));
+            confirmButton.setOnClickListener(v -> {
+                if (confirmAction == null || confirmAction.test(checked)) {
+                    collapse();
+                }
+            });
+            actions.addView(confirmButton, new LinearLayout.LayoutParams(0, -2, 1f));
+
+            drawer.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+            wrapper.addView(drawer);
+        }
+
+        void setCollapsedValue(CharSequence text) {
+            collapsedValue = text == null ? "" : text;
+            if (!open || !showingSelectAll) {
+                value.setText(collapsedValue);
+            }
+        }
+
+        private void syncSelectAllState() {
+            if (!showingSelectAll || checked == null || itemEnabled == null) {
+                return;
+            }
+            int enabledCount = 0;
+            int selectedCount = 0;
+            for (int i = 0; i < checked.length; i++) {
+                if (itemEnabled[i]) {
+                    enabledCount++;
+                    if (checked[i]) {
+                        selectedCount++;
+                    }
+                }
+            }
+            if (enabledCount == 0 || selectedCount == 0) {
+                selectAllIndicator.setState(TriStateCheckView.STATE_NONE);
+                value.setText("全不选");
+            } else if (selectedCount == enabledCount) {
+                selectAllIndicator.setState(TriStateCheckView.STATE_ALL);
+                value.setText("全选");
+            } else {
+                selectAllIndicator.setState(TriStateCheckView.STATE_PARTIAL);
+                value.setText("已选 " + selectedCount + "/" + enabledCount);
+            }
+        }
+
+        void toggle(String[] items, boolean[] initialChecked, boolean[] enabledMask, String confirmText,
+                Predicate<boolean[]> onConfirm) {
+            toggle(items, initialChecked, enabledMask, confirmText, false, onConfirm);
+        }
+
+        void toggle(String[] items, boolean[] initialChecked, boolean[] enabledMask, String confirmText,
+                boolean showSelectAll, Predicate<boolean[]> onConfirm) {
+            if (open) {
+                collapse();
+                return;
+            }
+            if (activeDrawer != null && activeDrawer != this) {
+                activeDrawer.collapse();
+            }
+            checked = new boolean[items.length];
+            itemEnabled = new boolean[items.length];
+            boolean anyEnabled = false;
+            for (int i = 0; i < items.length; i++) {
+                checked[i] = initialChecked != null && i < initialChecked.length && initialChecked[i];
+                itemEnabled[i] = enabledMask == null || (i < enabledMask.length && enabledMask[i]);
+                if (itemEnabled[i]) {
+                    anyEnabled = true;
+                }
+            }
+            confirmAction = onConfirm;
+            confirmButton.setText(confirmText);
+            cancelButton.setTextColor(ui.secondary);
+            confirmButton.setTextColor(ui.accent);
+
+            list.removeAllViews();
+            scroller.scrollTo(0, 0);
+            boolean scrollable = items.length > MAX_VISIBLE_ROWS;
+            scroller.setVerticalScrollBarEnabled(scrollable);
+            list.setPaddingRelative(0, 0, scrollable ? dp(8) : 0, 0);
+            itemSwitches.clear();
+
+            Switch[] itemToggleRefs = new Switch[items.length];
+            boolean[] syncingSelection = {false};
+
+            for (int i = 0; i < items.length; i++) {
+                final int index = i;
+                boolean enabled = itemEnabled[i];
+                LinearLayout itemRow = paddedRow(8);
+                itemRow.setMinimumHeight(dp(44));
+                itemRow.setBackground(ui.ripple(12));
+
+                TextView label = ui.text(items[i], 15, ui.primary);
+                itemRow.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                Switch toggle = new Switch(ControlActivity.this);
+                ui.styleSwitchColors(toggle);
+                toggle.setChecked(checked[i]);
+                toggle.setEnabled(enabled);
+                toggle.setOnCheckedChangeListener((view, isChecked) -> {
+                    checked[index] = isChecked;
+                    if (!syncingSelection[0] && showingSelectAll) {
+                        syncSelectAllState();
+                    }
+                });
+                LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-2, -2);
+                swLp.setMarginStart(dp(10));
+                itemRow.addView(toggle, swLp);
+                itemSwitches.add(toggle);
+                itemToggleRefs[i] = toggle;
+
+                if (!enabled) {
+                    itemRow.setAlpha(0.38f);
+                    itemRow.setEnabled(false);
+                } else {
+                    itemRow.setOnClickListener(v -> toggle.performClick());
+                }
+                list.addView(itemRow);
+            }
+
+            open = true;
+            activeDrawer = this;
+            showingSelectAll = showSelectAll && items.length > 0;
+            drawer.setVisibility(View.VISIBLE);
+            if (showingSelectAll) {
+                collapsedValue = value.getText();
+                arrow.setVisibility(View.GONE);
+                selectAllIndicator.setVisibility(View.VISIBLE);
+                selectAllIndicator.setEnabled(anyEnabled);
+                selectAllIndicator.setAlpha(anyEnabled ? 1f : 0.38f);
+                final boolean canToggleAll = anyEnabled;
+                selectAllIndicator.setOnClickListener(v -> {
+                    if (!open || !row.isEnabled() || !canToggleAll) {
+                        return;
+                    }
+                    boolean target = selectAllIndicator.getState() != TriStateCheckView.STATE_ALL;
+                    syncingSelection[0] = true;
+                    try {
+                        for (int i = 0; i < items.length; i++) {
+                            if (itemEnabled[i]) {
+                                checked[i] = target;
+                                if (itemToggleRefs[i] != null && itemToggleRefs[i].isChecked() != target) {
+                                    itemToggleRefs[i].setChecked(target);
+                                }
+                            }
+                        }
+                    } finally {
+                        syncingSelection[0] = false;
+                    }
+                    syncSelectAllState();
+                });
+                syncSelectAllState();
+            } else {
+                selectAllIndicator.setVisibility(View.GONE);
+                selectAllIndicator.setOnClickListener(null);
+                arrow.setVisibility(View.VISIBLE);
+                arrow.setRotation(270f);
+            }
+            wrapper.post(() -> {
+                if (open) {
+                    wrapper.requestRectangleOnScreen(
+                            new Rect(0, 0, wrapper.getWidth(), wrapper.getHeight()), false);
+                }
+            });
+        }
+
+        void collapse() {
+            if (!open) {
+                return;
+            }
+            open = false;
+            drawer.setVisibility(View.GONE);
+            if (showingSelectAll) {
+                showingSelectAll = false;
+                selectAllIndicator.setVisibility(View.GONE);
+                selectAllIndicator.setOnClickListener(null);
+                arrow.setVisibility(View.VISIBLE);
+                value.setText(collapsedValue);
+            }
+            arrow.setRotation(90f);
+            if (activeDrawer == this) {
+                activeDrawer = null;
+            }
+        }
+
+        void restyle() {
+            arrow.setImageTintList(ColorStateList.valueOf(ui.secondary));
+            selectAllIndicator.setBackground(ui.ripple(10));
+            selectAllIndicator.invalidate();
+            cancelButton.setTextColor(ui.secondary);
+            confirmButton.setTextColor(ui.accent);
+            scrollThumb.setColor((ui.accent & 0x00ffffff) | 0x8c000000);
+            scrollTrack.setColor(ui.dark ? 0x1fffffff : 0x14000000);
+            for (Switch toggle : itemSwitches) {
+                ui.styleSwitchColors(toggle);
+            }
+        }
+    }
+
+    private void updateThemeLockUi(boolean animate) {
+        if (currentThemeNote != null) {
+            String themeName = ThemePreferences.readCurrentThemeName(this);
+            currentThemeNote.setText(themeName + (themeLocked ? " · 已锁定" : " · 未锁定"));
+        }
+        if (themeLockButton != null) {
+            themeLockButton.setLocked(themeLocked, animate);
+        }
+    }
+
+    private final class ThemeLockButton extends View {
+        private final Paint bodyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint shacklePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint keyholePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bodyRect = new RectF();
+        private final RectF shackleRect = new RectF();
+        private final Path shacklePath = new Path();
+        private float lockProgress;
+        private float bounceScale = 1f;
+        private int lockedColor;
+        private int unlockedColor;
+        private ValueAnimator animator;
+
+        ThemeLockButton(Context context) {
+            super(context);
+            setClickable(true);
+            setFocusable(true);
+            setBackground(ui.ripple(20));
+            setContentDescription("锁定或解锁当前主题");
+            bodyPaint.setStyle(Paint.Style.STROKE);
+            bodyPaint.setStrokeCap(Paint.Cap.ROUND);
+            bodyPaint.setStrokeJoin(Paint.Join.ROUND);
+            shacklePaint.setStyle(Paint.Style.STROKE);
+            shacklePaint.setStrokeCap(Paint.Cap.ROUND);
+            shacklePaint.setStrokeJoin(Paint.Join.ROUND);
+            keyholePaint.setStyle(Paint.Style.FILL);
+            restyle(ui.accent, ui.secondary);
+        }
+
+        void restyle(int accentColor, int secondaryColor) {
+            this.lockedColor = accentColor;
+            this.unlockedColor = secondaryColor;
+            invalidate();
+        }
+
+        void setLocked(boolean locked, boolean animate) {
+            float target = locked ? 1f : 0f;
+            if (animator != null) {
+                animator.cancel();
+            }
+            if (!animate) {
+                lockProgress = target;
+                bounceScale = 1f;
+                invalidate();
+                return;
+            }
+            float start = lockProgress;
+            animator = ValueAnimator.ofFloat(0f, 1f);
+            animator.setDuration(260L);
+            animator.setInterpolator(new DecelerateInterpolator(1.6f));
+            animator.addUpdateListener(a -> {
+                float t = (float) a.getAnimatedValue();
+                lockProgress = start + (target - start) * t;
+                bounceScale = 1f + (float) Math.sin(t * Math.PI) * 0.11f;
+                invalidate();
+            });
+            animator.start();
+        }
+
+        private int blendColor(int c0, int c1, float t) {
+            int a = Math.round(Color.alpha(c0) + (Color.alpha(c1) - Color.alpha(c0)) * t);
+            int r = Math.round(Color.red(c0) + (Color.red(c1) - Color.red(c0)) * t);
+            int g = Math.round(Color.green(c0) + (Color.green(c1) - Color.green(c0)) * t);
+            int b = Math.round(Color.blue(c0) + (Color.blue(c1) - Color.blue(c0)) * t);
+            return Color.argb(a, r, g, b);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float unit = Math.min(w, h) / 24f;
+            float stroke = Math.max(2f, unit * 1.35f);
+            int color = blendColor(unlockedColor, lockedColor, lockProgress);
+
+            canvas.save();
+            canvas.scale(bounceScale, bounceScale, cx, cy);
+
+            // Padlock body
+            float bw = unit * 9.6f;
+            float bh = unit * 7.2f;
+            float bodyTop = cy - unit * 0.2f;
+            bodyRect.set(cx - bw * 0.5f, bodyTop, cx + bw * 0.5f, bodyTop + bh);
+            bodyPaint.setStrokeWidth(stroke);
+            bodyPaint.setColor(color);
+            if (lockProgress > 0.05f) {
+                Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                fillPaint.setStyle(Paint.Style.FILL);
+                fillPaint.setColor(Color.argb(Math.round(lockProgress * 38f),
+                        Color.red(lockedColor), Color.green(lockedColor), Color.blue(lockedColor)));
+                canvas.drawRoundRect(bodyRect, unit * 2.0f, unit * 2.0f, fillPaint);
+            }
+            canvas.drawRoundRect(bodyRect, unit * 2.0f, unit * 2.0f, bodyPaint);
+
+            // Keyhole dot
+            keyholePaint.setColor(color);
+            canvas.drawCircle(cx, bodyTop + bh * 0.52f, unit * 1.05f, keyholePaint);
+
+            // Animated shackle: shifts straight up when unlocked (lockProgress=0)
+            float shackleRadius = unit * 3.0f;
+            float lift = (1f - lockProgress) * unit * 2.4f;
+            float archBaseY = bodyTop - unit * 2.0f - lift;
+            shacklePath.reset();
+            shacklePath.moveTo(cx - shackleRadius, bodyTop + unit * 0.2f);
+            shacklePath.lineTo(cx - shackleRadius, archBaseY);
+            shackleRect.set(cx - shackleRadius, archBaseY - shackleRadius,
+                    cx + shackleRadius, archBaseY + shackleRadius);
+            shacklePath.arcTo(shackleRect, 180f, 180f, false);
+            shacklePath.lineTo(cx + shackleRadius, bodyTop + unit * 0.2f - lift);
+            shacklePaint.setStrokeWidth(stroke);
+            shacklePaint.setColor(color);
+            canvas.drawPath(shacklePath, shacklePaint);
+
+            canvas.restore();
+        }
+    }
+
+    private record SystemLockStyleItem(int id, int rank, boolean inUse, long updateTime, boolean hasThumb) {
+    }
+
+    private record SystemLockStyleCard(
+            FrameLayout container, ImageView thumb, TextView inUseBadge, TextView selectedBadge) {
+    }
+
+    private LinearLayout buildSystemLockStylesPage() {
+        LinearLayout root = ui.column();
+        root.setClipChildren(false);
+
+        LinearLayout content = ui.body();
+        content.setPadding(dp(16), dp(4), dp(16), dp(12));
+        systemLockStylesStatus = ui.text("正在读取本机系统主题锁屏样式…", 13.5f,
+                ui.dark ? 0xe6ffffff : 0xd8101420);
+        systemLockStylesStatus.setPadding(dp(4), dp(4), dp(4), dp(10));
+        content.addView(systemLockStylesStatus);
+
+        systemLockStylesGrid = ui.column();
+        content.addView(systemLockStylesGrid, new LinearLayout.LayoutParams(-1, -2));
+
+        ScrollView scroll = ui.scroll(content);
+        root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        LinearLayout actions = ui.horizontal();
+        actions.setPadding(dp(16), dp(10), dp(16), dp(16));
+
+        systemLockApplyButton = actionChip("应用", ui.accent, Color.WHITE, this::applySelectedSystemLockStyle);
+        LinearLayout.LayoutParams applyLp = new LinearLayout.LayoutParams(0, dp(46), 1f);
+        applyLp.setMarginEnd(dp(10));
+        actions.addView(systemLockApplyButton, applyLp);
+
+        systemLockEditButton = actionChip("编辑", ui.selection, ui.accent, this::openSelectedSystemLockStyleEditor);
+        actions.addView(systemLockEditButton, new LinearLayout.LayoutParams(0, dp(46), 1f));
+
+        root.addView(actions, new LinearLayout.LayoutParams(-1, -2));
+        updateSystemLockStyleActionButtons();
+        return root;
+    }
+
+    private void updateSystemLockStyleActionButtons() {
+        int accentOnText = Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE;
+        boolean hasSelection = selectedSystemLockStyleId >= 0 && systemLockStyleCards.containsKey(selectedSystemLockStyleId);
+        if (systemLockApplyButton != null) {
+            systemLockApplyButton.setText(applyingSystemLockStyle ? "应用中…" : "应用");
+            systemLockApplyButton.setBackground(ui.shape(ui.accent, 14));
+            systemLockApplyButton.setTextColor(accentOnText);
+            boolean canApply = hasSelection && !applyingSystemLockStyle;
+            systemLockApplyButton.setEnabled(canApply);
+            systemLockApplyButton.setAlpha(canApply ? 1f : 0.45f);
+        }
+        if (systemLockEditButton != null) {
+            systemLockEditButton.setText("编辑");
+            systemLockEditButton.setBackground(ui.shape(ui.selection, 14));
+            systemLockEditButton.setTextColor(ui.accent);
+            boolean canEdit = hasSelection && !applyingSystemLockStyle;
+            systemLockEditButton.setEnabled(canEdit);
+            systemLockEditButton.setAlpha(canEdit ? 1f : 0.45f);
+        }
+    }
+
+    private void updateSystemLockStyleCardsUi() {
+        for (Map.Entry<Integer, SystemLockStyleCard> entry : systemLockStyleCards.entrySet()) {
+            int id = entry.getKey();
+            styleSystemLockStyleCard(entry.getValue(),
+                    id == activeSystemLockStyleId, id == selectedSystemLockStyleId);
+        }
+    }
+
+    private void applySelectedSystemLockStyle() {
+        if (applyingSystemLockStyle) {
+            return;
+        }
+        int targetId = selectedSystemLockStyleId;
+        if (targetId < 0 || !systemLockStyleCards.containsKey(targetId)) {
+            Toast.makeText(this, "请先选择一个系统主题", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        applyingSystemLockStyle = true;
+        updateSystemLockStyleActionButtons();
+        queuedStyleId = targetId;
+        pumpStyleRequests();
+    }
+
+    private void openSelectedSystemLockStyleEditor() {
+        if (applyingSystemLockStyle) {
+            return;
+        }
+        int targetId = selectedSystemLockStyleId;
+        if (targetId < 0 && activeSystemLockStyleId >= 0) {
+            targetId = activeSystemLockStyleId;
+        }
+        if (targetId < 0 && !systemLockStyleItems.isEmpty()) {
+            targetId = systemLockStyleItems.get(0).id();
+        }
+        if (targetId < 0) {
+            Toast.makeText(this, "请先选择一个系统主题", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            Intent edit = new Intent(Intent.ACTION_SET_WALLPAPER)
+                    .setClassName(WallpapersApplyGuard.PACKAGE, WallpapersApplyGuard.HOME_ACTIVITY)
+                    .putExtra(WallpapersApplyGuard.OPEN_LOCK_EDIT, true)
+                    .putExtra(WallpapersApplyGuard.OPEN_LOCK_EDIT_ID, targetId)
+                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            startActivityForResult(edit, REQUEST_EDIT_LOCK_STYLE);
+        } catch (RuntimeException unavailable) {
+            Toast.makeText(this, "无法跳转系统锁屏编辑页：" + unavailable.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private interface StyleCallback {
+        void complete(boolean ok, String message, Bundle extras);
+    }
+
+    private record StyleRequest(Intent intent, StyleCallback callback) {}
+
+    private void sendStyleRequest(StyleRequest request, boolean allowWarmup) {
+        currentStyleRequest = request;
+        request.intent().putExtra(WallpapersApplyGuard.WARMUP, wallpaperReady);
+        sendOrderedBroadcast(request.intent(), null, new BroadcastReceiver() {
+            @Override public void onReceive(Context context, Intent response) {
+                if (isDestroyed() || isFinishing() || currentStyleRequest != request) return;
+                Bundle extras = getResultExtras(false);
+                if (getResultCode() == RESULT_OK) wallpaperReady = true;
+                if (extras != null && extras.getBoolean("warmup")) {
+                    wallpaperReady = false;
+                    if (allowWarmup && stylesResumed && screen == SYSTEM_LOCK_STYLES_PAGE) {
+                        // A user-initiated foreground launch works even when background provider
+                        // starts are restricted. The Wallpapers hook finishes this instance on create.
+                        warmingStyles = request;
+                        try {
+                            startActivityForResult(new Intent(Intent.ACTION_SET_WALLPAPER)
+                                    .setClassName(WallpapersApplyGuard.PACKAGE, WallpapersApplyGuard.HOME_ACTIVITY)
+                                    .putExtra(WallpapersApplyGuard.WARMUP, true)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION), REQUEST_WARM_STYLES);
+                            return;
+                        } catch (RuntimeException unavailable) {
+                            warmingStyles = null;
+                        }
+                    }
+                    warmupFailed = true;
+                }
+                finishStyleRequest(request, getResultCode() == RESULT_OK, getResultData(), extras);
+            }
+        }, null, RESULT_CANCELED, null, null);
+    }
+
+    private void finishStyleRequest(StyleRequest request, boolean ok, String message, Bundle extras) {
+        currentStyleRequest = null;
+        request.callback().complete(ok, message, extras);
+        pumpStyleRequests();
+    }
+
+    private String themePickerTitle() {
+        if (themePickerMode == PICKER_MODE_PAGE_WALLPAPER) {
+            return "选择主题壁纸（全局）";
+        }
+        if (themePickerMode == PICKER_MODE_DESKTOP_WALLPAPER) {
+            return "选择主题壁纸（桌面）";
+        }
+        return "选择使用的锁屏主题样式";
+    }
+
+    private void openThemePicker(int mode, int parentScreen) {
+        selectedSystemLockStyleId = -1;
+        activeSystemLockStyleId = -1;
+        themePickerMode = mode;
+        themePickerParent = parentScreen;
+        navigate(SYSTEM_LOCK_STYLES_PAGE);
+        loadSystemLockStyles();
+    }
+
+    private int activeThemeIdForMode(int defaultLockActiveId) {
+        if (themePickerMode == PICKER_MODE_LOCK_STYLE) return defaultLockActiveId;
+        boolean desktop = themePickerMode == PICKER_MODE_DESKTOP_WALLPAPER;
+        String id = desktop ? ThemePreferences.readDesktopBgCustomId(this)
+                : ThemePreferences.readPageCustomWallpaperId(this);
+        int mode = desktop ? ThemePreferences.readDesktopBgMode(this) : surfaces.background();
+        if (mode != SurfaceOptions.CUSTOM || CustomWallpaperStore.imageFile(this, id) == null) return -1;
+        return CustomWallpaperStore.parseThemeId(id);
+    }
+
+    private void refreshWallpaperPickerState() {
+        if (screen != SYSTEM_LOCK_STYLES_PAGE || themePickerMode == PICKER_MODE_LOCK_STYLE) return;
+        activeSystemLockStyleId = activeThemeIdForMode(-1);
+        updateSystemLockStyleCardsUi();
+    }
+
+    private void loadSystemLockStyles() {
+        queuedStyleId = -1;
+        applyingSystemLockStyle = false;
+        warmupFailed = false;
+        wallpaperReady = false;
+        systemLockStylesStatus.setText("正在读取本机系统主题…");
+        systemLockStylesGrid.removeAllViews();
+        if (systemLockStylesGrid.getParent() instanceof View content
+                && content.getParent() instanceof ScrollView scroll) scroll.scrollTo(0, 0);
+        systemLockStyleItems.clear();
+        systemLockStyleCards.clear();
+        nextStyleThumb = 0;
+        updateSystemLockStyleActionButtons();
+        Intent query = controlIntent()
+                .putExtra(SYSTEM_LOCK_STYLE_ACTION, WallpapersApplyGuard.METHOD_LIST_THEMES);
+        sendStyleRequest(new StyleRequest(query, (ok, message, extras) -> {
+            if (!ok || extras == null) {
+                systemLockStylesStatus.setText(message != null && !message.isEmpty()
+                        ? message : "无法读取系统主题，请检查系统界面与壁纸作用域");
+                updateSystemLockStyleActionButtons();
+                return;
+            }
+            activeSystemLockStyleId = activeThemeIdForMode(extras.getInt("active_id", -1));
+            try {
+                JSONArray arr = new JSONArray(extras.getString("themes_json", "[]"));
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.getJSONObject(i);
+                    systemLockStyleItems.add(new SystemLockStyleItem(
+                            o.getInt("id"), o.optInt("rank"), o.optBoolean("inUse"),
+                            o.optLong("updateTime"), o.optBoolean("hasThumb")));
+                }
+            } catch (JSONException invalid) {
+                systemLockStyleItems.clear();
+                systemLockStylesStatus.setText("系统主题列表格式异常");
+                updateSystemLockStyleActionButtons();
+                return;
+            }
+            boolean keepSelected = false;
+            boolean hasActive = false;
+            for (SystemLockStyleItem item : systemLockStyleItems) {
+                if (item.id() == selectedSystemLockStyleId) {
+                    keepSelected = true;
+                }
+                if (item.id() == activeSystemLockStyleId) {
+                    hasActive = true;
+                }
+            }
+            if (!keepSelected) {
+                if (hasActive) {
+                    selectedSystemLockStyleId = activeSystemLockStyleId;
+                } else {
+                    selectedSystemLockStyleId = systemLockStyleItems.isEmpty()
+                            ? -1 : systemLockStyleItems.get(0).id();
+                }
+            }
+            renderSystemLockStylesGrid();
+        }), true);
+    }
+
+    // Only one ordered result in flight. A tap takes priority over remaining thumbnails.
+    private void pumpStyleRequests() {
+        if (!stylesResumed || screen != SYSTEM_LOCK_STYLES_PAGE || currentStyleRequest != null) return;
+        if (queuedStyleId >= 0) {
+            int id = queuedStyleId;
+            queuedStyleId = -1;
+            if (themePickerMode == PICKER_MODE_LOCK_STYLE) {
+                applySystemLockStyle(id);
+            } else {
+                applyThemeDesktopWallpaper(id);
+            }
+            return;
+        }
+        if (warmupFailed) return;
+        while (nextStyleThumb < systemLockStyleItems.size()) {
+            SystemLockStyleItem item = systemLockStyleItems.get(nextStyleThumb++);
+            if (item.hasThumb()) {
+                loadSystemLockStyleThumb(item.id(), true);
+                return;
+            }
+        }
+    }
+
+    private void renderSystemLockStylesGrid() {
+        if (systemLockStylesGrid == null) {
+            return;
+        }
+        systemLockStylesGrid.removeAllViews();
+        systemLockStyleCards.clear();
+        if (systemLockStyleItems.isEmpty()) {
+            selectedSystemLockStyleId = -1;
+            if (systemLockStylesStatus != null) {
+                systemLockStylesStatus.setText(themePickerMode == PICKER_MODE_LOCK_STYLE
+                        ? "本机暂无已保存的系统主题锁屏样式" : "本机暂无已保存的系统主题壁纸");
+                systemLockStylesStatus.setVisibility(View.VISIBLE);
+            }
+            updateSystemLockStyleActionButtons();
+            return;
+        }
+        if (systemLockStylesStatus != null) {
+            String hint = switch (themePickerMode) {
+                case PICKER_MODE_PAGE_WALLPAPER -> "点击缩略图选中系统主题，点击底部「应用」提取主题桌面壁纸到全局页面背景";
+                case PICKER_MODE_DESKTOP_WALLPAPER -> "点击缩略图选中系统主题，点击底部「应用」提取主题桌面壁纸到桌面背景";
+                default -> "点击缩略图选中样式，点击底部「应用」或「编辑」（不影响桌面与当前主题）";
+            };
+            systemLockStylesStatus.setText(hint);
+            systemLockStylesStatus.setVisibility(View.VISIBLE);
+        }
+
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int gap = dp(10);
+        int cellW = Math.max(dp(84), (screenW - dp(32) - gap * 2) / 3);
+        int cellH = Math.round(cellW * 2.02f);
+
+        for (int i = 0; i < systemLockStyleItems.size(); i += 3) {
+            LinearLayout row = ui.horizontal();
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
+            rowLp.bottomMargin = gap;
+            for (int col = 0; col < 3; col++) {
+                int idx = i + col;
+                LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(0, cellH, 1f);
+                if (col > 0) {
+                    cellLp.setMarginStart(gap);
+                }
+                if (idx >= systemLockStyleItems.size()) {
+                    View spacer = new View(this);
+                    row.addView(spacer, cellLp);
+                    continue;
+                }
+                SystemLockStyleItem item = systemLockStyleItems.get(idx);
+                FrameLayout card = new FrameLayout(this);
+                card.setClipToOutline(true);
+                card.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(14));
+                    }
+                });
+                card.setElevation(dp(3));
+
+                ImageView thumbView = new ImageView(this);
+                thumbView.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                thumbView.setBackgroundColor(ui.dark ? 0xff282b3b : 0xffe4e7f0);
+                card.addView(thumbView, new FrameLayout.LayoutParams(-1, -1));
+
+                TextView badge = ui.text("使用中", 10.5f, Color.WHITE);
+                badge.setTypeface(null, Typeface.BOLD);
+                badge.setPadding(dp(7), dp(2), dp(7), dp(2));
+                GradientDrawable badgeBg = new GradientDrawable();
+                badgeBg.setColor(0xb8101420);
+                badgeBg.setCornerRadius(dp(9));
+                badgeBg.setStroke(Math.max(1, Math.round(ui.dpF(0.75f))), 0x55ffffff);
+                badge.setBackground(badgeBg);
+                FrameLayout.LayoutParams badgeLp = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END);
+                badgeLp.setMarginEnd(dp(6));
+                badgeLp.bottomMargin = dp(6);
+                card.addView(badge, badgeLp);
+
+                TextView selectedBadge = ui.text("已选", 10f, Color.WHITE);
+                selectedBadge.setTypeface(null, Typeface.BOLD);
+                selectedBadge.setPadding(dp(7), dp(2), dp(7), dp(2));
+                FrameLayout.LayoutParams selLp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+                selLp.setMarginStart(dp(6));
+                selLp.topMargin = dp(6);
+                card.addView(selectedBadge, selLp);
+
+                SystemLockStyleCard holder = new SystemLockStyleCard(card, thumbView, badge, selectedBadge);
+                systemLockStyleCards.put(item.id(), holder);
+                styleSystemLockStyleCard(holder,
+                        item.id() == activeSystemLockStyleId, item.id() == selectedSystemLockStyleId);
+
+                card.setOnClickListener(v -> {
+                    if (!applyingSystemLockStyle && selectedSystemLockStyleId != item.id()) {
+                        selectedSystemLockStyleId = item.id();
+                        updateSystemLockStyleCardsUi();
+                        updateSystemLockStyleActionButtons();
+                    }
+                });
+                row.addView(card, cellLp);
+            }
+            systemLockStylesGrid.addView(row, rowLp);
+        }
+        updateSystemLockStyleActionButtons();
+    }
+
+    private void styleSystemLockStyleCard(SystemLockStyleCard card, boolean active, boolean selected) {
+        card.inUseBadge().setVisibility(active ? View.VISIBLE : View.GONE);
+        int accentOnText = Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE;
+        TextView selBadge = card.selectedBadge();
+        selBadge.setVisibility(selected ? View.VISIBLE : View.GONE);
+        if (selected) {
+            GradientDrawable selBg = new GradientDrawable();
+            selBg.setColor(ui.accent);
+            selBg.setCornerRadius(dp(9));
+            selBadge.setBackground(selBg);
+            selBadge.setTextColor(accentOnText);
+        }
+        GradientDrawable fg = new GradientDrawable();
+        fg.setColor(Color.TRANSPARENT);
+        fg.setCornerRadius(dp(14));
+        if (selected) {
+            fg.setStroke(Math.max(dp(2), Math.round(ui.dpF(2.5f))), ui.accent);
+            card.container().setElevation(dp(6));
+        } else if (active) {
+            fg.setStroke(dp(1), ui.dark ? 0x88ffffff : 0x55101420);
+            card.container().setElevation(dp(3));
+        } else {
+            fg.setStroke(Math.max(1, Math.round(ui.dpF(0.75f))), ui.dark ? 0x26ffffff : 0x18000000);
+            card.container().setElevation(dp(2));
+        }
+        card.container().setForeground(fg);
+    }
+
+    private void loadSystemLockStyleThumb(int themeId, boolean retry) {
+        Intent req = controlIntent()
+                .putExtra(SYSTEM_LOCK_STYLE_ACTION, WallpapersApplyGuard.METHOD_GET_THUMB)
+                .putExtra(SYSTEM_LOCK_STYLE_ARG, themePickerMode == PICKER_MODE_LOCK_STYLE
+                        ? String.valueOf(themeId) : "desktop:" + themeId);
+        sendStyleRequest(new StyleRequest(req, (ok, message, extras) -> {
+            byte[] bytes = ok && extras != null ? extras.getByteArray("thumb_bytes") : null;
+            Bitmap bmp = bytes == null ? null : BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp == null) {
+                if (retry && !warmupFailed && stylesResumed && screen == SYSTEM_LOCK_STYLES_PAGE) {
+                    loadSystemLockStyleThumb(themeId, false);
+                } else if (warmupFailed) {
+                    systemLockStylesStatus.setText(message);
+                }
+                return;
+            }
+            SystemLockStyleCard card = systemLockStyleCards.get(themeId);
+            if (card != null) card.thumb().setImageBitmap(bmp);
+        }), true);
+    }
+
+    private void applySystemLockStyle(int themeId) {
+        Intent req = controlIntent()
+                .putExtra(SYSTEM_LOCK_STYLE_ACTION, WallpapersApplyGuard.METHOD_APPLY_LOCK_STYLE)
+                .putExtra(SYSTEM_LOCK_STYLE_ARG, String.valueOf(themeId));
+        sendStyleRequest(new StyleRequest(req, (ok, message, extras) -> {
+            applyingSystemLockStyle = false;
+            if (ok) {
+                warmupFailed = false;
+                activeSystemLockStyleId = themeId;
+                selectedSystemLockStyleId = themeId;
+                updateSystemLockStyleCardsUi();
+            }
+            updateSystemLockStyleActionButtons();
+            Toast.makeText(this, message != null ? message : "系统界面未响应", Toast.LENGTH_SHORT).show();
+        }), true);
+    }
+
+    private void applyThemeDesktopWallpaper(int themeId) {
+        final int targetMode = themePickerMode;
+        Intent req = controlIntent()
+                .putExtra(SYSTEM_LOCK_STYLE_ACTION, WallpapersApplyGuard.METHOD_GET_DESKTOP_WALLPAPER)
+                .putExtra(SYSTEM_LOCK_STYLE_ARG, String.valueOf(themeId));
+        sendStyleRequest(new StyleRequest(req, (ok, message, extras) -> {
+            if (!ok || extras == null || extras.getInt("theme_id", -1) != themeId) {
+                applyingSystemLockStyle = false;
+                updateSystemLockStyleActionButtons();
+                Toast.makeText(this, !ok && message != null ? message : "主题壁纸返回数据无效", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            boolean desktop = targetMode == PICKER_MODE_DESKTOP_WALLPAPER;
+            String slot = desktop ? "desktop" : "page";
+            String previousId = desktop ? ThemePreferences.readDesktopBgCustomId(this)
+                    : ThemePreferences.readPageCustomWallpaperId(this);
+            String savedId = CustomWallpaperStore.saveThemeWallpaper(this, slot, themeId,
+                    extras.getByteArray("desktop_wallpaper_jpeg"));
+            if (savedId == null) {
+                applyingSystemLockStyle = false;
+                updateSystemLockStyleActionButtons();
+                Toast.makeText(this, "保存主题壁纸缓存失败", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            // Serialize the commit with extraction, independently of the onResume status probe.
+            Intent commit = controlIntent().putExtra(desktop ? DESKTOP_BG_CUSTOM_ID : PAGE_CUSTOM_WALLPAPER_ID, savedId);
+            if (desktop) {
+                commit.putExtra(DESKTOP_BG_MODE, SurfaceOptions.CUSTOM);
+            } else if (!hasEffectivePageBgMode(SurfaceOptions.CUSTOM)) {
+                commit.putExtra(SURFACE_OPTIONS, surfaces.withMode(false, -1, SurfaceOptions.CUSTOM).encode());
+            }
+            sendStyleRequest(new StyleRequest(commit, (accepted, status, ignored) -> {
+                applyingSystemLockStyle = false;
+                String currentId = desktop ? ThemePreferences.readDesktopBgCustomId(this)
+                        : ThemePreferences.readPageCustomWallpaperId(this);
+                boolean saved = accepted && savedId.equals(currentId);
+                if (saved) {
+                    warmupFailed = false;
+                    CustomWallpaperStore.discardSuperseded(this, slot, previousId);
+                } else if (!currentId.isEmpty() && currentId.equals(previousId)) {
+                    CustomWallpaperStore.discardSuperseded(this, slot, savedId);
+                }
+                surfaces = SurfaceOptions.read(this, appearance);
+                updateAppearance();
+                refreshWallpaperPickerState();
+                updateSystemLockStyleActionButtons();
+                boolean modeActive = desktop
+                        ? ThemePreferences.readDesktopBgMode(this) == SurfaceOptions.CUSTOM
+                        : hasEffectivePageBgMode(SurfaceOptions.CUSTOM);
+                String feedback = !saved ? "主题壁纸设置未保存，请检查系统界面响应"
+                        : !modeActive ? "已保存壁纸，当前未使用自定义背景"
+                        : desktop ? "已应用桌面背景" : "已应用全局页面背景";
+                Toast.makeText(this, feedback, Toast.LENGTH_SHORT).show();
+            }), false);
+        }), true);
+    }
+
+    private static final class WallpaperBackdropView extends View {
+        private final Paint bitmapPaint = new Paint(
+                Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+        private final Rect srcRect = new Rect();
+        private final Rect dstRect = new Rect();
+        private Bitmap bitmap;
+
+        WallpaperBackdropView(Context context) {
+            super(context);
+        }
+
+        void setImageBitmap(Bitmap bmp) {
+            if (bitmap != bmp) {
+                bitmap = bmp;
+                invalidate();
+            }
+        }
+
+        void setColorFilter(ColorFilter filter) {
+            bitmapPaint.setColorFilter(filter);
+            invalidate();
+        }
+
+        void clearColorFilter() {
+            if (bitmapPaint.getColorFilter() != null) {
+                bitmapPaint.setColorFilter(null);
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            Bitmap bmp = bitmap;
+            if (bmp == null || bmp.isRecycled()) {
+                return;
+            }
+            int vw = getWidth();
+            int vh = getHeight();
+            int bw = bmp.getWidth();
+            int bh = bmp.getHeight();
+            if (vw <= 0 || vh <= 0 || bw <= 0 || bh <= 0) {
+                return;
+            }
+            if (bw == vw && bh == vh) {
+                srcRect.set(0, 0, bw, bh);
+            } else {
+                float scale = Math.max((float) vw / bw, (float) vh / bh);
+                int cropW = Math.max(1, Math.min(bw, Math.round(vw / scale)));
+                int cropH = Math.max(1, Math.min(bh, Math.round(vh / scale)));
+                int left = Math.max(0, (bw - cropW) / 2);
+                int top = Math.max(0, (bh - cropH) / 2);
+                srcRect.set(left, top, left + cropW, top + cropH);
+            }
+            dstRect.set(0, 0, vw, vh);
+            canvas.drawBitmap(bmp, srcRect, dstRect, bitmapPaint);
+        }
+    }
+
+    private final class LiquidGlassDockLayout extends LinearLayout {
+        private final Rect dockBounds = new Rect();
+        private final RectF dockRectF = new RectF();
+        private final Path dockPath = new Path();
+        private final float[] dockCorners = new float[4];
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int[] dockLoc = new int[2];
+        private final int[] rootLoc = new int[2];
+
+        LiquidGlassDockLayout() {
+            super(ControlActivity.this);
+            setOrientation(HORIZONTAL);
+            setGravity(Gravity.CENTER_VERTICAL);
+            setWillNotDraw(false);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) {
+                super.onDraw(canvas);
+                return;
+            }
+            dockBounds.set(0, 0, w, h);
+            dockRectF.set(0f, 0f, w, h);
+            float radius = h * 0.5f;
+            dockPath.rewind();
+            dockPath.addRoundRect(dockRectF, radius, radius, Path.Direction.CW);
+            LiquidGlass.setUniformRadius(dockCorners, radius);
+
+            boolean refracted = false;
+            if (!drawingDockBackdrop && pages != null && pages.isLaidOut() && rootContainer != null) {
+                getLocationInWindow(dockLoc);
+                MaterialParams.setActive(materialParams != null ? materialParams : MaterialParams.STANDARD);
+                drawingDockBackdrop = true;
+                try {
+                    refracted = LiquidGlass.drawRefractedBackdrop(canvas, this, dockBounds,
+                            dockCorners, dockPath, 8f, 18f, 22f, 0.36f, 255,
+                            (recording, padded) -> {
+                                Drawable background = rootContainer.getBackground();
+                                recording.drawColor(background instanceof ColorDrawable color
+                                        ? color.getColor() : ui.background);
+                                drawLayer(recording, uiWallpaperLayer);
+                                drawLayer(recording, uiScrimLayer);
+                                drawLayer(recording, pages);
+                                return true;
+                            });
+                } finally {
+                    drawingDockBackdrop = false;
+                }
+            }
+
+            if (!refracted) {
+                int baseGlass = ui.dark ? 0xd2222536 : 0xe4ffffff;
+                fillPaint.setStyle(Paint.Style.FILL);
+                fillPaint.setColor(baseGlass);
+                canvas.drawPath(dockPath, fillPaint);
+            }
+
+            int tint = ui.dark ? 0x48141826 : 0x38ffffff;
+            LiquidGlass.drawSpecularOverlay(canvas, this, dockBounds, dockCorners, dockPath,
+                    true, !refracted, 255, tint);
+
+            super.onDraw(canvas);
+        }
+
+        private void drawLayer(Canvas canvas, View layer) {
+            if (layer == null || layer.getVisibility() != View.VISIBLE) return;
+            layer.getLocationInWindow(rootLoc);
+            int save = canvas.save();
+            try {
+                canvas.translate(rootLoc[0] - dockLoc[0], rootLoc[1] - dockLoc[1]);
+                layer.draw(canvas);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        }
+    }
+}

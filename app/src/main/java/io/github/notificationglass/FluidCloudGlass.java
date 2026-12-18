@@ -1,0 +1,869 @@
+package io.github.notificationglass;
+
+import android.content.Context;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Outline;
+import android.graphics.Path;
+import android.graphics.Rect;
+import android.graphics.RenderEffect;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
+
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.List;
+import java.util.WeakHashMap;
+import java.util.function.BooleanSupplier;
+
+import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
+
+final class FluidCloudGlass {
+    private static final String PLUGIN_MANAGER =
+            "com.oplus.systemui.statusbar.seeding.SeedlingPluginManager";
+    private static final String SEEDLING_PLUGIN =
+            "com.android.systemui.plugins.statusbar.SeedlingPlugin";
+    private static final String CARD_BACKGROUND_VIEW =
+            "com.oplus.systemui.plugins.seedling.card.ui.view.CardBackgroundView";
+    private static final String CARD_GRADIENT_OVERLAY_VIEW =
+            "com.oplus.systemui.plugins.seedling.card.ui.view.CardGradientOverlayView";
+    private static final String CARD_VIEW =
+            "com.oplus.systemui.plugins.seedling.card.ui.view.CardView";
+    private static final String INSTANT_CONTAINER =
+            "com.oplus.systemui.plugins.seedling.card.ui.view.InstantContainer";
+    private static final String CAPSULE_VIEW =
+            "com.oplus.systemui.plugins.seedling.capsule.ui.view.CapsuleView";
+    private static final String MEDIA_BACKDROP_BLUR_VIEW =
+            "com.oplus.systemui.plugins.shared.template.section.media.BackdropBlurView";
+    private static final String OPLUS_VIEW_ROOT_MANAGER =
+            "com.oplus.view.ViewRootManager";
+    private static final String CLONE_CONTENT_VIEW =
+            "com.oplus.systemui.statusbar.notification.customcard.popupmenu.CloneContentView";
+    private static final String CLONE_ROUND_CLIP_VIEW =
+            "com.oplus.systemui.statusbar.notification.customcard.popupmenu.OplusCustomViewRoundClipView";
+    private static final float CARD_LENS_BLUR_DP = 3.0f;
+    private static final float CARD_REFRACTION_HEIGHT_DP = 22f;
+    private static final float CARD_REFRACTION_AMOUNT_DP = 26f;
+    private static final float CARD_DISPERSION = 0.50f;
+
+    private final BooleanSupplier enabled;
+    private final HardwareBackdrop liveBlur = new HardwareBackdrop();
+    private final LiveScreenBackdrop liveScreen = new LiveScreenBackdrop();
+    private final WeakHashMap<ClassLoader, Boolean> hookedLoaders = new WeakHashMap<>();
+    private final WeakHashMap<View, State> views = new WeakHashMap<>();
+    private final WeakHashMap<View, CardOutlineState> cardOutlines = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> capsules = new WeakHashMap<>();
+    private final WeakHashMap<Class<?>, Field> viewRootManagerFields = new WeakHashMap<>();
+    private final Rect bounds = new Rect();
+    private final Outline probeOutline = new Outline();
+    private final Path cardPath = new Path();
+    private final float[] glassCorners = new float[4];
+    private Field blurCornerField;
+    private boolean blurCornerResolved;
+    private Method setOplusBlurRadius;
+    private Method setBackdropRenderEffect;
+    private Method getGradientOverlay;
+
+    FluidCloudGlass(BooleanSupplier enabled) {
+        this.enabled = enabled;
+    }
+
+    void install(ClassLoader loader, List<XC_MethodHook.Unhook> hooks) throws ReflectiveOperationException {
+        Class<?> manager = GlassModule.load(loader, PLUGIN_MANAGER);
+        Class<?> pluginType = GlassModule.load(loader, SEEDLING_PLUGIN);
+        Method connected = GlassModule.exact(manager, "onPluginConnectedImpl", pluginType, Context.class);
+        GlassModule.addHook(hooks, connected, new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                if (param.hasThrowable() || param.args.length == 0 || param.args[0] == null) {
+                    return;
+                }
+                ClassLoader pluginLoader = param.args[0].getClass().getClassLoader();
+                if (pluginLoader != null) {
+                    installPluginHooks(pluginLoader);
+                }
+            }
+        });
+        installPopupCloneHooks(loader, hooks);
+    }
+
+    private void installPopupCloneHooks(ClassLoader loader, List<XC_MethodHook.Unhook> hooks) {
+        try {
+            Class<?> cloneClass = GlassModule.load(loader, CLONE_CONTENT_VIEW);
+            Method draw = GlassModule.exact(cloneClass, "draw", Canvas.class);
+            GlassModule.addHook(hooks, draw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!enabled.getAsBoolean() || !(param.thisObject instanceof View view)) {
+                        return;
+                    }
+                    if (view.getBackground() != null) {
+                        view.setBackground(null);
+                    }
+                    if (view.getOutlineSpotShadowColor() != 0) {
+                        view.setOutlineSpotShadowColor(0);
+                    }
+                    if (view.getOutlineAmbientShadowColor() != 0) {
+                        view.setOutlineAmbientShadowColor(0);
+                    }
+                    if (view.getParent() instanceof View parent
+                            && CLONE_ROUND_CLIP_VIEW.equals(parent.getClass().getName())) {
+                        if (parent.getBackground() != null) {
+                            parent.setBackground(null);
+                        }
+                        if (parent.getOutlineSpotShadowColor() != 0) {
+                            parent.setOutlineSpotShadowColor(0);
+                        }
+                        if (parent.getOutlineAmbientShadowColor() != 0) {
+                            parent.setOutlineAmbientShadowColor(0);
+                        }
+                    }
+                }
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+    }
+
+    private void installPluginHooks(ClassLoader pluginLoader) {
+        synchronized (hookedLoaders) {
+            if (hookedLoaders.containsKey(pluginLoader)) {
+                return;
+            }
+            hookedLoaders.put(pluginLoader, Boolean.TRUE);
+        }
+        try {
+            Class<?> bgClass = Class.forName(CARD_BACKGROUND_VIEW, false, pluginLoader);
+            Method draw = GlassModule.exact(bgClass, "draw", Canvas.class);
+            Method attach = GlassModule.exact(bgClass, "onAttachedToWindow");
+            Method detach = GlassModule.exact(bgClass, "onDetachedFromWindow");
+            Method configChanged = optionalMethod(bgClass, "onConfigurationChanged", Configuration.class);
+            Method followAlpha = GlassModule.exact(bgClass, "setBlurRadiusFollowAlpha", float.class);
+            Method blockState = optionalMethod(bgClass, "getBlockViewState");
+            Method getBounds = optionalMethod(bgClass, "getBounds");
+            Method setLtrb = optionalMethod(bgClass, "setLeftTopRightBottom", Rect.class);
+            getGradientOverlay = optionalMethod(bgClass, "getGradientOverlayView");
+
+            XposedBridge.hookMethod(attach, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.hasThrowable() || !(param.thisObject instanceof View view)) {
+                        return;
+                    }
+                    State state = views.computeIfAbsent(view, ignored -> new State());
+                    boolean active = enabled.getAsBoolean();
+                    syncOverlay(view, active);
+                    if (active) {
+                        cacheNativeCornerRadius(view, state);
+                        disableNativeBlur(view);
+                        if (view.getBackground() != null) {
+                            view.setBackground(null);
+                        }
+                        liveScreen.prepareForShow(view);
+                        view.invalidate();
+                    }
+                }
+            });
+
+            if (configChanged != null) {
+                XposedBridge.hookMethod(configChanged, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.hasThrowable() || !(param.thisObject instanceof View view)) {
+                            return;
+                        }
+                        if (enabled.getAsBoolean()) {
+                            State state = views.computeIfAbsent(view, ignored -> new State());
+                            syncOverlay(view, true);
+                            cacheNativeCornerRadius(view, state);
+                            disableNativeBlur(view);
+                            if (view.getBackground() != null) {
+                                view.setBackground(null);
+                            }
+                            view.invalidate();
+                        }
+                    }
+                });
+            }
+
+            XposedBridge.hookMethod(detach, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof View view) {
+                        liveBlur.removeBlur(view);
+                        liveScreen.releaseTarget(view);
+                    }
+                }
+            });
+
+            XposedBridge.hookMethod(followAlpha, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.hasThrowable() || !(param.thisObject instanceof View view)) {
+                        return;
+                    }
+                    State state = views.computeIfAbsent(view, ignored -> new State());
+                    float raw = (Float) param.args[0];
+                    state.followAlpha = Float.isFinite(raw) ? Math.max(0f, Math.min(1f, raw)) : 1f;
+                    if (enabled.getAsBoolean()) {
+                        syncOverlay(view, true);
+                        disableNativeBlur(view);
+                        view.invalidate();
+                    }
+                }
+            });
+
+            XposedBridge.hookMethod(draw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!(param.thisObject instanceof View view)) {
+                        return;
+                    }
+                    State state = views.computeIfAbsent(view, ignored -> new State());
+                    if (!enabled.getAsBoolean()) {
+                        liveBlur.removeBlur(view);
+                        liveScreen.releaseTarget(view);
+                        syncOverlay(view, false);
+                        syncCardViewOutline(view, 0f, false);
+                        return;
+                    }
+                    applyPendingBounds(view, blockState, getBounds, setLtrb);
+                    int width = view.getWidth();
+                    int height = view.getHeight();
+                    if (width <= 0 || height <= 0) {
+                        liveBlur.removeBlur(view);
+                        liveScreen.releaseTarget(view);
+                        return;
+                    }
+                    Canvas canvas = (Canvas) param.args[0];
+                    if (!canvas.isHardwareAccelerated()) {
+                        param.setResult(null);
+                        return;
+                    }
+                    syncOverlay(view, true);
+                    cacheNativeCornerRadius(view, state);
+                    disableNativeBlur(view);
+                    if (view.getBackground() != null) {
+                        view.setBackground(null);
+                    }
+                    liveBlur.removeBlur(view);
+                    int alpha = Math.max(0, Math.min(255, Math.round(255f * state.followAlpha)));
+                    if (alpha <= 4) {
+                        liveScreen.releaseTarget(view);
+                        param.setResult(null);
+                        return;
+                    }
+                    bounds.set(0, 0, width, height);
+                    float density = view.getResources().getDisplayMetrics().density;
+                    float corner = resolveCornerRadius(view, state, bounds, density);
+                    syncCardViewOutline(view, corner, true);
+                    boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                    LiquidGlass.setUniformRadius(glassCorners, corner);
+                    cardPath.rewind();
+                    cardPath.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
+                            corner, corner, Path.Direction.CW);
+                    boolean refracted = drawFullCardLens(view, canvas, alpha);
+                    int bodyTint = refracted
+                            ? (night ? 0x18101826 : 0x1c101826)
+                            : (night ? 0x24101826 : 0x28101826);
+                    LiquidGlass.drawSpecularOverlay(canvas, view, bounds, glassCorners, cardPath,
+                            true, !refracted, alpha, bodyTint);
+                    param.setResult(null);
+                }
+            });
+            XposedBridge.log("NotificationGlass: FluidCloudGlass hooks installed");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: FluidCloudGlass unavailable");
+            XposedBridge.log(error);
+        }
+        installCapsuleHooks(pluginLoader);
+        installReboundMaskHooks(pluginLoader);
+    }
+
+    private void installCapsuleHooks(ClassLoader pluginLoader) {
+        try {
+            Class<?> capsuleClass = Class.forName(CAPSULE_VIEW, false, pluginLoader);
+            Method attach = GlassModule.exact(capsuleClass, "onAttachedToWindow");
+            Method detach = GlassModule.exact(capsuleClass, "onDetachedFromWindow");
+            Method onDraw = GlassModule.exact(capsuleClass, "onDraw", Canvas.class);
+            Method setDrawableWidth = optionalMethod(capsuleClass, "setCapsuleDrawableWidth", int.class);
+
+            if (setDrawableWidth != null) {
+                XposedBridge.hookMethod(setDrawableWidth, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (param.thisObject instanceof View view) {
+                            syncCapsuleDrawables(view, enabled.getAsBoolean());
+                        }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.thisObject instanceof View view) {
+                            syncCapsuleDrawables(view, enabled.getAsBoolean());
+                        }
+                    }
+                });
+            }
+
+            XposedBridge.hookMethod(attach, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.hasThrowable() || !(param.thisObject instanceof View view)) {
+                        return;
+                    }
+                    capsules.put(view, Boolean.TRUE);
+                    boolean active = enabled.getAsBoolean();
+                    syncCapsuleDrawables(view, active);
+                    if (active) {
+                        if (view.willNotDraw()) {
+                            view.setWillNotDraw(false);
+                        }
+                        liveScreen.prepareAsync(view);
+                        view.invalidate();
+                    }
+                }
+            });
+
+            XposedBridge.hookMethod(detach, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof View view) {
+                        liveBlur.removeBlur(view);
+                        liveScreen.releaseTarget(view);
+                    }
+                }
+            });
+
+            XposedBridge.hookMethod(onDraw, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (!(param.thisObject instanceof View view)) {
+                        return;
+                    }
+                    capsules.putIfAbsent(view, Boolean.TRUE);
+                    boolean active = enabled.getAsBoolean();
+                    syncCapsuleDrawables(view, active);
+                    if (!active) {
+                        liveBlur.removeBlur(view);
+                        liveScreen.releaseTarget(view);
+                    }
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (param.hasThrowable() || !(param.thisObject instanceof View view)
+                            || !enabled.getAsBoolean()) {
+                        return;
+                    }
+                    Canvas canvas = (Canvas) param.args[0];
+                    if (!canvas.isHardwareAccelerated()) {
+                        return;
+                    }
+                    Drawable bg = view.getBackground();
+                    Rect bgBounds = bg != null ? bg.getBounds() : null;
+                    if (bgBounds != null && !bgBounds.isEmpty()) {
+                        bounds.set(bgBounds);
+                    } else {
+                        bounds.set(0, 0, view.getWidth(), view.getHeight());
+                    }
+                    if (bounds.width() <= 0 || bounds.height() <= 0) {
+                        return;
+                    }
+                    float corner = Math.min(bounds.width(), bounds.height()) * .5f;
+                    boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                    liveBlur.removeBlur(view);
+                    LiquidGlass.setUniformRadius(glassCorners, corner);
+                    cardPath.rewind();
+                    cardPath.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
+                            corner, corner, Path.Direction.CW);
+                    boolean refracted = drawFullCardLens(view, canvas, 255);
+                    int bodyTint = refracted
+                            ? (night ? 0x18101826 : 0x1c101826)
+                            : (night ? 0x24101826 : 0x28101826);
+                    LiquidGlass.drawSpecularOverlay(canvas, view, bounds, glassCorners, cardPath,
+                            true, !refracted, 255, bodyTint);
+                }
+            });
+            XposedBridge.log("NotificationGlass: FluidCloudGlass capsule hooks installed");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: FluidCloudGlass capsule unavailable");
+            XposedBridge.log(error);
+        }
+    }
+
+    private void installReboundMaskHooks(ClassLoader pluginLoader) {
+        try {
+            Class<?> cardViewClass = Class.forName(CARD_VIEW, false, pluginLoader);
+            Method dispatchDraw = optionalMethod(cardViewClass, "dispatchDraw", Canvas.class);
+            if (dispatchDraw != null) {
+                XposedBridge.hookMethod(dispatchDraw, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (param.thisObject instanceof View view) {
+                            boolean active = enabled.getAsBoolean();
+                            if (active) {
+                                suppressBlackForeground(view);
+                            }
+                            syncMediaMasks(view, active);
+                        }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                            suppressBlackForeground(view);
+                        }
+                    }
+                });
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: FluidCloudGlass CardView hook unavailable");
+            XposedBridge.log(error);
+        }
+        try {
+            Class<?> mediaBlurClass = Class.forName(MEDIA_BACKDROP_BLUR_VIEW, false, pluginLoader);
+            setBackdropRenderEffect = optionalMethod(mediaBlurClass, "setBackgroundRenderEffect", RenderEffect.class);
+            if (setBackdropRenderEffect != null) {
+                XposedBridge.hookMethod(setBackdropRenderEffect, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (enabled.getAsBoolean()) {
+                            param.args[0] = null;
+                        }
+                    }
+                });
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+        try {
+            Class<?> instantClass = Class.forName(INSTANT_CONTAINER, false, pluginLoader);
+            Method dispatchDraw = optionalMethod(instantClass, "dispatchDraw", Canvas.class);
+            Method getInstantView = optionalMethod(instantClass, "getInstantView");
+            Method getOldInstantView = optionalMethod(instantClass, "getOldInstantView");
+            if (dispatchDraw != null) {
+                XposedBridge.hookMethod(dispatchDraw, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                            disableNativeBlur(view);
+                            if (view.getBackground() != null) {
+                                view.setBackground(null);
+                            }
+                            suppressInstantMasks(view, getInstantView, getOldInstantView);
+                        }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                            suppressInstantMasks(view, getInstantView, getOldInstantView);
+                        }
+                    }
+                });
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: FluidCloudGlass InstantContainer hook unavailable");
+            XposedBridge.log(error);
+        }
+        try {
+            Class<?> overlayClass = Class.forName(CARD_GRADIENT_OVERLAY_VIEW, false, pluginLoader);
+            Method onSize = optionalMethod(overlayClass, "onSizeChanged", int.class, int.class, int.class, int.class);
+            if (onSize != null) {
+                XposedBridge.hookMethod(onSize, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                            hideGradientOverlay(view);
+                        }
+                    }
+                });
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+    }
+
+    private static void hideGradientOverlay(View view) {
+        if (view == null) {
+            return;
+        }
+        if (view.getBackground() != null) {
+            view.setBackground(null);
+        }
+        if (view.getAlpha() != 0f) {
+            view.setAlpha(0f);
+        }
+        if (view.getVisibility() != View.GONE) {
+            view.setVisibility(View.GONE);
+        }
+    }
+
+    private static void suppressInstantMasks(View container, Method getInstant, Method getOldInstant) {
+        suppressBlackForeground(container);
+        try {
+            if (getInstant != null && getInstant.invoke(container) instanceof View child) {
+                suppressBlackForeground(child);
+            }
+            if (getOldInstant != null && getOldInstant.invoke(container) instanceof View oldChild) {
+                suppressBlackForeground(oldChild);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    private void syncMediaMasks(View view, boolean hide) {
+        if (view == null) {
+            return;
+        }
+        String className = view.getClass().getName();
+        if (CARD_GRADIENT_OVERLAY_VIEW.equals(className)) {
+            if (hide) {
+                hideGradientOverlay(view);
+            } else {
+                if (view.getAlpha() != 1f) {
+                    view.setAlpha(1f);
+                }
+                if (view.getVisibility() != View.VISIBLE) {
+                    view.setVisibility(View.VISIBLE);
+                }
+            }
+            return;
+        }
+        if (MEDIA_BACKDROP_BLUR_VIEW.equals(className)) {
+            int targetVis = hide ? View.INVISIBLE : View.VISIBLE;
+            if (view.getVisibility() != targetVis) {
+                view.setVisibility(targetVis);
+            }
+            float targetAlpha = hide ? 0f : 1f;
+            if (view.getAlpha() != targetAlpha) {
+                view.setAlpha(targetAlpha);
+            }
+            if (hide && setBackdropRenderEffect != null) {
+                try {
+                    setBackdropRenderEffect.invoke(view, (Object) null);
+                } catch (ReflectiveOperationException | RuntimeException ignored) {
+                }
+            }
+            return;
+        }
+        if ("overlay".equals(view.getTag())) {
+            int targetVis = hide ? View.INVISIBLE : View.VISIBLE;
+            if (view.getVisibility() != targetVis) {
+                view.setVisibility(targetVis);
+            }
+            if (hide && view.getAlpha() != 0f) {
+                view.setAlpha(0f);
+            }
+            return;
+        }
+        if (view instanceof ViewGroup group) {
+            int count = group.getChildCount();
+            for (int i = 0; i < count; i++) {
+                syncMediaMasks(group.getChildAt(i), hide);
+            }
+        }
+    }
+
+    private static void suppressBlackForeground(View view) {
+        if (view == null) {
+            return;
+        }
+        Drawable fg = view.getForeground();
+        if (fg != null && fg.getAlpha() != 0) {
+            fg.mutate().setAlpha(0);
+        }
+        Drawable bg = view.getBackground();
+        if (bg instanceof ColorDrawable && bg.getAlpha() != 0) {
+            bg.setAlpha(0);
+        }
+        if (view.getOutlineSpotShadowColor() != 0) {
+            view.setOutlineSpotShadowColor(0);
+        }
+        if (view.getOutlineAmbientShadowColor() != 0) {
+            view.setOutlineAmbientShadowColor(0);
+        }
+    }
+
+    private void disableNativeBlur(View view) {
+        try {
+            Class<?> cls = view.getClass();
+            Field field;
+            if (viewRootManagerFields.containsKey(cls)) {
+                field = viewRootManagerFields.get(cls);
+            } else {
+                field = null;
+                for (Field candidate : cls.getDeclaredFields()) {
+                    if (OPLUS_VIEW_ROOT_MANAGER.equals(candidate.getType().getName())) {
+                        candidate.setAccessible(true);
+                        field = candidate;
+                        if (setOplusBlurRadius == null) {
+                            setOplusBlurRadius = optionalMethod(candidate.getType(), "setBlurRadius", int.class);
+                        }
+                        break;
+                    }
+                }
+                viewRootManagerFields.put(cls, field);
+            }
+            if (field != null && setOplusBlurRadius != null) {
+                Object manager = field.get(view);
+                if (manager != null) {
+                    setOplusBlurRadius.invoke(manager, 0);
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    void refresh() {
+        boolean active = enabled.getAsBoolean();
+        if (!active) {
+            liveBlur.clear();
+            liveScreen.clear();
+        }
+        for (View view : List.copyOf(views.keySet())) {
+            if (!active) {
+                liveBlur.removeBlur(view);
+                liveScreen.releaseTarget(view);
+                syncCardViewOutline(view, 0f, false);
+            }
+            syncOverlay(view, active);
+            view.invalidate();
+        }
+        for (View view : List.copyOf(capsules.keySet())) {
+            if (!active) {
+                liveBlur.removeBlur(view);
+                liveScreen.releaseTarget(view);
+            }
+            syncCapsuleDrawables(view, active);
+            if (active && view.willNotDraw()) {
+                view.setWillNotDraw(false);
+            }
+            view.invalidate();
+        }
+    }
+
+    private static void syncCapsuleDrawables(View view, boolean hide) {
+        int target = hide ? 0 : 255;
+        Drawable bg = view.getBackground();
+        if (bg != null && bg.getAlpha() != target) {
+            bg.mutate().setAlpha(target);
+        }
+        Drawable fg = view.getForeground();
+        if (fg != null && fg.getAlpha() != target) {
+            fg.mutate().setAlpha(target);
+        }
+    }
+
+    private void applyPendingBounds(View view, Method blockState, Method getBounds, Method setLtrb) {
+        if (blockState == null || getBounds == null || setLtrb == null) {
+            return;
+        }
+        try {
+            if (Boolean.TRUE.equals(blockState.invoke(view))
+                    && getBounds.invoke(view) instanceof Rect rect) {
+                setLtrb.invoke(view, rect);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    private void syncOverlay(View view, boolean hide) {
+        Method getter = getGradientOverlay;
+        if (getter == null) {
+            return;
+        }
+        try {
+            if (getter.invoke(view) instanceof View overlay) {
+                float targetAlpha = hide ? 0f : 1f;
+                if (overlay.getAlpha() != targetAlpha) {
+                    overlay.setAlpha(targetAlpha);
+                }
+                int targetVis = hide ? View.INVISIBLE : View.VISIBLE;
+                if (overlay.getVisibility() != targetVis) {
+                    overlay.setVisibility(targetVis);
+                }
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    private void cacheNativeCornerRadius(View view, State state) {
+        if (view == null || state == null) {
+            return;
+        }
+        Drawable bg = view.getBackground();
+        if (bg == null) {
+            return;
+        }
+        if (!blurCornerResolved) {
+            blurCornerResolved = true;
+            blurCornerField = findFloatField(bg.getClass(), "mCornerRadiusTL", "mCornerRadius");
+        }
+        if (blurCornerField != null && blurCornerField.getDeclaringClass().isInstance(bg)) {
+            try {
+                float nativeRadius = blurCornerField.getFloat(bg);
+                if (Float.isFinite(nativeRadius) && nativeRadius > 1f) {
+                    state.nativeCornerRadius = nativeRadius;
+                }
+            } catch (IllegalAccessException | RuntimeException ignored) {
+            }
+        }
+    }
+
+    private float resolveCornerRadius(View view, State state, Rect area, float density) {
+        float maxRadius = Math.min(area.width(), area.height()) * .5f;
+        if (state != null && Float.isFinite(state.nativeCornerRadius) && state.nativeCornerRadius > 1f) {
+            return Math.min(adjustSmoothCornerRadius(state.nativeCornerRadius, density), maxRadius);
+        }
+        View cardView = findEnclosingCardView(view);
+        if (cardView != null && cardView.getWidth() > 0 && cardView.getHeight() > 0) {
+            CardOutlineState cs = cardOutlines.get(cardView);
+            ViewOutlineProvider provider = cs != null && cs.originalProvider != null
+                    ? cs.originalProvider
+                    : cardView.getOutlineProvider();
+            if (provider != null && provider != ViewOutlineProvider.BACKGROUND
+                    && provider != ViewOutlineProvider.BOUNDS) {
+                try {
+                    probeOutline.setEmpty();
+                    provider.getOutline(cardView, probeOutline);
+                    float outlineRadius = probeOutline.getRadius();
+                    if (Float.isFinite(outlineRadius) && outlineRadius > 1f) {
+                        return Math.min(adjustSmoothCornerRadius(outlineRadius, density), maxRadius);
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+        return Math.min(maxRadius, 26f * density);
+    }
+
+    private static float adjustSmoothCornerRadius(float radiusPx, float density) {
+        // ColorOS smoothG2 squircle (e.g. 39dp, weight=3) has its 45-deg corner at ~0.75x circular radius.
+        if (radiusPx >= 32f * density) {
+            return radiusPx * 0.75f;
+        }
+        return radiusPx;
+    }
+
+    private static View findEnclosingCardView(View view) {
+        View current = view;
+        for (int depth = 0; depth < 3 && current != null; depth++) {
+            if (current.getParent() instanceof View parent) {
+                if (CARD_VIEW.equals(parent.getClass().getName())) {
+                    return parent;
+                }
+                current = parent;
+            } else {
+                break;
+            }
+        }
+        return null;
+    }
+
+    private void syncCardViewOutline(View bgView, float corner, boolean active) {
+        View cardView = findEnclosingCardView(bgView);
+        if (cardView == null) {
+            return;
+        }
+        if (!active) {
+            CardOutlineState cs = cardOutlines.remove(cardView);
+            if (cs != null && cs.originalProvider != null
+                    && cardView.getOutlineProvider() == cs.glassProvider) {
+                cardView.setOutlineProvider(cs.originalProvider);
+                cardView.invalidateOutline();
+            }
+            return;
+        }
+        CardOutlineState cs = cardOutlines.get(cardView);
+        if (cs == null) {
+            cs = new CardOutlineState();
+            cs.originalProvider = cardView.getOutlineProvider();
+            final CardOutlineState stateRef = cs;
+            cs.glassProvider = new ViewOutlineProvider() {
+                @Override
+                public void getOutline(View v, Outline outline) {
+                    int l = 0;
+                    int t = 0;
+                    int r = v.getWidth();
+                    int b = v.getHeight();
+                    View bg = stateRef.bgView;
+                    if (bg != null && bg.getParent() == v && bg.getWidth() > 0 && bg.getHeight() > 0) {
+                        l = bg.getLeft();
+                        t = bg.getTop();
+                        r = bg.getRight();
+                        b = bg.getBottom();
+                    }
+                    if (r > l && b > t) {
+                        float maxR = Math.min(r - l, b - t) * .5f;
+                        outline.setRoundRect(l, t, r, b, Math.min(stateRef.corner, maxR));
+                    }
+                }
+            };
+            cardOutlines.put(cardView, cs);
+        }
+        cs.bgView = bgView;
+        boolean changed = Math.abs(cs.corner - corner) > 0.5f;
+        cs.corner = corner;
+        if (cardView.getOutlineProvider() != cs.glassProvider) {
+            ViewOutlineProvider current = cardView.getOutlineProvider();
+            if (current != null) {
+                cs.originalProvider = current;
+            }
+            cardView.setOutlineProvider(cs.glassProvider);
+            changed = true;
+        }
+        if (!cardView.getClipToOutline()) {
+            cardView.setClipToOutline(true);
+            changed = true;
+        }
+        if (changed) {
+            cardView.invalidateOutline();
+        }
+    }
+
+    private boolean drawFullCardLens(View view, Canvas canvas, int alpha) {
+        return LiquidGlass.drawRefractedBackdrop(canvas, view, bounds,
+                glassCorners, cardPath, CARD_LENS_BLUR_DP,
+                CARD_REFRACTION_HEIGHT_DP, CARD_REFRACTION_AMOUNT_DP, CARD_DISPERSION, alpha,
+                (recording, padded) -> liveScreen.drawLensBackdrop(recording, padded, view, 0, 0));
+    }
+
+    private static Method optionalMethod(Class<?> type, String name, Class<?>... params) {
+        try {
+            return GlassModule.exact(type, name, params);
+        } catch (NoSuchMethodException ignored) {
+            return null;
+        }
+    }
+
+    private static Field findFloatField(Class<?> type, String... names) {
+        for (String name : names) {
+            for (Class<?> current = type; current != null; current = current.getSuperclass()) {
+                try {
+                    Field field = current.getDeclaredField(name);
+                    if (field.getType() == float.class) {
+                        field.setAccessible(true);
+                        return field;
+                    }
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static final class State {
+        float followAlpha = 1f;
+        float nativeCornerRadius = 0f;
+    }
+
+    private static final class CardOutlineState {
+        ViewOutlineProvider originalProvider;
+        ViewOutlineProvider glassProvider;
+        View bgView;
+        float corner;
+    }
+}

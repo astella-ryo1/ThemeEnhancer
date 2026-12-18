@@ -1,0 +1,152 @@
+package io.github.notificationglass;
+
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+final class RuntimeLogStore {
+    static final String SYSTEM_UI_LOG_FILE = "ng_runtime.log";
+    static final String APP_LOG_FILE = "ng_app_runtime.log";
+    private static final int MAX_BYTES = 128 * 1024;
+    private static final int KEEP_BYTES = 80 * 1024;
+    private static final Object LOCK = new Object();
+
+    private RuntimeLogStore() {
+    }
+
+    static void logSystemUi(ApplicationInfo info, String tag, String message) {
+        File file = resolveSystemUiLogFile(info);
+        if (file != null) {
+            appendLine(file, tag, message);
+        }
+    }
+
+    static void logSystemUiError(ApplicationInfo info, String tag, String message, Throwable error) {
+        String detail = message;
+        if (error != null) {
+            StringWriter sw = new StringWriter();
+            error.printStackTrace(new PrintWriter(sw));
+            String trace = sw.toString();
+            if (trace.length() > 1600) {
+                trace = trace.substring(0, 1600) + "...";
+            }
+            detail = message + "\n" + trace.trim();
+        }
+        logSystemUi(info, tag, detail);
+    }
+
+    static void logApp(Context context, String tag, String message) {
+        if (context == null) {
+            return;
+        }
+        File dir = context.getFilesDir();
+        if (dir != null && (dir.isDirectory() || dir.mkdirs())) {
+            appendLine(new File(dir, APP_LOG_FILE), tag, message);
+        }
+    }
+
+    static String readAppLog(Context context) {
+        if (context == null) {
+            return "";
+        }
+        File file = new File(context.getFilesDir(), APP_LOG_FILE);
+        return readFileUtf8(file);
+    }
+
+    static void clearAppLog(Context context) {
+        if (context == null) {
+            return;
+        }
+        synchronized (LOCK) {
+            File file = new File(context.getFilesDir(), APP_LOG_FILE);
+            if (file.exists()) {
+                file.delete();
+            }
+        }
+    }
+
+    static File resolveSystemUiLogFile(ApplicationInfo info) {
+        if (info == null) {
+            return null;
+        }
+        String dir = info.deviceProtectedDataDir;
+        if (dir == null || dir.isEmpty()) {
+            dir = info.dataDir;
+        }
+        if (dir == null || dir.isEmpty()) {
+            return null;
+        }
+        File parent = new File(dir);
+        return parent.isDirectory() ? new File(parent, SYSTEM_UI_LOG_FILE) : null;
+    }
+
+    private static void appendLine(File file, String tag, String message) {
+        String timestamp = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
+        String entry = timestamp + " [" + tag + "] " + (message == null ? "" : message) + "\n";
+        synchronized (LOCK) {
+            try {
+                if (file.exists() && file.length() > MAX_BYTES) {
+                    trimFile(file);
+                }
+                try (FileOutputStream out = new FileOutputStream(file, true)) {
+                    out.write(entry.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+            } catch (IOException | RuntimeException ignored) {
+                // Never interfere with host process execution.
+            }
+        }
+    }
+
+    private static void trimFile(File file) {
+        try {
+            byte[] all = readBytes(file);
+            if (all.length <= KEEP_BYTES) {
+                return;
+            }
+            int start = all.length - KEEP_BYTES;
+            while (start < all.length && all[start] != '\n') {
+                start++;
+            }
+            if (start < all.length) {
+                start++;
+            } else {
+                start = all.length - KEEP_BYTES;
+            }
+            try (FileOutputStream out = new FileOutputStream(file, false)) {
+                out.write(all, start, all.length - start);
+                out.flush();
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    private static String readFileUtf8(File file) {
+        if (!file.isFile()) {
+            return "";
+        }
+        synchronized (LOCK) {
+            try {
+                return new String(readBytes(file), StandardCharsets.UTF_8).trim();
+            } catch (IOException | RuntimeException ignored) {
+                return "";
+            }
+        }
+    }
+
+    private static byte[] readBytes(File file) throws IOException {
+        try (FileInputStream in = new FileInputStream(file)) {
+            return in.readNBytes(MAX_BYTES + 4096);
+        }
+    }
+}

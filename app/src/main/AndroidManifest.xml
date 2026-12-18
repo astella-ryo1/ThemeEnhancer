@@ -1,0 +1,72 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <permission
+        android:name="io.github.themeenhancer.permission.CONTROL"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="io.github.themeenhancer.permission.CONTROL" />
+
+    <queries>
+        <package android:name="com.oplus.wallpapers" />
+        <package android:name="com.android.systemui" />
+        <package android:name="com.android.settings" />
+        <package android:name="com.android.contacts" />
+        <package android:name="com.android.mms" />
+        <package android:name="com.android.incallui" />
+        <package android:name="com.heytap.browser" />
+        <package android:name="com.heytap.colorfulengine" />
+        <package android:name="com.android.phone" />
+        <package android:name="com.oplus.wirelesssettings" />
+        <package android:name="com.oplus.notificationmanager" />
+        <package android:name="com.oplus.sos" />
+        <package android:name="com.coloros.digitalwellbeing" />
+        <package android:name="com.oplus.battery" />
+        <package android:name="com.oplus.securitypermission" />
+        <package android:name="com.oplus.linker" />
+        <package android:name="com.oplus.pantanal.ums" />
+        <package android:name="com.coloros.operationManual" />
+        <package android:name="com.heytap.vip" />
+        <package android:name="com.oplus.account" />
+        <package android:name="com.heytap.usercenter" />
+        <package android:name="com.heytap.cloud" />
+        <package android:name="com.finshell.wallet" />
+        <package android:name="com.oplus.multiapp" />
+        <package android:name="com.nearme.instant.platform" />
+        <package android:name="com.android.permissioncontroller" />
+        <package android:name="com.android.launcher" />
+        <package android:name="io.github.notificationglass.lockartwork" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+    <application android:allowBackup="false" android:label="主题增强测试"
+        android:icon="@mipmap/ic_launcher"
+        android:theme="@style/Theme.NotificationGlass">
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="通知与控制中心样式及主题背景深色跟随" />
+        <meta-data android:name="xposedminversion" android:value="82" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
+        <provider
+            android:name=".LockArtworkProvider"
+            android:authorities="io.github.themeenhancer.lock_art"
+            android:directBootAware="true"
+            android:exported="true" />
+        <provider
+            android:name=".RuntimeLogProvider"
+            android:authorities="io.github.themeenhancer.runtime_logs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+        <provider
+            android:name=".CustomWallpaperProvider"
+            android:authorities="io.github.themeenhancer.custom_wallpapers"
+            android:directBootAware="true"
+            android:exported="true" />
+        <activity android:name=".LockArtworkActivity" android:exported="false" />
+        <activity android:name=".ControlActivity" android:exported="true"
+            android:windowSoftInputMode="adjustPan|stateHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
