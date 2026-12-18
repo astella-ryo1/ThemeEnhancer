@@ -16,3 +16,8 @@ keystore.properties
 *.log
 *.bak
 .idea/
+*.dpapi
+*.aes
+*.pfx
+**/signing/
+**/ThemeEnhancer-Recovery/
