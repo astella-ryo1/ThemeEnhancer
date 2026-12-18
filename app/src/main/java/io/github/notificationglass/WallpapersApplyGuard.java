@@ -237,7 +237,7 @@ final class WallpapersApplyGuard {
         try {
             Class<?> repoClass = Class.forName(THEME_REPO_IMPL_CLASS, false, loader);
             Class<?> themeDataClass = Class.forName(THEME_DATA_CLASS, false, loader);
-            Class<?> themeDataArrayClass = Class.forName("[L" + THEME_DATA_CLASS + ";", false, loader);
+            Class<?> themeDataArrayClass = java.lang.reflect.Array.newInstance(themeDataClass, 0).getClass();
             Class<?> continuationClass = Class.forName("kotlin.coroutines.Continuation", false, loader);
             Method setInUse = themeDataClass.getMethod("setInUse", boolean.class);
 
