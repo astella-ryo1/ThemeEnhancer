@@ -504,7 +504,7 @@ final class HeadsUpAppearance {
         BannerMix previous = mixes.get(proxy);
         Object currentMix = getMix.invoke(config);
         Object originalBackend = previous == null ? getBackend.invoke(proxy) : previous.originalBackend();
-        boolean liquid = style.get() == Style.LIQUID_GLASS;
+        boolean liquid = style.get() == Style.LIQUID_GLASS || style.get() == Style.FLAT_GLASS;
         Object nativeMix = liquid
                 ? emptyMixColor
                 : resolveMix.invoke(params, Math.max(0f, Math.min(1f, progress)));

@@ -127,6 +127,8 @@ final class LockWallpaper {
     private Runnable onAccentChanged;
     private Bitmap bitmap;
     private int displayedVariant = DEFAULT;
+    private String cachedWebWallpaperKey;
+    private String cachedWebWallpaperUri;
     private Bitmap fittedWallpaper;
     private int fittedVariant = -1;
     private int fittedDecoded = -1;
@@ -153,6 +155,15 @@ final class LockWallpaper {
     private long modified = -1;
     private long size = -1;
     private long nextArchiveCheck;
+    private int customLoadRetryCount;
+    private boolean customRetryPending;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private final Runnable customRetryTask = () -> {
+        customRetryPending = false;
+        synchronized (views) {
+            views.keySet().forEach(View::invalidate);
+        }
+    };
     private long configModified = -1;
     private boolean matchingTheme;
     private boolean matchingScopeTheme;
@@ -842,7 +853,7 @@ final class LockWallpaper {
             return true;
         }
         if (!(scopedCardBackdrop || SettingsPageBackgrounds.isAppListPage(view))
-                || cardMode != SurfaceOptions.GLASS || bounds.isEmpty()) {
+                || !SurfaceOptions.isGlass(cardMode) || bounds.isEmpty()) {
             return false;
         }
         if ((!enabled || selected < 0) && draw(canvas, bounds, view, false, dim, 255, true, null, 18f)) {
@@ -887,6 +898,132 @@ final class LockWallpaper {
 
     synchronized boolean pageWallpaperReady() {
         return enabled && (backgroundMode == SurfaceOptions.COLOR || prepareBitmap(selected));
+    }
+
+    synchronized String webViewBlurredWallpaperDataUri(View webView, boolean dim, int blurPct) {
+        if (!pageWallpaperReady() || webView == null) {
+            return "";
+        }
+        View root = webView.getRootView();
+        int rootW = root != null ? root.getWidth() : 0;
+        int rootH = root != null ? root.getHeight() : 0;
+        if (rootW <= 0 || rootH <= 0) {
+            return "";
+        }
+        int clampedBlur = Math.max(0, Math.min(200, blurPct));
+        String key = selected + ":" + backgroundMode + ":" + (dim ? 1 : 0) + ":" + clampedBlur
+                + ":" + rootW + "x" + rootH + ":" + surfaceColor() + ":"
+                + System.identityHashCode(bitmap) + ":" + params().hashCode();
+        if (key.equals(cachedWebWallpaperKey) && cachedWebWallpaperUri != null) {
+            return cachedWebWallpaperUri;
+        }
+        int w = Math.min(rootW, 270);
+        int h = Math.max(1, Math.round((float) rootH * w / rootW));
+        Bitmap snap = null;
+        try {
+            snap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(snap);
+            if (!draw(c, new Rect(0, 0, w, h), null, false, dim, 255)) {
+                return "";
+            }
+            if (clampedBlur > 0) {
+                int radius = Math.max(1, Math.min(26, Math.round(7.5f * (clampedBlur / 100f) * (w / 270f))));
+                boxBlurBitmap(snap, radius);
+            }
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(24576);
+            if (!snap.compress(Bitmap.CompressFormat.JPEG, 82, out)) {
+                return "";
+            }
+            String uri = "data:image/jpeg;base64,"
+                    + android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+            cachedWebWallpaperKey = key;
+            cachedWebWallpaperUri = uri;
+            return uri;
+        } catch (RuntimeException | OutOfMemoryError ignored) {
+            return "";
+        } finally {
+            if (snap != null && !snap.isRecycled()) {
+                snap.recycle();
+            }
+        }
+    }
+
+    private static void boxBlurBitmap(Bitmap bmp, int radius) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        if (w <= 1 || h <= 1 || radius <= 0) {
+            return;
+        }
+        int[] src = new int[w * h];
+        int[] tmp = new int[w * h];
+        bmp.getPixels(src, 0, w, 0, 0, w, h);
+        int span = radius * 2 + 1;
+        for (int pass = 0; pass < 3; pass++) {
+            for (int y = 0; y < h; y++) {
+                int row = y * w;
+                int sr = 0;
+                int sg = 0;
+                int sb = 0;
+                for (int i = -radius; i <= radius; i++) {
+                    int px = src[row + Math.max(0, Math.min(w - 1, i))];
+                    sr += (px >> 16) & 0xff;
+                    sg += (px >> 8) & 0xff;
+                    sb += px & 0xff;
+                }
+                for (int x = 0; x < w; x++) {
+                    tmp[row + x] = 0xff000000 | ((sr / span) << 16) | ((sg / span) << 8) | (sb / span);
+                    int outPx = src[row + Math.max(0, x - radius)];
+                    int inPx = src[row + Math.min(w - 1, x + radius + 1)];
+                    sr += ((inPx >> 16) & 0xff) - ((outPx >> 16) & 0xff);
+                    sg += ((inPx >> 8) & 0xff) - ((outPx >> 8) & 0xff);
+                    sb += (inPx & 0xff) - (outPx & 0xff);
+                }
+            }
+            for (int x = 0; x < w; x++) {
+                int sr = 0;
+                int sg = 0;
+                int sb = 0;
+                for (int i = -radius; i <= radius; i++) {
+                    int px = tmp[Math.max(0, Math.min(h - 1, i)) * w + x];
+                    sr += (px >> 16) & 0xff;
+                    sg += (px >> 8) & 0xff;
+                    sb += px & 0xff;
+                }
+                for (int y = 0; y < h; y++) {
+                    src[y * w + x] = 0xff000000 | ((sr / span) << 16) | ((sg / span) << 8) | (sb / span);
+                    int outPx = tmp[Math.max(0, y - radius) * w + x];
+                    int inPx = tmp[Math.min(h - 1, y + radius + 1) * w + x];
+                    sr += ((inPx >> 16) & 0xff) - ((outPx >> 16) & 0xff);
+                    sg += ((inPx >> 8) & 0xff) - ((outPx >> 8) & 0xff);
+                    sb += (inPx & 0xff) - (outPx & 0xff);
+                }
+            }
+        }
+        bmp.setPixels(src, 0, w, 0, 0, w, h);
+    }
+
+    static float[] webViewBackdropGeometry(View webView) {
+        if (webView == null) {
+            return new float[]{0f, 0f, 0f, 0f};
+        }
+        View root = webView.getRootView();
+        if (root == null || root.getWidth() <= 0 || root.getHeight() <= 0) {
+            return new float[]{0f, 0f, 0f, 0f};
+        }
+        float d = webView.getResources().getDisplayMetrics().density;
+        if (d <= 0f) {
+            d = 1f;
+        }
+        int[] rLoc = new int[2];
+        int[] wLoc = new int[2];
+        root.getLocationInWindow(rLoc);
+        webView.getLocationInWindow(wLoc);
+        return new float[]{
+                (rLoc[0] - wLoc[0]) / d,
+                (rLoc[1] - wLoc[1]) / d,
+                root.getWidth() / d,
+                root.getHeight() / d
+        };
     }
 
     private boolean draw(Canvas canvas, Rect bounds, View view, boolean includeScroll,
@@ -1238,6 +1375,7 @@ final class LockWallpaper {
                 return false;
             }
             if (decoded == variant && customId.equals(decodedCustomWallpaperId) && bitmap != null) {
+                customLoadRetryCount = 0;
                 return true;
             }
             long now = SystemClock.uptimeMillis();
@@ -1245,13 +1383,29 @@ final class LockWallpaper {
                     && now < nextArchiveCheck) {
                 return false;
             }
-            nextArchiveCheck = now + 1000;
-            bitmap = CustomWallpaperStore.decodeBitmap(context, customId);
-            displayedVariant = CUSTOM_WALLPAPER_VARIANT;
-            contrastBrightness = bitmap != null && protectWhiteText ? brightnessForWhiteText(bitmap) : 255;
+            nextArchiveCheck = now + 350;
+            Bitmap loaded = CustomWallpaperStore.decodeBitmap(context, customId);
+            if (loaded != null) {
+                bitmap = loaded;
+                displayedVariant = CUSTOM_WALLPAPER_VARIANT;
+                contrastBrightness = protectWhiteText ? brightnessForWhiteText(loaded) : 255;
+                decoded = variant;
+                decodedCustomWallpaperId = customId;
+                customLoadRetryCount = 0;
+                return true;
+            }
+            if (customId.equals(decodedCustomWallpaperId) && bitmap != null && !bitmap.isRecycled()) {
+                return true;
+            }
+            bitmap = null;
             decoded = variant;
             decodedCustomWallpaperId = customId;
-            return bitmap != null;
+            if (!customRetryPending && customLoadRetryCount < 4) {
+                customLoadRetryCount++;
+                customRetryPending = true;
+                mainHandler.postDelayed(customRetryTask, 400L);
+            }
+            return false;
         }
         boolean showPhone = phoneArt;
         if (variant == PRESET_CHIBI_AURORA || variant == PRESET_CHIBI_VIOLET) {

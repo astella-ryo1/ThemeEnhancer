@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.res.Resources;
+import android.util.TypedValue;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Outline;
@@ -17,8 +18,10 @@ import android.graphics.RectF;
 import android.graphics.Region;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.ImageView;
@@ -300,6 +303,9 @@ final class CardAppearance {
                     canvas.clipPath(shape);
                     fill.setColor(view.isPressed() ? 0x33FFFFFF : 0x1FFFFFFF);
                     canvas.drawRect(bounds, fill);
+                    if (SurfaceOptions.isGlass(follow.cardMode())) {
+                        LiquidGlass.drawGlassGrain(canvas, bounds, null, 255);
+                    }
                 } finally {
                     canvas.restoreToCount(save);
                 }
@@ -542,6 +548,23 @@ final class CardAppearance {
             float radiusDp = density > 0f ? view.getHeight() / (2f * density) : 18f;
             int fill = (view instanceof android.widget.CompoundButton chip && chip.isChecked())
                     ? 0x38FFFFFF : 0x24FFFFFF;
+            if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
+                boolean active = view.isPressed()
+                        || (view instanceof android.widget.CompoundButton chip && chip.isChecked());
+                Rect chipBounds = new Rect(0, 0, view.getWidth(), view.getHeight());
+                Path chipPath = new Path();
+                float r = view.getHeight() * 0.5f;
+                chipPath.addRoundRect(0f, 0f, view.getWidth(), view.getHeight(), r, r, Path.Direction.CW);
+                follow.observeView(view);
+                if (MaterialParams.current().glassBlur() > 0 && follow.pageWallpaperReady()) {
+                    boolean dim = follow.isWindowDimmed(view);
+                    LiquidGlass.drawFlatGlassBackdrop(canvas, view, chipBounds, chipPath,
+                            follow.shadeGlassOpacity(255),
+                            (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+                }
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, chipBounds, chipPath, 255, active);
+                return true;
+            }
             return drawRoundedCardBackground(view, canvas, follow, radiusDp, radiusDp, fill, 0x40FFFFFF);
         }
         return false;
@@ -651,7 +674,24 @@ final class CardAppearance {
     private static void drawCardSurface(Canvas canvas, View view, Rect bounds, Path clipShape,
             LockWallpaper follow, LockScreenGlass.Surface glass, Paint fill,
             float topEdge, float bottomEdge, float cornerRadius) {
-        if (follow.cardMode() == SurfaceOptions.GLASS) {
+        if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
+            float r = cornerRadius > 0f ? cornerRadius : 18f * view.getResources().getDisplayMetrics().density;
+            Path effectivePath = clipShape;
+            if (effectivePath == null) {
+                SURFACE_RECT.set(bounds);
+                SURFACE_PATH.rewind();
+                SURFACE_PATH.addRoundRect(SURFACE_RECT, r, r, Path.Direction.CW);
+                effectivePath = SURFACE_PATH;
+            }
+            follow.observeView(view);
+            if (MaterialParams.current().glassBlur() > 0 && follow.pageWallpaperReady()) {
+                boolean dim = follow.isWindowDimmed(view);
+                LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, effectivePath,
+                        follow.shadeGlassOpacity(255),
+                        (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+            }
+            LiquidGlass.drawFlatGlassOverlay(canvas, view, bounds, effectivePath, 255, view.isPressed());
+        } else if (follow.cardMode() == SurfaceOptions.GLASS) {
             if (topEdge == 0f && bottomEdge == 0f) {
                 float r = cornerRadius > 0f ? cornerRadius : 18f * view.getResources().getDisplayMetrics().density;
                 Path effectivePath = clipShape;
@@ -712,7 +752,7 @@ final class CardAppearance {
             @Override
             public boolean onPreDraw() {
                 if (view.isAttachedToWindow() && view.isShown()
-                        && wallpaper.cardMode() == SurfaceOptions.GLASS) {
+                        && SurfaceOptions.isGlass(wallpaper.cardMode())) {
                     view.getLocationInWindow(current);
                     if (current[0] != initial[0] || current[1] != initial[1]) {
                         initial[0] = current[0];
@@ -852,6 +892,39 @@ final class CardAppearance {
                 return;
             }
             boolean flat = flatFill || !hasStandaloneArtwork(view);
+            if (!flat && mode == SurfaceOptions.FLAT_GLASS) {
+                trackWindowScroll(view, trackedPositions, wallpaper);
+                outline.setEmpty();
+                Drawable inner = getDrawable();
+                if (inner != null) {
+                    inner.getOutline(outline);
+                }
+                boolean hasRect = outline.getRect(shape) && !shape.isEmpty();
+                float radius = outline.getRadius();
+                if (!hasRect || radius <= 0f) {
+                    ViewOutlineProvider provider = view.getOutlineProvider();
+                    if (provider != null) {
+                        outline.setEmpty();
+                        provider.getOutline(view, outline);
+                        if (!hasRect && outline.getRect(shape) && !shape.isEmpty()) {
+                            hasRect = true;
+                        }
+                        if (radius <= 0f && outline.getRadius() > 0f) {
+                            radius = outline.getRadius();
+                        }
+                    }
+                }
+                if (radius <= 0f) {
+                    radius = resolveDrawableCornerRadius(inner);
+                }
+                if (radius <= 0f) {
+                    radius = 18f * view.getResources().getDisplayMetrics().density;
+                }
+                Rect target = hasRect && shape.intersect(bounds) && !shape.isEmpty() ? shape : bounds;
+                radius = Math.min(radius, Math.min(target.width(), target.height()) * 0.5f);
+                drawCardSurface(canvas, view, target, null, wallpaper, glass, fill, 0f, 0f, radius);
+                return;
+            }
             int save = canvas.saveLayer(bounds.left, bounds.top, bounds.right, bounds.bottom, null);
             try {
                 drawingMask = true;
@@ -866,6 +939,9 @@ final class CardAppearance {
                         fill.setColor(CardListRenderer.cardFillColor(view, wallpaper,
                                 CardListRenderer.SETTINGS_CARD_FILL, CardListRenderer.SETTINGS_CARD_PRESSED_FILL));
                         canvas.drawRect(bounds, fill);
+                        if (SurfaceOptions.isGlass(mode)) {
+                            LiquidGlass.drawGlassGrain(canvas, bounds, null, 255);
+                        }
                         return;
                     }
                     if (mode == SurfaceOptions.GLASS) {
@@ -890,6 +966,37 @@ final class CardAppearance {
             }
         }
 
+        private static float resolveDrawableCornerRadius(Drawable drawable) {
+            Drawable current = drawable;
+            for (int depth = 0; current != null && depth < 4; depth++) {
+                if (current instanceof GradientDrawable gradient) {
+                    float r = gradient.getCornerRadius();
+                    if (r > 0f) {
+                        return r;
+                    }
+                    float[] radii = gradient.getCornerRadii();
+                    if (radii != null) {
+                        float max = 0f;
+                        for (float v : radii) {
+                            if (v > max) {
+                                max = v;
+                            }
+                        }
+                        if (max > 0f) {
+                            return max;
+                        }
+                    }
+                    return 0f;
+                }
+                if (current instanceof DrawableWrapper wrapper) {
+                    current = wrapper.getDrawable();
+                } else {
+                    break;
+                }
+            }
+            return 0f;
+        }
+
         @Override
         public ConstantState getConstantState() {
             return null;
@@ -911,6 +1018,8 @@ final class CardAppearance {
         private static final float[] LIQUID_CORNERS = new float[4];
         private static final float[] RADII = new float[8];
         private static final ConcurrentHashMap<Class<?>, CardListHandles> HANDLES = new ConcurrentHashMap<>();
+        private static final ConcurrentHashMap<String, int[]> COUI_CARD_ATTRS = new ConcurrentHashMap<>();
+        private static final TypedValue THEME_COLOR_VALUE = new TypedValue();
         private static final WeakHashMap<View, LockScreenGlass.Surface> GLASS_SURFACES = new WeakHashMap<>();
         private static final WeakHashMap<View, int[]> GLASS_POSITIONS = new WeakHashMap<>();
 
@@ -1044,6 +1153,9 @@ final class CardAppearance {
                 canvas.clipPath(shape);
                 FILL.setColor(cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL));
                 canvas.drawRect(bounds, FILL);
+                if (SurfaceOptions.isGlass(follow.cardMode())) {
+                    LiquidGlass.drawGlassGrain(canvas, bounds, null, 255);
+                }
             } finally {
                 canvas.restoreToCount(save);
             }
@@ -1087,10 +1199,16 @@ final class CardAppearance {
                 shape = roundedPath(topRounded ? radius : 0f, bottomRounded ? radius : 0f);
             }
             follow.observeView(view);
-            drawFlatFill(canvas, shape, (useSurfaceColor || follow.cardMode() == SurfaceOptions.COLOR
-                    || !follow.pageWallpaperReady())
+            boolean solidMode = useSurfaceColor || follow.cardMode() == SurfaceOptions.COLOR
+                    || !follow.pageWallpaperReady();
+            int fillColor = solidMode
                     ? cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL)
-                    : view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL);
+                    : (view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL);
+            float highlight = highlightFraction(view, resolved);
+            if (highlight > 0.001f) {
+                fillColor = applyHighlight(fillColor, highlight, solidMode);
+            }
+            drawFlatFill(canvas, shape, fillColor, SurfaceOptions.isGlass(follow.cardMode()));
             return true;
         }
 
@@ -1154,9 +1272,20 @@ final class CardAppearance {
                 drawLiquidCard(view, canvas, follow, BOUNDS, shape, radius, true, true, view.isPressed());
                 return;
             }
+            if (follow.cardMode() == SurfaceOptions.FLAT_GLASS && follow.pageWallpaperReady()) {
+                if (MaterialParams.current().glassBlur() > 0) {
+                    boolean dim = follow.isWindowDimmed(view);
+                    LiquidGlass.drawFlatGlassBackdrop(canvas, view, BOUNDS, shape,
+                            follow.shadeGlassOpacity(255),
+                            (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+                }
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, BOUNDS, shape, 255, view.isPressed());
+                return;
+            }
             drawFlatFill(canvas, shape, (follow.cardMode() == SurfaceOptions.COLOR || !follow.pageWallpaperReady())
                     ? cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL)
-                    : view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL);
+                    : view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL,
+                    SurfaceOptions.isGlass(follow.cardMode()));
         }
 
         static boolean drawRoundedCard(View view, Canvas canvas, LockWallpaper follow, float radiusDp) {
@@ -1169,7 +1298,8 @@ final class CardAppearance {
                 drawSurface(view, canvas, follow, shape, radiusPx);
             } else {
                 follow.observeView(view);
-                drawFlatFill(canvas, shape, cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL));
+                drawFlatFill(canvas, shape, cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL),
+                        SurfaceOptions.isGlass(follow.cardMode()));
             }
             return true;
         }
@@ -1220,7 +1350,8 @@ final class CardAppearance {
             drawFlatFill(canvas, roundedPath(topDp * density, bottomDp * density),
                     (follow.cardMode() == SurfaceOptions.COLOR || !follow.pageWallpaperReady())
                             ? cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL)
-                            : view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL);
+                            : view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL,
+                    SurfaceOptions.isGlass(follow.cardMode()));
             return true;
         }
 
@@ -1242,20 +1373,23 @@ final class CardAppearance {
             Path shape = roundedPath(Math.max(0f, topDp * density), Math.max(0f, bottomDp * density));
             follow.observeView(view);
             int fillColor = cardFillColor(view, follow, glassFill, glassPressedFill);
-            if (frosted && follow.cardMode() == SurfaceOptions.GLASS) {
+            if (frosted && SurfaceOptions.isGlass(follow.cardMode())) {
                 drawFrostedCard(view, canvas, follow, BOUNDS, shape, fillColor, 150);
                 return true;
             }
-            drawFlatFill(canvas, shape, fillColor);
+            drawFlatFill(canvas, shape, fillColor, SurfaceOptions.isGlass(follow.cardMode()));
             return true;
         }
 
-        private static void drawFlatFill(Canvas canvas, Path shape, int fillColor) {
+        private static void drawFlatFill(Canvas canvas, Path shape, int fillColor, boolean glassGrain) {
             FILL.setColor(fillColor);
             int save = canvas.save();
             try {
                 canvas.clipPath(shape);
                 canvas.drawRect(BOUNDS, FILL);
+                if (glassGrain) {
+                    LiquidGlass.drawGlassGrain(canvas, BOUNDS, null, 255);
+                }
             } finally {
                 canvas.restoreToCount(save);
             }
@@ -1287,6 +1421,7 @@ final class CardAppearance {
                 follow.drawFrostedCardBackdrop(canvas, bounds, view, backdropOpacity);
                 FILL.setColor(fillColor);
                 canvas.drawRect(bounds, FILL);
+                LiquidGlass.drawGlassGrain(canvas, bounds, null, 255);
                 FROSTED_RIM.setStyle(Paint.Style.STROKE);
                 FROSTED_RIM.setStrokeWidth(view.getResources().getDisplayMetrics().density);
                 FROSTED_RIM.setColor(0x35FFFFFF);
@@ -1315,13 +1450,101 @@ final class CardAppearance {
             return view.isPressed() ? glassPressedFill : glassFill;
         }
 
+        private static float highlightFraction(View view, CardListHandles handles) {
+            if (!handles.hasCardBackgroundColorField()) {
+                return 0f;
+            }
+            int current = handles.cardBackgroundColor(view);
+            if (current == 0) {
+                return 0f;
+            }
+            Context context = view.getContext();
+            if (context == null) {
+                return 0f;
+            }
+            String pkg = context.getPackageName();
+            int[] attrs = COUI_CARD_ATTRS.computeIfAbsent(pkg != null ? pkg : "", p -> {
+                Resources res = context.getResources();
+                return new int[] {
+                        res.getIdentifier("couiColorCardBackground", "attr", p),
+                        res.getIdentifier("couiColorCardPressed", "attr", p)
+                };
+            });
+            int normal = resolveThemeColor(context, attrs[0]);
+            if (normal == 0 || current == normal) {
+                return 0f;
+            }
+            int pressed = resolveThemeColor(context, attrs[1]);
+            if (pressed == 0 || pressed == normal) {
+                return 0f;
+            }
+            int da = Color.alpha(pressed) - Color.alpha(normal);
+            int dr = Color.red(pressed) - Color.red(normal);
+            int dg = Color.green(pressed) - Color.green(normal);
+            int db = Color.blue(pressed) - Color.blue(normal);
+            long denom = (long) da * da + (long) dr * dr + (long) dg * dg + (long) db * db;
+            if (denom <= 0L) {
+                return 0f;
+            }
+            int ca = Color.alpha(current) - Color.alpha(normal);
+            int cr = Color.red(current) - Color.red(normal);
+            int cg = Color.green(current) - Color.green(normal);
+            int cb = Color.blue(current) - Color.blue(normal);
+            long dot = (long) ca * da + (long) cr * dr + (long) cg * dg + (long) cb * db;
+            if (dot <= 0L) {
+                return 0f;
+            }
+            return Math.min(1f, (float) dot / (float) denom);
+        }
+
+        private static int resolveThemeColor(Context context, int attrId) {
+            if (attrId == 0) {
+                return 0;
+            }
+            TypedValue tv = THEME_COLOR_VALUE;
+            if (!context.getTheme().resolveAttribute(attrId, tv, true)) {
+                return 0;
+            }
+            if (tv.type >= TypedValue.TYPE_FIRST_COLOR_INT && tv.type <= TypedValue.TYPE_LAST_COLOR_INT) {
+                return tv.data;
+            }
+            if (tv.resourceId != 0) {
+                try {
+                    return context.getColor(tv.resourceId);
+                } catch (Resources.NotFoundException ignored) {
+                }
+            }
+            return 0;
+        }
+
+        private static int applyHighlight(int baseFill, float highlight, boolean solidMode) {
+            if (!solidMode) {
+                int baseAlpha = Color.alpha(baseFill);
+                int targetAlpha = Math.max(baseAlpha, 0x66);
+                int alpha = baseAlpha + Math.round((targetAlpha - baseAlpha) * highlight);
+                return (alpha << 24) | (baseFill & 0x00FFFFFF);
+            }
+            int a = Color.alpha(baseFill);
+            int r = Color.red(baseFill);
+            int g = Color.green(baseFill);
+            int b = Color.blue(baseFill);
+            int lum = (r * 299 + g * 587 + b * 114) / 1000;
+            int overlayRgb = lum < 140 ? 255 : 0;
+            float weight = (lum < 140 ? 0.30f : 0.20f) * highlight;
+            int outR = Math.round(r + (overlayRgb - r) * weight);
+            int outG = Math.round(g + (overlayRgb - g) * weight);
+            int outB = Math.round(b + (overlayRgb - b) * weight);
+            return Color.argb(a, outR, outG, outB);
+        }
+
         private static CardListHandles resolve(View view) {
             return HANDLES.computeIfAbsent(view.getClass(), cls -> new CardListHandles(
                     optionalMethod(cls, "getLayoutPath"),
                     optionalMethod(cls, "getMarginHorizontal"),
                     optionalMethod(cls, "getRadius"),
                     optionalBooleanField(cls, "mTopRounded"),
-                    optionalBooleanField(cls, "mBottomRounded")));
+                    optionalBooleanField(cls, "mBottomRounded"),
+                    optionalIntField(cls, "mCardBackgroundColor")));
         }
 
         private static Method optionalMethod(Class<?> owner, String name) {
@@ -1352,14 +1575,43 @@ final class CardAppearance {
             return null;
         }
 
+        private static Field optionalIntField(Class<?> owner, String name) {
+            for (Class<?> type = owner; type != null && type != ViewGroup.class && type != View.class;
+                    type = type.getSuperclass()) {
+                try {
+                    Field candidate = field(type, name);
+                    if (candidate.getType() == int.class || candidate.getType() == Integer.class) {
+                        return candidate;
+                    }
+                } catch (NoSuchFieldException ignored) {
+                }
+            }
+            return null;
+        }
+
         private record CardListHandles(Method getLayoutPath, Method getMarginHorizontal, Method getRadius,
-                Field topRoundedField, Field bottomRoundedField) {
+                Field topRoundedField, Field bottomRoundedField, Field cardBackgroundColorField) {
             boolean hasTopRoundedField() {
                 return topRoundedField != null;
             }
 
             boolean hasBottomRoundedField() {
                 return bottomRoundedField != null;
+            }
+
+            boolean hasCardBackgroundColorField() {
+                return cardBackgroundColorField != null;
+            }
+
+            int cardBackgroundColor(View view) {
+                if (cardBackgroundColorField == null) {
+                    return 0;
+                }
+                try {
+                    return cardBackgroundColorField.get(view) instanceof Integer value ? value : 0;
+                } catch (IllegalAccessException | RuntimeException ignored) {
+                    return 0;
+                }
             }
 
             boolean topRounded(View view) {
@@ -1423,7 +1675,7 @@ final class CardAppearance {
 
         @Override
         public void draw(Canvas canvas) {
-            if (wallpaper.cardMode() != SurfaceOptions.GLASS) {
+            if (!SurfaceOptions.isGlass(wallpaper.cardMode())) {
                 super.draw(canvas);
             }
         }

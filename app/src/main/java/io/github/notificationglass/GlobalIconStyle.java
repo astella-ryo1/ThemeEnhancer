@@ -483,7 +483,17 @@ final class GlobalIconStyle {
                 ? ThemePreferences.readThirdPartyIconScale(ctx)
                 : ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT;
         int scalePct = Math.round(scale * 100f);
-        return "v12|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct;
+        MaterialParams mp = style == ThemePreferences.ICON_STYLE_GRADIENT
+                ? MaterialParams.refresh(ctx)
+                : MaterialParams.STANDARD;
+        int gOrnament = style == ThemePreferences.ICON_STYLE_GRADIENT
+                ? mp.gradientOrnament() : MaterialParams.DEFAULT_GRADIENT_ORNAMENT;
+        int gContrast = style == ThemePreferences.ICON_STYLE_GRADIENT
+                ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
+        int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
+                ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
+        return "v14|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
+                + "|" + gOrnament + "|" + gContrast + "|" + gSaturation;
     }
 
     private static File signatureFile(Context ctx) {
@@ -573,6 +583,7 @@ final class GlobalIconStyle {
         observe(resolver, ThemePreferences.moduleUri(), observer);
         observe(resolver, ThemePreferences.scopesUri(), observer);
         observe(resolver, ThemePreferences.qsThemeUri(), observer);
+        observe(resolver, MaterialParams.uri(), observer);
         XposedBridge.log("NotificationGlass: GlobalIconStyle observers registered for "
                 + targetCtx.getPackageName() + (isMainLauncher ? " (launcher)" : " (process)"));
     }
@@ -1269,14 +1280,25 @@ final class GlobalIconStyle {
                 return;
             }
             int accent = resolveTileAccent(ctx);
-            if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent < 0) {
-                return;
-            }
+            MaterialParams mp = style == ThemePreferences.ICON_STYLE_GRADIENT
+                    ? MaterialParams.refresh(ctx)
+                    : MaterialParams.STANDARD;
+            int gOrnament = style == ThemePreferences.ICON_STYLE_GRADIENT
+                    ? mp.gradientOrnament() : MaterialParams.DEFAULT_GRADIENT_ORNAMENT;
+            int gContrast = style == ThemePreferences.ICON_STYLE_GRADIENT
+                    ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
+            int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
+                    ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
             int ornament = style == ThemePreferences.ICON_STYLE_GRADIENT
                     ? LockWallpaper.resolveControlCenterOrnament(ctx)
                     : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
-            String cacheKey = style + "|" + accent + "|" + ornament + "|"
-                    + (isLauncherZip ? "L:" : "I:") + fileName;
+            if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent < 0
+                    && ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE
+                    && gOrnament >= 100 && gContrast == 100 && gSaturation == 100) {
+                return;
+            }
+            String cacheKey = style + "|" + accent + "|" + ornament + "|" + gOrnament + "|" + gContrast
+                    + "|" + gSaturation + "|" + (isLauncherZip ? "L:" : "I:") + fileName;
             byte[] cached = CACHE.get(cacheKey);
             if (cached != null) {
                 closeQuietly(in);
@@ -1316,23 +1338,26 @@ final class GlobalIconStyle {
                             baseBackdropLoadAttempted = true;
                         }
                     }
-                } else if (isAppIcon) {
+                } else if (isAppIcon || isBackdrop) {
                     ensureBaseBackdropLoaded();
                 }
 
                 if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
-                    if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                    if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE || gOrnament < 100) {
                         if (isBackdrop || isFancyBg) {
-                            ThemeGradientOrnaments.replaceOnPureSurface(
-                                    pixels, w, h, ornament, "clock_day_bg.png".equals(fileName));
+                            ThemeGradientOrnaments.applyOrnamentStrengthOnPureSurface(
+                                    pixels, w, h, ornament, gOrnament, "clock_day_bg.png".equals(fileName));
                         } else if (isAppIcon) {
                             ThemeGradientOrnaments.BaseBackdropPlan plan = ensureBaseBackdropPlan();
                             if (plan != null) {
-                                ThemeGradientOrnaments.replaceOnAppIcon(pixels, w, h, plan, ornament);
+                                ThemeGradientOrnaments.applyOrnamentStrengthOnAppIcon(
+                                        pixels, w, h, plan, ornament, gOrnament);
                             }
                         }
                     }
-                    applyTileTint(pixels, w, h, accent, isAppIcon);
+                    if (accent >= 0 || gContrast != 100) {
+                        applyTileTint(pixels, w, h, accent, isAppIcon, mp);
+                    }
                 } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
                     applyLiquidGlass(pixels, w, h, isAppIcon);
                     if (isAppIcon && accent >= 0) {
@@ -1803,14 +1828,26 @@ final class GlobalIconStyle {
     // original two-tone blend to match Control Center tiles while preserving original gradient
     // direction, gloss, snowflakes, lightness, and alpha verbatim.
     private static void applyTileTint(int[] pixels, int w, int h, int accent, boolean isAppIcon) {
+        applyTileTint(pixels, w, h, accent, isAppIcon, MaterialParams.current());
+    }
+
+    private static void applyTileTint(
+            int[] pixels, int w, int h, int accent, boolean isAppIcon, MaterialParams mp) {
         int[] base = (isAppIcon && baseBackdropPixels != null && baseBackdropWidth == w && baseBackdropHeight == h)
                 ? baseBackdropPixels : null;
-        float[] accHsl = new float[3];
-        rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
-        boolean ultraPale = ThemeColors.isUltraPalePastel(accent);
-        float accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
-        float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
-        float baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+        boolean recolor = accent >= 0;
+        boolean adjustContrast = mp != null && mp.hasGradientColorAdjust();
+        boolean ultraPale = false;
+        float accH = 0f;
+        float baseSatScale = 1f;
+        if (recolor) {
+            float[] accHsl = new float[3];
+            rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
+            ultraPale = ThemeColors.isUltraPalePastel(accent);
+            accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
+            float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
+            baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+        }
 
         float[] hsl = new float[3];
         for (int y = 0; y < h; y++) {
@@ -1857,16 +1894,23 @@ final class GlobalIconStyle {
                 if (origS < 0.06f) {
                     continue;
                 }
-                float highlightKeep = origL > 0.88f
-                        ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
-                        : 1f;
-                float newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
-                float newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
-                int recolored = hslToArgb(a, newH, newS, origL);
-                float adjL = ThemeColors.computeTileLightness(r, g, b, recolored, origL, ultraPale);
-                if (adjL != origL) {
-                    recolored = hslToArgb(a, newH, newS, adjL);
+                float newH = origH;
+                float newS = origS;
+                float adjL = origL;
+                if (recolor) {
+                    float highlightKeep = origL > 0.88f
+                            ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
+                            : 1f;
+                    newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
+                    newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
+                    int tinted = hslToArgb(a, newH, newS, origL);
+                    adjL = ThemeColors.computeTileLightness(r, g, b, tinted, origL, ultraPale);
                 }
+                if (adjustContrast) {
+                    newS = mp.adjustGradientSaturation(newS);
+                    adjL = mp.adjustGradientLightness(adjL);
+                }
+                int recolored = hslToArgb(a, newH, newS, adjL);
                 if (mask >= 0.999f) {
                     pixels[idx] = recolored;
                 } else {
@@ -2048,7 +2092,10 @@ final class GlobalIconStyle {
     private static void applyLiquidGlass(int[] pixels, int w, int h, boolean isAppIcon) {
         int[] base = (isAppIcon && baseBackdropPixels != null && baseBackdropWidth == w && baseBackdropHeight == h)
                 ? baseBackdropPixels : null;
-        int rimRadius = Math.max(3, Math.round(Math.min(w, h) * 0.026f));
+        int refDim = (baseBackdropWidth > 0 && baseBackdropHeight > 0)
+                ? Math.min(baseBackdropWidth, baseBackdropHeight)
+                : 240;
+        int rimRadius = Math.max(3, Math.round(Math.min(Math.min(w, h), refDim) * 0.026f));
         byte[] solid = new byte[w * h];
         for (int i = 0; i < pixels.length; i++) {
             solid[i] = ((pixels[i] >>> 24) & 0xff) > 24 ? (byte) 1 : (byte) 0;

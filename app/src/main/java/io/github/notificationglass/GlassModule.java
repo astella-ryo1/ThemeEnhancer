@@ -101,6 +101,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             return;
         }
         try {
+            if (!ControlActivity.SYSTEM_UI.equals(param.packageName)
+                    && SystemUiCrashGuard.shouldTripHost(param)) {
+                return;
+            }
             ScreenCaptureUnlock.install(param.packageName, param.classLoader);
             DesktopWallpaperServerHook.install(param.packageName, param.classLoader);
             GlobalIconStyle.install(param.packageName);
@@ -295,7 +299,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     () -> activeStyle == Style.GLASS && canUseGlass(context));
             panelTint = new PanelTint(loader,
                     () -> (activeStyle == Style.GLASS
-                            || ((activeStyle == Style.COLOR || activeStyle == Style.LIQUID_GLASS) && !themeInGlass))
+                            || ((activeStyle == Style.COLOR || activeStyle == Style.LIQUID_GLASS
+                                    || activeStyle == Style.FLAT_GLASS) && !themeInGlass))
                             && canUseGlass(context),
                     () -> activeStyle == Style.COLOR && themeInGlass && isDarkTheme(context));
             outline = new NotificationOutline(loader, this::currentShadeStyle,
@@ -368,6 +373,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 installOptional(installed, lockCharging::install);
                 installOptional(installed, outline::installLockOverlay);
                 installOptional(installed, shutdownAppearance::install);
+                installOptional(installed, this::installDynamicLightPanelHooks);
                 addHook(installed, applicationCreate, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
@@ -414,6 +420,33 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     hook.unhook();
                 }
                 XposedBridge.log(error);
+            }
+        }
+
+        private void installDynamicLightPanelHooks(ClassLoader loader, List<XC_MethodHook.Unhook> hooks) {
+            String[][] targets = {
+                    {"com.oplus.systemui.qs.OplusQSImpl", "setQsVisible"},
+                    {"com.android.systemui.qs.deprecated.QSImpl", "setExpanded"}
+            };
+            for (String[] target : targets) {
+                try {
+                    Class<?> owner = load(loader, target[0]);
+                    Method method = exact(owner, target[1], boolean.class);
+                    addHook(hooks, method, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (param.hasThrowable()) {
+                                return;
+                            }
+                            if (Boolean.FALSE.equals(param.args[0])) {
+                                GlassDynamicLight.onPanelCollapsed();
+                            } else if (Boolean.TRUE.equals(param.args[0])) {
+                                GlassDynamicLight.onPanelExpanded();
+                            }
+                        }
+                    });
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                }
             }
         }
 
@@ -487,6 +520,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 qsCornerRadiusDp = ThemePreferences.readQsCornerRadius(app);
                 volume.initialize(app.getResources());
                 initializeWallpaper(app);
+                GlassDynamicLight.setModulePaused(!systemUiModificationsEnabled());
+                GlassDynamicLight.onMaterialParamsChanged(app, MaterialParams.current());
                 darkTheme = Boolean.TRUE.equals(ThemePreferences.read(app));
                 fingerprintThemeEnabled = ThemePreferences.readFingerprintTheme(app);
                 fingerprintThemeStyleEnabled = ThemePreferences.readFingerprintThemeStyle(app);
@@ -517,6 +552,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 lockGlass.setOnStateChanged(() -> {
                     lockPageBgSync.syncCustomPageViews();
                     lockCharging.onSleepStateChanged();
+                    GlassDynamicLight.setDozing(lockGlass.isDozing());
                 });
                 lockPageBgSync.setOnSleepStateChanged(lockCharging::onSleepStateChanged);
                 lockPageBgSync.setOnDisplayWallpaperChanged(lockBouncer::refresh);
@@ -598,6 +634,24 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                 }, new IntentFilter(ControlActivity.CONTROL), ControlActivity.PERMISSION, null,
                         Context.RECEIVER_EXPORTED);
+                try {
+                    IntentFilter screenFilter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+                    screenFilter.addAction(Intent.ACTION_SCREEN_ON);
+                    app.registerReceiver(new BroadcastReceiver() {
+                        @Override
+                        public void onReceive(Context receiverContext, Intent intent) {
+                            if (intent == null) {
+                                return;
+                            }
+                            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                                GlassDynamicLight.setScreenOff(true);
+                            } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction())) {
+                                GlassDynamicLight.setScreenOff(false);
+                            }
+                        }
+                    }, screenFilter, Context.RECEIVER_NOT_EXPORTED);
+                } catch (RuntimeException ignored) {
+                }
                 applyWhenShadeReady();
             } catch (RuntimeException error) {
                 context = null;
@@ -1330,7 +1384,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             boolean materialSaved = !intent.hasExtra(ControlActivity.MATERIAL_PARAMS)
                     || MaterialParams.write(context, intent.getStringExtra(ControlActivity.MATERIAL_PARAMS));
             if (intent.hasExtra(ControlActivity.MATERIAL_PARAMS) && materialSaved) {
-                MaterialParams.refresh(context);
+                MaterialParams updatedMaterial = MaterialParams.refresh(context);
+                GlassDynamicLight.onMaterialParamsChanged(context, updatedMaterial);
+                backgrounds.invalidateMaterialCaches();
                 if (lockWallpaper != null) {
                     lockWallpaper.refresh();
                 }
@@ -1598,6 +1654,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private String applyModuleState() {
             awaitingShade = false;
             boolean enabled = systemUiModificationsEnabled();
+            GlassDynamicLight.setModulePaused(!enabled);
             backgrounds.setModuleEnabled(enabled);
             if (lockWallpaper != null) {
                 lockWallpaper.refresh();
@@ -2070,7 +2127,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 boolean night = Boolean.TRUE.equals(inputs[2]);
                 String suffix = night ? "_DARK" : "_LIGHT";
                 String expected = (requested == Style.GLASS ? "SHADE" : "NO_BLUR") + suffix;
-                boolean customSurface = requested == Style.COLOR || requested == Style.LIQUID_GLASS;
+                boolean customSurface = requested == Style.COLOR || requested == Style.LIQUID_GLASS
+                        || requested == Style.FLAT_GLASS;
                 boolean matchingBlur = expected.equals(blurValue.name())
                         || (requested != Style.GLASS && (night || customSurface && !isSupportedTheme(context))
                             && ("SHADE" + suffix).equals(blurValue.name()));
@@ -2101,7 +2159,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private boolean canApplyStyle(Style style, Context candidate) {
             return switch (style) {
                 case GLASS -> canUseGlass(candidate);
-                case COLOR, LIQUID_GLASS -> candidate != null && systemUiModificationsEnabled();
+                case COLOR, LIQUID_GLASS, FLAT_GLASS -> candidate != null && systemUiModificationsEnabled();
                 case OFF -> false;
             };
         }
@@ -2171,7 +2229,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private static boolean isProgrammaticStyle(Style style) {
-            return style == Style.COLOR || style == Style.LIQUID_GLASS;
+            return style == Style.COLOR || style == Style.LIQUID_GLASS || style == Style.FLAT_GLASS;
         }
 
         private static int invalidScopeMask(Context app) {
@@ -2263,7 +2321,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private boolean isSupportedShade(Object[] args, Style style) {
             return args != null && Integer.valueOf(SHADE).equals(args[1])
                     && (Boolean.FALSE.equals(args[2]) || darkTheme
-                        || style == Style.GLASS || style == Style.COLOR || style == Style.LIQUID_GLASS);
+                        || style == Style.GLASS || style == Style.COLOR
+                        || style == Style.LIQUID_GLASS || style == Style.FLAT_GLASS);
         }
 
         private static MaterialInputs matchingInputs(Object[] blur, Object[] color) {

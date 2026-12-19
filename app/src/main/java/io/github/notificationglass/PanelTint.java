@@ -137,17 +137,24 @@ final class PanelTint {
     private boolean wantsBackdropBlur() {
         Supplier<LockWallpaper> supplier = lockWallpaper;
         LockWallpaper follow = supplier == null ? null : supplier.get();
-        if (follow == null || !follow.enabled()) {
+        if (follow == null || !follow.enabled() || !follow.pageWallpaperReady()) {
             return false;
         }
         SurfaceOptions.BackgroundParams params = follow.params();
         return params.transparency() > 0 && params.backdropBlur() > 0;
     }
 
+    private void rememberOwner(Object scrim) {
+        if (scrim != null && current.get() != scrim) {
+            current = new WeakReference<>(scrim);
+        }
+    }
+
     void install(List<XC_MethodHook.Unhook> hooks) {
         GlassModule.addHook(hooks, panelColor, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                rememberOwner(param.thisObject);
                 boolean dark = darkOutline.getAsBoolean();
                 boolean light = isThemeBlue(param);
                 if (param.hasThrowable() || (!dark && !light) || !isUnlocked(param.thisObject)) {
@@ -159,6 +166,18 @@ final class PanelTint {
                     // The packaged shade resource uses opaque black for the platform mix path.
                     param.setResult(Color.BLACK);
                 }
+            }
+        });
+        GlassModule.addHook(hooks, updateMix, new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                rememberOwner(param.thisObject);
+            }
+        });
+        GlassModule.addHook(hooks, refreshBehind, new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                rememberOwner(param.thisObject);
             }
         });
         GlassModule.addHook(hooks, behindTint, new XC_MethodHook() {
@@ -195,9 +214,7 @@ final class PanelTint {
             @Override
             protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
                 Object scrim = param.thisObject;
-                if (current.get() != scrim) {
-                    current = new WeakReference<>(scrim);
-                }
+                rememberOwner(scrim);
                 if (param.hasThrowable() || !isUnlocked(scrim)) {
                     return;
                 }

@@ -221,7 +221,7 @@ final class NotificationOutline {
                 }
                 Style current = shade ? style.get() : bannerStyle.get();
                 Canvas canvas = (Canvas) param.args[0];
-                if (current == Style.LIQUID_GLASS) {
+                if (current == Style.LIQUID_GLASS || current == Style.FLAT_GLASS) {
                     param.setResult(null);
                     return;
                 }
@@ -253,7 +253,8 @@ final class NotificationOutline {
                 Canvas canvas = (Canvas) param.args[0];
                 if (layout == null) {
                     Style current = style.get();
-                    if ((current == Style.GLASS || current == Style.LIQUID_GLASS)
+                    if ((current == Style.GLASS || current == Style.LIQUID_GLASS
+                            || current == Style.FLAT_GLASS)
                             && !lockGlass.isLockedIncludingDoze() && isShadeCardBackground(view)) {
                         drawShadeGlass(view, canvas, current, false);
                     }
@@ -263,7 +264,7 @@ final class NotificationOutline {
                 if (current == Style.COLOR || current == Style.OFF && bannerArt.getAsInt() < 0) {
                     return;
                 }
-                if (current == Style.LIQUID_GLASS) {
+                if (current == Style.LIQUID_GLASS || current == Style.FLAT_GLASS) {
                     drawShadeGlass(view, canvas, current, true);
                 }
                 if (bannerArt.getAsInt() >= 0) {
@@ -474,7 +475,7 @@ final class NotificationOutline {
         shadeGlassPath.rewind();
         if (radii.get(view) instanceof float[] nativeRadii && validCornerRadii(nativeRadii)) {
             shadeGlassPath.addRoundRect(shadeGlassArea, nativeRadii, Path.Direction.CW);
-            if (current == Style.LIQUID_GLASS) {
+            if (current == Style.LIQUID_GLASS || current == Style.FLAT_GLASS) {
                 glassCorners[0] = nativeRadii[0];
                 glassCorners[1] = nativeRadii[2];
                 glassCorners[2] = nativeRadii[4];
@@ -579,6 +580,22 @@ final class NotificationOutline {
                     LiquidGlass.drawSpecularOverlay(canvas, view, shadeGlassBounds, glassCorners, shadeGlassPath,
                             true, !refracted, alpha, 0x46101826);
                 }
+            } else if (current == Style.FLAT_GLASS) {
+                releaseBannerRim(view);
+                if (!banner && !hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                    liveBlur.drawHardwareBlur(view, canvas, shadeGlassBounds,
+                            glassCorners, 16, night, alpha);
+                } else {
+                    liveBlur.removeBlur(view);
+                    if (hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                        follow.observeView(view);
+                        LiquidGlass.drawFlatGlassBackdrop(canvas, view, shadeGlassBounds, shadeGlassPath,
+                                follow.shadeGlassOpacity(alpha),
+                                (recording, padded) -> follow.drawPageLensBackdrop(recording, padded,
+                                        view, night, 255, true));
+                    }
+                }
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, shadeGlassBounds, shadeGlassPath, alpha, false);
             } else {
                 if (hasBackdrop && current != Style.COLOR) {
                     LiquidGlass.trackPosition(view);
@@ -635,7 +652,8 @@ final class NotificationOutline {
                     shadePaint.setAlpha(shadePaint.getAlpha() * alpha / 255);
                     canvas.drawPath(shadeGlassPath, shadePaint);
                 }
-                if (ongoingSnow != null && ongoingAlpha > 0) {
+                int ongoingOrnamentAlpha = mp.scaleGradientOrnamentAlpha(ongoingAlpha);
+                if (ongoingSnow != null && ongoingOrnamentAlpha > 0) {
                     int bw = ongoingSnow.getWidth();
                     int bh = ongoingSnow.getHeight();
                     int cardW = shadeGlassBounds.width();
@@ -647,7 +665,7 @@ final class NotificationOutline {
                         int dstW = Math.round(halfBw * uniformScale);
                         int dstH = Math.round(bh * uniformScale);
                         if (dstW > 0 && dstH > 0) {
-                            ongoingBitmapPaint.setAlpha(ongoingAlpha);
+                            ongoingBitmapPaint.setAlpha(ongoingOrnamentAlpha);
                             // Left half anchored bottom-left at strict 1:1 aspect ratio.
                             ongoingSrc.set(0, 0, halfBw, bh);
                             ongoingDst.set(shadeGlassBounds.left, shadeGlassBounds.bottom - dstH,
@@ -661,10 +679,14 @@ final class NotificationOutline {
                         }
                     }
                 }
-                if (rim != 0) {
+                boolean ongoingGradientActive = (ongoingGrad != null && ongoingAlpha > 0) || gradient != null;
+                int effectiveRim = ongoingGradientActive
+                        ? (mp.scaleGradientGlowAlpha(0x38) << 24) | 0x00ffffff
+                        : rim;
+                if (effectiveRim != 0 && Color.alpha(effectiveRim) > 0) {
                     shadePaint.setStyle(Paint.Style.STROKE);
                     shadePaint.setStrokeWidth(2f * density * (current == Style.COLOR ? 1f : .8f));
-                    shadePaint.setColor(rim);
+                    shadePaint.setColor(effectiveRim);
                     shadePaint.setAlpha(shadePaint.getAlpha() * alpha / 255);
                     canvas.drawPath(shadeGlassPath, shadePaint);
                 }

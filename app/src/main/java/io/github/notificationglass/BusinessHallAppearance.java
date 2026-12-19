@@ -45,6 +45,7 @@ final class BusinessHallAppearance {
                     private final WeakHashMap<WebView, State> states = new WeakHashMap<>();
                     private final WeakHashMap<WebView, Drawable> backgrounds = new WeakHashMap<>();
                     private final WeakHashMap<WebView, String> reported = new WeakHashMap<>();
+                    private final WeakHashMap<WebView, Integer> lastOffYs = new WeakHashMap<>();
                     private String script;
 
                     @Override
@@ -61,12 +62,47 @@ final class BusinessHallAppearance {
                         int cards = host == null ? SurfaceOptions.DEFAULT : follow.cardMode();
                         int background = host == null ? SurfaceOptions.DEFAULT : follow.backgroundMode();
                         int accent = follow.surfaceColor();
+                        MaterialParams mp = MaterialParams.current();
+                        int glassBlur = mp.glassBlur();
+                        int glassSpecular = mp.glassSpecular();
+                        int glassTint = mp.glassTint();
+                        int glassGrain = mp.glassGrain();
+                        int transparency = follow.params().transparency();
                         long now = SystemClock.uptimeMillis();
                         if (page == null || before == null && cards == SurfaceOptions.DEFAULT
                                 && background == SurfaceOptions.DEFAULT) return;
+                        boolean useNativeBackground = host != null && follow.pageWallpaperReady();
+                        String wpUri = useNativeBackground && SurfaceOptions.isGlass(cards) && glassBlur > 0
+                                ? follow.webViewBlurredWallpaperDataUri(web, false, glassBlur) : "";
+                        float[] geo = useNativeBackground
+                                ? LockWallpaper.webViewBackdropGeometry(web)
+                                : new float[]{0f, 0f, 0f, 0f};
+                        int wpHash = wpUri.hashCode();
+                        int wpOffYInt = Math.round(geo[1]);
                         if (before != null && page.equals(before.page()) && cards == before.cards()
                                 && background == before.background() && accent == before.accent()
-                                && now - before.at() < 1000) return;
+                                && glassBlur == before.glassBlur() && glassSpecular == before.glassSpecular()
+                                && glassTint == before.glassTint() && glassGrain == before.glassGrain()
+                                && transparency == before.transparency()
+                                && wpHash == before.wpHash()) {
+                            Integer prevY = lastOffYs.get(web);
+                            if (prevY == null || prevY != wpOffYInt) {
+                                lastOffYs.put(web, wpOffYInt);
+                                if (!wpUri.isEmpty()) {
+                                    int newY = wpOffYInt;
+                                    web.post(() -> {
+                                        if (web.isShown() && web.isAttachedToWindow()) {
+                                            web.evaluateJavascript(
+                                                    "document.documentElement.style.setProperty('--ng-wy','"
+                                                            + newY + "px')",
+                                                    null);
+                                        }
+                                    });
+                                }
+                            }
+                            if (now - before.at() < 1000) return;
+                        }
+                        lastOffYs.put(web, wpOffYInt);
 
                         if (script == null) {
                             try (InputStream asset = web.getContext().createPackageContext("io.github.themeenhancer", 0)
@@ -79,16 +115,20 @@ final class BusinessHallAppearance {
                         }
                         if (script.isEmpty()) return;
 
-                        boolean useNativeBackground = host != null && follow.pageWallpaperReady();
                         if (useNativeBackground) {
                             Drawable original = host.getBackground();
                             Drawable wrapped = follow.wrap(original, false, () -> false);
                             if (original != wrapped) host.setBackground(wrapped);
                         }
-                        State request = new State(page, cards, background, accent, now);
+                        State request = new State(page, cards, background, accent, glassBlur, glassSpecular,
+                                glassTint, glassGrain, transparency, wpHash, wpOffYInt, now);
                         states.put(web, request);
                         int pageBackground = useNativeBackground ? background : SurfaceOptions.DEFAULT;
-                        String command = script + "(" + cards + "," + pageBackground + "," + accent + ")";
+                        String command = script + "(" + cards + "," + pageBackground + "," + accent + ","
+                                + glassBlur + "," + glassSpecular + "," + glassTint + "," + glassGrain + ","
+                                + transparency + "," + org.json.JSONObject.quote(wpUri) + ","
+                                + Math.round(geo[0]) + "," + wpOffYInt + ","
+                                + Math.round(geo[2]) + "," + Math.round(geo[3]) + ")";
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                     || !page.equals(web.getUrl()) || pageHost(web) != host) return;
@@ -278,7 +318,9 @@ final class BusinessHallAppearance {
         return null;
     }
 
-    private record State(String page, int cards, int background, int accent, long at) {}
+    private record State(String page, int cards, int background, int accent,
+            int glassBlur, int glassSpecular, int glassTint, int glassGrain, int transparency,
+            int wpHash, int wpOffY, long at) {}
 
     private static final class HeaderBackdrop extends View implements ViewTreeObserver.OnPreDrawListener {
         private final View host;

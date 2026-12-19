@@ -181,6 +181,13 @@ public final class ControlActivity extends Activity {
     private static final int MATERIAL_PARAMS_PAGE = 9;
     private static final int SYSTEM_LOCK_STYLES_PAGE = 10;
     private static final int ICON_PAGE = 11;
+    private static final int MATERIAL_GLASS_PAGE = 12;
+    private static final int MATERIAL_SOLID_PAGE = 13;
+    private static final int MATERIAL_GRADIENT_PAGE = 14;
+    private static final int MATERIAL_PREVIEW_ALL = 0;
+    private static final int MATERIAL_PREVIEW_GLASS = 1;
+    private static final int MATERIAL_PREVIEW_SOLID = 2;
+    private static final int MATERIAL_PREVIEW_GRADIENT = 3;
     private static final int REQUEST_SAVE_LOG = 1001;
     private static final int REQUEST_EXPORT_CONFIG = 1002;
     private static final int REQUEST_IMPORT_CONFIG = 1003;
@@ -191,11 +198,24 @@ public final class ControlActivity extends Activity {
     private static final int CARD_SCOPES = PAGE_SCOPES
             & ~((1 << LockWallpaper.scopeIndex(SYSTEM_UI)) | (1 << LockWallpaper.scopeIndex("com.android.incallui")));
     private static final String[] PAGE_TITLES = {"主题增强测试", "功能", "更多", "通知与控制中心", "锁屏",
-            "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标"};
+            "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标",
+            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数"};
     private static final Style[] NOTIFICATION_STYLES = new Style[]{
-            Style.OFF, Style.GLASS, Style.COLOR, Style.LIQUID_GLASS};
-    private static final String[] VOLUME_STYLE_CHOICES = {"保持原样", "主题色渐变", "纯色", "液态玻璃", "液态玻璃(液体)"};
-    private static final String[] POWER_SLIDER_CHOICES = {"保持原样", "纯色", "液态玻璃"};
+            Style.OFF, Style.GLASS, Style.COLOR, Style.FLAT_GLASS, Style.LIQUID_GLASS};
+    private static final int[] VOLUME_STYLE_VALUES = {
+            ThemePreferences.VOLUME_STYLE_DEFAULT,
+            ThemePreferences.VOLUME_STYLE_GRADIENT,
+            ThemePreferences.VOLUME_STYLE_COLOR,
+            ThemePreferences.VOLUME_STYLE_FLAT_GLASS,
+            ThemePreferences.VOLUME_STYLE_GLASS,
+            ThemePreferences.VOLUME_STYLE_LIQUID_GLASS};
+    private static final String[] VOLUME_STYLE_CHOICES = {"保持原样", "主题色渐变", "纯色", "玻璃", "液态玻璃", "液态玻璃(液体)"};
+    private static final int[] POWER_SLIDER_VALUES = {
+            ThemePreferences.POWER_SLIDER_DEFAULT,
+            ThemePreferences.POWER_SLIDER_COLOR,
+            ThemePreferences.POWER_SLIDER_FLAT_GLASS,
+            ThemePreferences.POWER_SLIDER_GLASS};
+    private static final String[] POWER_SLIDER_CHOICES = {"保持原样", "纯色", "玻璃", "液态玻璃"};
     private static final String[] ICON_STYLE_CHOICES = {"保持原样", "主题色渐变", "玻璃"};
     private static final int[] THIRD_PARTY_RADIUS_VALUES = {0, 3, 7, 10, 13};
     private static final String[] THIRD_PARTY_RADIUS_CHOICES = {"默认 (54%)", "57%", "60%", "62%", "65%"};
@@ -209,7 +229,12 @@ public final class ControlActivity extends Activity {
     private static final int[] QS_CORNER_VALUES = {0, 12, 16, 20, 24, 32};
     private static final String[] QS_CORNER_CHOICES = {"保持原样", "小圆角（12dp）", "中圆角（16dp）",
             "大圆角（20dp）", "圆润（24dp）", "胶囊 / 圆形（32dp）"};
-    private static final String[] CARD_CHOICES = {"保持原样", "纯色", "液态玻璃"};
+    private static final int[] CARD_VALUES = {
+            SurfaceOptions.DEFAULT,
+            SurfaceOptions.COLOR,
+            SurfaceOptions.FLAT_GLASS,
+            SurfaceOptions.GLASS};
+    private static final String[] CARD_CHOICES = {"保持原样", "纯色", "玻璃", "液态玻璃"};
     private static final String[] BACKGROUND_CHOICES = {"保持原样", "纯色", "跟随锁屏主页", "选择预设", "自定义"};
     private static final String[] PALETTE_CHOICES = {"保持原样", "锁屏主页取色", "自定义颜色"};
     private static final String PREF_UI_THEME_MODE = "ui_theme_mode";
@@ -342,6 +367,7 @@ public final class ControlActivity extends Activity {
     private LinearLayout matDrawerCard;
     private View matGlassDrawerWrapper;
     private View matSolidDrawerWrapper;
+    private View matGradientDrawerWrapper;
     private View lockLogoRow;
     private View lockPhoneRow;
     private TextView lockArtworkOwnerHint;
@@ -425,21 +451,33 @@ public final class ControlActivity extends Activity {
     private ImageView shadeDrawerArrow;
     private MaterialParams materialParams = MaterialParams.STANDARD;
     private View materialPreviewCanvas;
+    private View materialGlassPreviewCanvas;
+    private View materialSolidPreviewCanvas;
+    private View materialGradientPreviewCanvas;
     private SeekBar glassRefractionSlider;
     private SeekBar glassDispersionSlider;
     private SeekBar glassBlurSlider;
     private SeekBar glassSpecularSlider;
     private SeekBar glassTintSlider;
+    private SeekBar glassGrainSlider;
+    private Switch glassGyroSwitch;
+    private SeekBar glassGyroSensitivitySlider;
+    private Switch glassDiurnalSwitch;
+    private boolean materialLightResumed;
     private SeekBar solidAlphaSlider;
     private SeekBar solidBrightnessSlider;
     private SeekBar solidSaturationSlider;
     private SeekBar solidBorderSlider;
+    private SeekBar gradientOrnamentSlider;
+    private SeekBar gradientGlowSlider;
+    private SeekBar gradientContrastSlider;
+    private SeekBar gradientSaturationSlider;
     private TextView glassDrawerValue;
+    private TextView liquidGlassDrawerValue;
     private TextView solidDrawerValue;
-    private View glassDrawerBody;
-    private View solidDrawerBody;
-    private ImageView glassDrawerArrow;
-    private ImageView solidDrawerArrow;
+    private TextView gradientDrawerValue;
+    private View liquidGlassDrawerBody;
+    private ImageView liquidGlassDrawerArrow;
     private TextView logStatusView;
     private TextView logContentView;
     private ScrollView logScrollView;
@@ -518,6 +556,7 @@ public final class ControlActivity extends Activity {
         appearance = RenderOptions.read(this);
         surfaces = SurfaceOptions.read(this, appearance);
         materialParams = MaterialParams.refresh(this);
+        GlassDynamicLight.setPaused(true);
 
         ui = new SettingsUi(this);
         applyUiThemeMode();
@@ -532,13 +571,16 @@ public final class ControlActivity extends Activity {
         LinearLayout iconPage = ui.body();
         LinearLayout paramsPage = ui.body();
         LinearLayout materialPage = ui.body();
+        LinearLayout materialGlassPage = ui.body();
+        LinearLayout materialSolidPage = ui.body();
+        LinearLayout materialGradientPage = ui.body();
 
         buildHomePage(home);
         buildNotificationsPage(notifications);
         buildLockPage(lock);
         appearanceControls(wallpaper, themePage, iconPage, module);
         backgroundParamsControls(paramsPage);
-        materialParamsControls(materialPage);
+        materialParamsControls(materialPage, materialGlassPage, materialSolidPage, materialGradientPage);
 
         rootContainer = new FrameLayout(this) {
             @Override public void onDescendantInvalidated(View child, View target) {
@@ -603,6 +645,11 @@ public final class ControlActivity extends Activity {
         ScrollView iconScroll = ui.scroll(iconPage);
         screens.add(iconScroll);
         pages.addView(iconScroll, new FrameLayout.LayoutParams(-1, -1));
+        for (LinearLayout subPage : List.of(materialGlassPage, materialSolidPage, materialGradientPage)) {
+            ScrollView subScroll = ui.scroll(subPage);
+            screens.add(subScroll);
+            pages.addView(subScroll, new FrameLayout.LayoutParams(-1, -1));
+        }
         buildFeatureSearchIndex();
 
         buildNavigationDock(pageHost);
@@ -811,7 +858,7 @@ public final class ControlActivity extends Activity {
         addFeatureEntry(card, ICON_PAGE, R.drawable.settings_icon_icon_pack, 0xfff59e0b,
                 "全局图标样式、第三方图标比例与缩放", true);
         addFeatureEntry(card, MATERIAL_PARAMS_PAGE, R.drawable.settings_icon_controls, 0xff6366f1,
-                "调节液态玻璃与纯色材质参数", true);
+                "调节液态玻璃、纯色与主题色渐变材质参数", true);
 
         featuresSearchResultsContainer = ui.column();
         featuresSearchResultsContainer.setVisibility(View.GONE);
@@ -824,7 +871,8 @@ public final class ControlActivity extends Activity {
 
     private void buildFeatureSearchIndex() {
         featureSearchIndex.clear();
-        int[] searchablePages = {3, 4, WALLPAPER_PAGE, THEME_PAGE, ICON_PAGE, BACKGROUND_PARAMS_PAGE, MATERIAL_PARAMS_PAGE, 2};
+        int[] searchablePages = {3, 4, WALLPAPER_PAGE, THEME_PAGE, ICON_PAGE, BACKGROUND_PARAMS_PAGE,
+                MATERIAL_PARAMS_PAGE, MATERIAL_GLASS_PAGE, MATERIAL_SOLID_PAGE, MATERIAL_GRADIENT_PAGE, 2};
         for (int pageIndex : searchablePages) {
             if (pageIndex < 0 || pageIndex >= screens.size()) {
                 continue;
@@ -1233,13 +1281,13 @@ public final class ControlActivity extends Activity {
         volumeStyleSelector = addSelectorRow(styleCard, "侧边音量条样式",
                 null, true,
                 anchor -> ui.showChoicePopup(anchor, VOLUME_STYLE_CHOICES,
-                        ThemePreferences.readVolumeStyle(this), null,
-                        index -> sendControl(controlIntent().putExtra(VOLUME_STYLE, index), "正在保存侧边音量条样式…")));
+                        choiceIndex(VOLUME_STYLE_VALUES, ThemePreferences.readVolumeStyle(this)), null,
+                        index -> sendControl(controlIntent().putExtra(VOLUME_STYLE, VOLUME_STYLE_VALUES[index]), "正在保存侧边音量条样式…")));
         powerSliderSelector = addSelectorRow(styleCard, "电源滑块样式",
                 null, true,
                 anchor -> ui.showChoicePopup(anchor, POWER_SLIDER_CHOICES,
-                        ThemePreferences.readPowerSliderStyle(this), null,
-                        index -> sendControl(controlIntent().putExtra(POWER_SLIDER_STYLE, index), "正在保存电源滑块样式…")));
+                        choiceIndex(POWER_SLIDER_VALUES, ThemePreferences.readPowerSliderStyle(this)), null,
+                        index -> sendControl(controlIntent().putExtra(POWER_SLIDER_STYLE, POWER_SLIDER_VALUES[index]), "正在保存电源滑块样式…")));
         controls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
         systemUiControls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
 
@@ -2131,6 +2179,7 @@ public final class ControlActivity extends Activity {
         navigation.setVisibility(screen >= 3 ? View.GONE : View.VISIBLE);
         invalidateDock();
         refreshTabVisuals();
+        syncMaterialLightPreviewState();
     }
 
     private void refreshTabVisuals() {
@@ -2829,6 +2878,9 @@ public final class ControlActivity extends Activity {
         }
         if (screen == BACKGROUND_PARAMS_PAGE) {
             navigate(WALLPAPER_PAGE);
+        } else if (screen == MATERIAL_GLASS_PAGE || screen == MATERIAL_SOLID_PAGE
+                || screen == MATERIAL_GRADIENT_PAGE) {
+            navigate(MATERIAL_PARAMS_PAGE);
         } else if (screen == SYSTEM_LOCK_STYLES_PAGE) {
             if (applyingSystemLockStyle) {
                 Toast.makeText(this, "正在应用，请稍候", Toast.LENGTH_SHORT).show();
@@ -2905,12 +2957,22 @@ public final class ControlActivity extends Activity {
             invalidScopeDialog.dismiss();
         }
         invalidScopeDialog = null;
+        materialLightResumed = false;
+        if (materialPreviewCanvas != null) {
+            GlassDynamicLight.setPreviewHost(materialPreviewCanvas, false);
+        }
+        if (materialGlassPreviewCanvas != null) {
+            GlassDynamicLight.setPreviewHost(materialGlassPreviewCanvas, false);
+        }
+        GlassDynamicLight.setPaused(true);
         super.onDestroy();
     }
 
     @Override
     protected void onPause() {
         stylesResumed = false;
+        materialLightResumed = false;
+        syncMaterialLightPreviewState();
         super.onPause();
     }
 
@@ -2918,6 +2980,8 @@ public final class ControlActivity extends Activity {
     protected void onResume() {
         super.onResume();
         stylesResumed = true;
+        materialLightResumed = true;
+        syncMaterialLightPreviewState();
         if (reloadStylesOnNextResume && screen == SYSTEM_LOCK_STYLES_PAGE) {
             reloadStylesOnNextResume = false;
             loadSystemLockStyles();
@@ -2952,6 +3016,15 @@ public final class ControlActivity extends Activity {
         return card;
     }
 
+    private static int choiceIndex(int[] values, int target) {
+        for (int i = 0; i < values.length; i++) {
+            if (values[i] == target) {
+                return i;
+            }
+        }
+        return 0;
+    }
+
     private void chooseSurface(View anchor, boolean card, int scope) {
         String[] modes = card ? CARD_CHOICES : BACKGROUND_CHOICES;
         String[] items;
@@ -2963,10 +3036,25 @@ public final class ControlActivity extends Activity {
             System.arraycopy(modes, 0, items, 1, modes.length);
         }
         SurfaceOptions.Choice saved = scope < 0 ? null : surfaces.scopes().get(scope);
-        int current = scope < 0 ? (card ? surfaces.cards() : surfaces.background())
-                : (card ? saved.cards() : saved.background()) + 1;
-        ui.showChoicePopup(anchor, items, current, null, position ->
-                requestSurfaces(surfaces.withMode(card, scope, position - (scope < 0 ? 0 : 1))));
+        int current;
+        if (scope < 0) {
+            current = card ? choiceIndex(CARD_VALUES, surfaces.cards()) : surfaces.background();
+        } else if (card) {
+            current = saved.cards() == SurfaceOptions.INHERIT ? 0 : choiceIndex(CARD_VALUES, saved.cards()) + 1;
+        } else {
+            current = saved.background() + 1;
+        }
+        ui.showChoicePopup(anchor, items, current, null, position -> {
+            int mode;
+            if (scope < 0) {
+                mode = card ? CARD_VALUES[position] : position;
+            } else if (position == 0) {
+                mode = SurfaceOptions.INHERIT;
+            } else {
+                mode = card ? CARD_VALUES[position - 1] : position - 1;
+            }
+            requestSurfaces(surfaces.withMode(card, scope, mode));
+        });
     }
 
     private void backgroundParamsControls(LinearLayout page) {
@@ -3165,13 +3253,14 @@ public final class ControlActivity extends Activity {
         }
     }
 
-    private void materialParamsControls(LinearLayout page) {
+    private void materialParamsControls(LinearLayout page, LinearLayout glassPage,
+            LinearLayout solidPage, LinearLayout gradientPage) {
         LinearLayout previewCard = ui.group(page);
         matPreviewCard = previewCard;
         previewCard.setPadding(dp(16), dp(12), dp(16), dp(12));
-        previewCard.addView(buildMaterialPreview(), previewLayoutParams(156));
+        previewCard.addView(buildMaterialPreview(MATERIAL_PREVIEW_ALL), previewLayoutParams(168));
         TextView previewTip = ui.text(
-                "统一作用于所有选用「液态玻璃」或「纯色」的通知、控制中心、音量条、电源滑块与系统卡片。",
+                "统一作用于所有选用「液态玻璃」、「玻璃」、「纯色」或「主题色渐变」的通知、控制中心、音量条、电源滑块、图标与系统卡片。",
                 12.5f, ui.secondary);
         previewCard.addView(previewTip);
 
@@ -3183,36 +3272,107 @@ public final class ControlActivity extends Activity {
         matDrawerCard = drawerCard;
         cardGroups.add(drawerCard);
 
-        LinearLayout glassContent = ui.column();
-        glassContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        addMaterialSubPageEntry(drawerCard, "玻璃 / 液态玻璃",
+                "高光、底色、模糊与磨砂颗粒通用；折射、色散与动态光用于液态玻璃",
+                false, MATERIAL_GLASS_PAGE, 0);
+        addMaterialSubPageEntry(drawerCard, "纯色参数",
+                "不透明度、亮度、饱和度与描边强度",
+                true, MATERIAL_SOLID_PAGE, 1);
+        addMaterialSubPageEntry(drawerCard, "主题色渐变参数",
+                "纹饰强度、边缘光晕、渐变深浅与渐变饱和度",
+                true, MATERIAL_GRADIENT_PAGE, 2);
+        matParamsEmptyCard = addEmptyStateCard(page, "当前未启用任何液态玻璃、纯色或主题色渐变样式，暂无可调节的材质参数");
+
+        // Subpage 1: 玻璃 / 液态玻璃
+        LinearLayout glassPreviewCard = ui.group(glassPage);
+        glassPreviewCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        glassPreviewCard.addView(buildMaterialPreview(MATERIAL_PREVIEW_GLASS), previewLayoutParams(148));
+        TextView glassPreviewTip = ui.text(
+                "上方通用参数同时作用于「液态玻璃」与「玻璃」；下方折叠栏仅作用于「液态玻璃」。",
+                12.5f, ui.secondary);
+        glassPreviewCard.addView(glassPreviewTip);
+
+        LinearLayout glassSharedCard = ui.group(glassPage);
+        LinearLayout.LayoutParams glassSharedLp = (LinearLayout.LayoutParams) glassSharedCard.getLayoutParams();
+        if (glassSharedLp != null && glassSharedLp.topMargin < dp(12)) {
+            glassSharedLp.topMargin = dp(12);
+        }
+        glassSharedCard.setPadding(dp(14), dp(12), dp(14), dp(6));
         LinearLayout glassPresets = ui.horizontal();
         glassPresets.setPadding(0, 0, 0, dp(10));
-        addMaterialPresetChip(glassPresets, "通透", false, () -> applyGlassPreset(115, 90, 60, 110, 55));
-        addMaterialPresetChip(glassPresets, "标准", true, () -> applyGlassPreset(100, 100, 100, 100, 100));
-        addMaterialPresetChip(glassPresets, "磨砂", true, () -> applyGlassPreset(70, 50, 165, 65, 165));
-        addMaterialPresetChip(glassPresets, "去高光", true, () -> applyGlassPreset(80, 0, 140, 0, 140));
-        glassContent.addView(glassPresets, new LinearLayout.LayoutParams(-1, -2));
+        addMaterialPresetChip(glassPresets, "通透", false, () -> applyGlassPreset(115, 90, 60, 110, 55, 0));
+        addMaterialPresetChip(glassPresets, "标准", true, () -> applyGlassPreset(100, 100, 100, 100, 100, 0));
+        addMaterialPresetChip(glassPresets, "磨砂", true, () -> applyGlassPreset(70, 50, 165, 65, 165, 22));
+        addMaterialPresetChip(glassPresets, "去高光", true, () -> applyGlassPreset(80, 0, 140, 0, 140, 10));
+        glassSharedCard.addView(glassPresets, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout glassRow1 = sliderRow(glassContent);
+        TextView sharedGroupLabel = ui.text("通用参数（高光、底色、模糊、磨砂颗粒）", 12.5f, ui.secondary);
+        sharedGroupLabel.setPadding(0, 0, 0, dp(4));
+        glassSharedCard.addView(sharedGroupLabel);
+        LinearLayout glassSharedRow1 = sliderRow(glassSharedCard);
+        glassSpecularSlider = materialSlider(glassSharedRow1, "高光亮边",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
+        glassTintSlider = materialSlider(glassSharedRow1, "底色浓度",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, true);
+        LinearLayout glassSharedRow2 = sliderRow(glassSharedCard);
+        glassBlurSlider = materialSlider(glassSharedRow2, "玻璃模糊",
+                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
+        glassGrainSlider = materialSlider(glassSharedRow2, "磨砂颗粒",
+                MaterialParams.GLASS_GRAIN_MIN, MaterialParams.GLASS_GRAIN_MAX, true);
+        addMaterialResetFooter(glassSharedCard, () -> {
+            MaterialParams cur = readMaterialSliders();
+            applyGlassPreset(cur.glassRefraction(), cur.glassDispersion(), 100, 100, 100,
+                    cur.glassGyroEnabled(), cur.glassGyroSensitivity(), cur.glassDiurnalLight(),
+                    MaterialParams.DEFAULT_GLASS_GRAIN);
+        });
+
+        LinearLayout liquidFoldCard = ui.group(glassPage);
+        LinearLayout.LayoutParams liquidFoldLp = (LinearLayout.LayoutParams) liquidFoldCard.getLayoutParams();
+        if (liquidFoldLp != null && liquidFoldLp.topMargin < dp(12)) {
+            liquidFoldLp.topMargin = dp(12);
+        }
+        LinearLayout liquidOnlyContent = ui.column();
+        liquidOnlyContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        LinearLayout glassRow1 = sliderRow(liquidOnlyContent);
         glassRefractionSlider = materialSlider(glassRow1, "折射强度",
                 MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
         glassDispersionSlider = materialSlider(glassRow1, "色散强度",
                 MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, true);
-        LinearLayout glassRow2 = sliderRow(glassContent);
-        glassBlurSlider = materialSlider(glassRow2, "玻璃模糊",
-                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
-        glassSpecularSlider = materialSlider(glassRow2, "高光亮边",
-                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, true);
-        LinearLayout glassRow3 = sliderRow(glassContent);
-        glassTintSlider = materialSlider(glassRow3, "底色浓度",
-                MaterialParams.GLASS_MIN, MaterialParams.GLASS_MAX, false);
-        View glassSpacer = new View(this);
-        LinearLayout.LayoutParams spacerLp = new LinearLayout.LayoutParams(0, 1, 1f);
-        spacerLp.leftMargin = dp(12);
-        glassRow3.addView(glassSpacer, spacerLp);
 
-        LinearLayout solidContent = ui.column();
-        solidContent.setPadding(dp(12), dp(10), dp(12), dp(6));
+        liquidOnlyContent.addView(ui.divider(4));
+        glassGyroSwitch = materialDrawerSwitch(liquidOnlyContent, "陀螺仪流光",
+                "倾斜手机时高光与折射随角度平滑流动，息屏自动休眠",
+                checked -> onDynamicLightToggleChanged());
+        LinearLayout glassGyroSensRow = sliderRow(liquidOnlyContent);
+        glassGyroSensitivitySlider = materialSlider(glassGyroSensRow, "流光灵敏度",
+                MaterialParams.GLASS_GYRO_SENSITIVITY_MIN, MaterialParams.GLASS_GYRO_SENSITIVITY_MAX, false);
+        glassDiurnalSwitch = materialDrawerSwitch(liquidOnlyContent, "昼夜自然光",
+                "按本地时间与季节日出日落平滑过渡日光与月光，无需定位",
+                checked -> onDynamicLightToggleChanged());
+        addLiquidGlassFoldSection(liquidFoldCard, liquidOnlyContent, () -> {
+            MaterialParams cur = readMaterialSliders();
+            applyGlassPreset(100, 100, cur.glassBlur(), cur.glassSpecular(), cur.glassTint(),
+                    MaterialParams.DEFAULT_GLASS_GYRO_ENABLED,
+                    MaterialParams.DEFAULT_GLASS_GYRO_SENSITIVITY,
+                    MaterialParams.DEFAULT_GLASS_DIURNAL_LIGHT,
+                    cur.glassGrain());
+        });
+
+        // Subpage 2: 纯色参数
+        LinearLayout solidPreviewCard = ui.group(solidPage);
+        solidPreviewCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        solidPreviewCard.addView(buildMaterialPreview(MATERIAL_PREVIEW_SOLID), previewLayoutParams(148));
+        TextView solidPreviewTip = ui.text(
+                "调节纯色通知、控制中心、音量条、电源滑块与系统卡片的不透明度、亮度、饱和度与描边。",
+                12.5f, ui.secondary);
+        solidPreviewCard.addView(solidPreviewTip);
+
+        LinearLayout solidCard = ui.group(solidPage);
+        LinearLayout.LayoutParams solidCardLp = (LinearLayout.LayoutParams) solidCard.getLayoutParams();
+        if (solidCardLp != null && solidCardLp.topMargin < dp(12)) {
+            solidCardLp.topMargin = dp(12);
+        }
+        solidCard.setPadding(dp(14), dp(12), dp(14), dp(6));
         LinearLayout solidPresets = ui.horizontal();
         solidPresets.setPadding(0, 0, 0, dp(10));
         addMaterialPresetChip(solidPresets, "标准", false, () -> applySolidPreset(
@@ -3221,32 +3381,66 @@ public final class ControlActivity extends Activity {
         addMaterialPresetChip(solidPresets, "柔亮", true, () -> applySolidPreset(88, 118, 78, 110));
         addMaterialPresetChip(solidPresets, "深邃", true, () -> applySolidPreset(92, 74, 104, 125));
         addMaterialPresetChip(solidPresets, "微透", true, () -> applySolidPreset(64, 102, 82, 155));
-        solidContent.addView(solidPresets, new LinearLayout.LayoutParams(-1, -2));
+        solidCard.addView(solidPresets, new LinearLayout.LayoutParams(-1, -2));
 
-        LinearLayout solidRow1 = sliderRow(solidContent);
+        LinearLayout solidRow1 = sliderRow(solidCard);
         solidAlphaSlider = materialSlider(solidRow1, "不透明度",
                 MaterialParams.SOLID_ALPHA_MIN, MaterialParams.SOLID_ALPHA_MAX, false);
         solidBrightnessSlider = materialSlider(solidRow1, "纯色亮度",
                 MaterialParams.SOLID_BRIGHTNESS_MIN, MaterialParams.SOLID_BRIGHTNESS_MAX, true);
-        LinearLayout solidRow2 = sliderRow(solidContent);
+        LinearLayout solidRow2 = sliderRow(solidCard);
         solidSaturationSlider = materialSlider(solidRow2, "纯色饱和度",
                 MaterialParams.SOLID_SATURATION_MIN, MaterialParams.SOLID_SATURATION_MAX, false);
         solidBorderSlider = materialSlider(solidRow2, "描边强度",
                 MaterialParams.SOLID_BORDER_MIN, MaterialParams.SOLID_BORDER_MAX, true);
+        addMaterialResetFooter(solidCard, () -> applySolidPreset(
+                MaterialParams.DEFAULT_SOLID_ALPHA, MaterialParams.DEFAULT_SOLID_BRIGHTNESS,
+                MaterialParams.DEFAULT_SOLID_SATURATION, MaterialParams.DEFAULT_SOLID_BORDER));
 
-        addMaterialDrawer(drawerCard, "液态玻璃参数", "折射、色散、模糊、高光与底色",
-                false, true, glassContent, () -> applyGlassPreset(100, 100, 100, 100, 100));
-        addMaterialDrawer(drawerCard, "纯色参数", "不透明度、亮度、饱和度与描边强度",
-                true, false, solidContent, () -> applySolidPreset(
-                        MaterialParams.DEFAULT_SOLID_ALPHA, MaterialParams.DEFAULT_SOLID_BRIGHTNESS,
-                        MaterialParams.DEFAULT_SOLID_SATURATION, MaterialParams.DEFAULT_SOLID_BORDER));
-        matParamsEmptyCard = addEmptyStateCard(page, "当前未启用任何液态玻璃或纯色样式，暂无可调节的材质参数");
+        // Subpage 3: 主题色渐变参数
+        LinearLayout gradientPreviewCard = ui.group(gradientPage);
+        gradientPreviewCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        gradientPreviewCard.addView(buildMaterialPreview(MATERIAL_PREVIEW_GRADIENT), previewLayoutParams(148));
+        TextView gradientPreviewTip = ui.text(
+                "调节主题色渐变材质的纹饰强度、边缘光晕、渐变深浅与渐变饱和度。",
+                12.5f, ui.secondary);
+        gradientPreviewCard.addView(gradientPreviewTip);
+
+        LinearLayout gradientCard = ui.group(gradientPage);
+        LinearLayout.LayoutParams gradientCardLp = (LinearLayout.LayoutParams) gradientCard.getLayoutParams();
+        if (gradientCardLp != null && gradientCardLp.topMargin < dp(12)) {
+            gradientCardLp.topMargin = dp(12);
+        }
+        gradientCard.setPadding(dp(14), dp(12), dp(14), dp(6));
+        LinearLayout gradientPresets = ui.horizontal();
+        gradientPresets.setPadding(0, 0, 0, dp(10));
+        addMaterialPresetChip(gradientPresets, "标准", false, () -> applyGradientPreset(
+                MaterialParams.DEFAULT_GRADIENT_ORNAMENT, MaterialParams.DEFAULT_GRADIENT_GLOW,
+                MaterialParams.DEFAULT_GRADIENT_CONTRAST, MaterialParams.DEFAULT_GRADIENT_SATURATION));
+        addMaterialPresetChip(gradientPresets, "清雅", true, () -> applyGradientPreset(60, 85, 80, 85));
+        addMaterialPresetChip(gradientPresets, "浓烈", true, () -> applyGradientPreset(100, 145, 130, 125));
+        addMaterialPresetChip(gradientPresets, "纯渐变", true, () -> applyGradientPreset(0, 100, 100, 100));
+        gradientCard.addView(gradientPresets, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout gradientRow1 = sliderRow(gradientCard);
+        gradientOrnamentSlider = materialSlider(gradientRow1, "纹饰强度",
+                MaterialParams.GRADIENT_ORNAMENT_MIN, MaterialParams.GRADIENT_ORNAMENT_MAX, false);
+        gradientGlowSlider = materialSlider(gradientRow1, "边缘光晕",
+                MaterialParams.GRADIENT_GLOW_MIN, MaterialParams.GRADIENT_GLOW_MAX, true);
+        LinearLayout gradientRow2 = sliderRow(gradientCard);
+        gradientContrastSlider = materialSlider(gradientRow2, "渐变深浅",
+                MaterialParams.GRADIENT_CONTRAST_MIN, MaterialParams.GRADIENT_CONTRAST_MAX, false);
+        gradientSaturationSlider = materialSlider(gradientRow2, "渐变饱和度",
+                MaterialParams.GRADIENT_SATURATION_MIN, MaterialParams.GRADIENT_SATURATION_MAX, true);
+        addMaterialResetFooter(gradientCard, () -> applyGradientPreset(
+                MaterialParams.DEFAULT_GRADIENT_ORNAMENT, MaterialParams.DEFAULT_GRADIENT_GLOW,
+                MaterialParams.DEFAULT_GRADIENT_CONTRAST, MaterialParams.DEFAULT_GRADIENT_SATURATION));
 
         loadMaterialSliders(materialParams);
     }
 
-    private void addMaterialDrawer(LinearLayout card, String label, String note, boolean withDivider,
-            boolean isGlass, View content, Runnable onResetSection) {
+    private void addMaterialSubPageEntry(LinearLayout card, String label, String note, boolean withDivider,
+            int destination, int entryIndex) {
         LinearLayout wrapper = ui.column();
         if (withDivider) {
             wrapper.addView(ui.divider(4));
@@ -3263,13 +3457,48 @@ public final class ControlActivity extends Activity {
         }
         row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
 
-        TextView value = ui.text("标准", 13.5f, ui.secondary);
-        value.setSingleLine(true);
-        value.setEllipsize(TextUtils.TruncateAt.END);
-        value.setGravity(Gravity.END);
-        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
-        valLp.setMarginStart(dp(6));
-        row.addView(value, valLp);
+        ImageView arrow = new ImageView(this);
+        arrow.setImageResource(R.drawable.settings_icon_chevron_right);
+        arrow.setImageTintList(ColorStateList.valueOf(ui.secondary));
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        arrowLp.setMarginStart(dp(6));
+        row.addView(arrow, arrowLp);
+
+        row.setOnClickListener(v -> navigate(destination));
+        wrapper.addView(row);
+        card.addView(wrapper);
+        controls.add(row);
+
+        if (entryIndex == 0) {
+            matGlassDrawerWrapper = wrapper;
+        } else if (entryIndex == 1) {
+            matSolidDrawerWrapper = wrapper;
+        } else {
+            matGradientDrawerWrapper = wrapper;
+        }
+    }
+
+    private void addMaterialResetFooter(LinearLayout card, Runnable onReset) {
+        card.addView(ui.divider(8));
+        TextView resetBtn = ui.text("恢复默认", 14, ui.secondary);
+        resetBtn.setGravity(Gravity.CENTER);
+        resetBtn.setMinHeight(dp(40));
+        resetBtn.setBackground(ui.ripple(12));
+        resetBtn.setOnClickListener(v -> onReset.run());
+        card.addView(resetBtn, new LinearLayout.LayoutParams(-1, -2));
+        controls.add(resetBtn);
+    }
+
+    private void addLiquidGlassFoldSection(LinearLayout card, View content, Runnable onReset) {
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text("液态玻璃专属参数", 16, ui.primary);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        texts.addView(secondaryNote("折射强度、色散强度、陀螺仪流光与昼夜自然光"));
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
 
         FrameLayout endSlot = new FrameLayout(this);
         LinearLayout.LayoutParams endLp = new LinearLayout.LayoutParams(-2, -2);
@@ -3281,7 +3510,7 @@ public final class ControlActivity extends Activity {
         arrow.setImageTintList(ColorStateList.valueOf(ui.secondary));
         arrow.setRotation(90f);
         endSlot.addView(arrow, new FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER));
-        wrapper.addView(row);
+        card.addView(row);
 
         LinearLayout drawer = ui.column();
         drawer.setVisibility(View.GONE);
@@ -3296,7 +3525,7 @@ public final class ControlActivity extends Activity {
         resetBtn.setGravity(Gravity.CENTER);
         resetBtn.setMinHeight(dp(40));
         resetBtn.setBackground(ui.ripple(12));
-        resetBtn.setOnClickListener(v -> onResetSection.run());
+        resetBtn.setOnClickListener(v -> onReset.run());
         drawerActions.addView(resetBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         controls.add(resetBtn);
 
@@ -3305,59 +3534,90 @@ public final class ControlActivity extends Activity {
         collapseBtn.setGravity(Gravity.CENTER);
         collapseBtn.setMinHeight(dp(40));
         collapseBtn.setBackground(ui.ripple(12));
-        collapseBtn.setOnClickListener(v -> toggleMaterialDrawer(isGlass, wrapper));
+        collapseBtn.setOnClickListener(v -> toggleLiquidGlassFoldSection(card));
         drawerActions.addView(collapseBtn, new LinearLayout.LayoutParams(0, -2, 1f));
         drawerCollapseButtons.add(collapseBtn);
         drawer.addView(drawerActions, new LinearLayout.LayoutParams(-1, -2));
 
-        wrapper.addView(drawer);
-        row.setOnClickListener(v -> toggleMaterialDrawer(isGlass, wrapper));
-        card.addView(wrapper);
+        card.addView(drawer);
+        row.setOnClickListener(v -> toggleLiquidGlassFoldSection(card));
         controls.add(row);
 
-        if (isGlass) {
-            matGlassDrawerWrapper = wrapper;
-            glassDrawerValue = value;
-            glassDrawerBody = drawer;
-            glassDrawerArrow = arrow;
-        } else {
-            matSolidDrawerWrapper = wrapper;
-            solidDrawerValue = value;
-            solidDrawerBody = drawer;
-            solidDrawerArrow = arrow;
+        liquidGlassDrawerBody = drawer;
+        liquidGlassDrawerArrow = arrow;
+    }
+
+    private void toggleLiquidGlassFoldSection(View card) {
+        if (liquidGlassDrawerBody == null || liquidGlassDrawerArrow == null) {
+            return;
+        }
+        boolean opening = liquidGlassDrawerBody.getVisibility() != View.VISIBLE;
+        liquidGlassDrawerBody.setVisibility(opening ? View.VISIBLE : View.GONE);
+        liquidGlassDrawerArrow.setRotation(opening ? 270f : 90f);
+        if (opening) {
+            GlassDynamicLight.refreshDiurnal();
+            invalidateMaterialPreviews();
+            card.post(() -> card.requestRectangleOnScreen(
+                    new Rect(0, 0, card.getWidth(), card.getHeight()), false));
         }
     }
 
-    private void toggleMaterialDrawer(boolean isGlass, View wrapper) {
-        View targetBody = isGlass ? glassDrawerBody : solidDrawerBody;
-        ImageView targetArrow = isGlass ? glassDrawerArrow : solidDrawerArrow;
-        View otherBody = isGlass ? solidDrawerBody : glassDrawerBody;
-        ImageView otherArrow = isGlass ? solidDrawerArrow : glassDrawerArrow;
-        if (targetBody == null || targetArrow == null) {
-            return;
-        }
-        boolean opening = targetBody.getVisibility() != View.VISIBLE;
-        if (opening && otherBody != null && otherBody.getVisibility() == View.VISIBLE) {
-            otherBody.setVisibility(View.GONE);
-            if (otherArrow != null) {
-                otherArrow.setRotation(90f);
-            }
-        }
-        targetBody.setVisibility(opening ? View.VISIBLE : View.GONE);
-        targetArrow.setRotation(opening ? 270f : 90f);
-        if (opening) {
-            wrapper.post(() -> wrapper.requestRectangleOnScreen(
-                    new Rect(0, 0, wrapper.getWidth(), wrapper.getHeight()), false));
-        }
+    private void invalidateMaterialPreviews() {
+        if (materialPreviewCanvas != null) materialPreviewCanvas.invalidate();
+        if (materialGlassPreviewCanvas != null) materialGlassPreviewCanvas.invalidate();
+        if (materialSolidPreviewCanvas != null) materialSolidPreviewCanvas.invalidate();
+        if (materialGradientPreviewCanvas != null) materialGradientPreviewCanvas.invalidate();
     }
 
     private void updateMaterialDrawerSummaries() {
         MaterialParams mp = readMaterialSliders();
         if (glassDrawerValue != null) {
-            boolean standardGlass = mp.glassRefraction() == 100 && mp.glassDispersion() == 100
-                    && mp.glassBlur() == 100 && mp.glassSpecular() == 100 && mp.glassTint() == 100;
-            glassDrawerValue.setText(standardGlass ? "标准"
-                    : "高光 " + mp.glassSpecular() + "% · 浓度 " + mp.glassTint() + "%");
+            boolean standardOptical = mp.glassRefraction() == 100 && mp.glassDispersion() == 100
+                    && mp.glassBlur() == 100 && mp.glassSpecular() == 100 && mp.glassTint() == 100
+                    && mp.glassGrain() == MaterialParams.DEFAULT_GLASS_GRAIN;
+            boolean standardDynamic = mp.glassGyroEnabled() == MaterialParams.DEFAULT_GLASS_GYRO_ENABLED
+                    && mp.glassGyroSensitivity() == MaterialParams.DEFAULT_GLASS_GYRO_SENSITIVITY
+                    && mp.glassDiurnalLight() == MaterialParams.DEFAULT_GLASS_DIURNAL_LIGHT;
+            if (standardOptical && standardDynamic) {
+                glassDrawerValue.setText("标准");
+            } else if (standardOptical) {
+                if (mp.isGlassGyroEnabled() && mp.isGlassDiurnalLightEnabled()) {
+                    glassDrawerValue.setText("陀螺仪 · 昼夜光");
+                } else if (mp.isGlassGyroEnabled()) {
+                    glassDrawerValue.setText("陀螺仪 " + mp.glassGyroSensitivity() + "%");
+                } else if (mp.isGlassDiurnalLightEnabled()) {
+                    glassDrawerValue.setText("昼夜自然光");
+                } else {
+                    glassDrawerValue.setText("灵敏度 " + mp.glassGyroSensitivity() + "%");
+                }
+            } else if (mp.hasDynamicGlassLight()) {
+                glassDrawerValue.setText("高光 " + mp.glassSpecular() + "% · 动态光");
+            } else if (mp.glassGrain() > 0) {
+                glassDrawerValue.setText("模糊 " + mp.glassBlur() + "% · 颗粒 " + mp.glassGrain() + "%");
+            } else {
+                glassDrawerValue.setText("高光 " + mp.glassSpecular() + "% · 浓度 " + mp.glassTint() + "%");
+            }
+        }
+        if (liquidGlassDrawerValue != null) {
+            boolean standardLiquidOptical = mp.glassRefraction() == 100 && mp.glassDispersion() == 100;
+            boolean standardDynamic = mp.glassGyroEnabled() == MaterialParams.DEFAULT_GLASS_GYRO_ENABLED
+                    && mp.glassGyroSensitivity() == MaterialParams.DEFAULT_GLASS_GYRO_SENSITIVITY
+                    && mp.glassDiurnalLight() == MaterialParams.DEFAULT_GLASS_DIURNAL_LIGHT;
+            if (standardLiquidOptical && standardDynamic) {
+                liquidGlassDrawerValue.setText("标准");
+            } else if (standardLiquidOptical) {
+                if (mp.isGlassGyroEnabled() && mp.isGlassDiurnalLightEnabled()) {
+                    liquidGlassDrawerValue.setText("陀螺仪 · 昼夜光");
+                } else if (mp.isGlassGyroEnabled()) {
+                    liquidGlassDrawerValue.setText("陀螺仪 " + mp.glassGyroSensitivity() + "%");
+                } else if (mp.isGlassDiurnalLightEnabled()) {
+                    liquidGlassDrawerValue.setText("昼夜自然光");
+                } else {
+                    liquidGlassDrawerValue.setText("灵敏度 " + mp.glassGyroSensitivity() + "%");
+                }
+            } else {
+                liquidGlassDrawerValue.setText("折射 " + mp.glassRefraction() + "% · 色散 " + mp.glassDispersion() + "%");
+            }
         }
         if (solidDrawerValue != null) {
             boolean standardSolid = mp.solidAlpha() == MaterialParams.DEFAULT_SOLID_ALPHA
@@ -3366,6 +3626,14 @@ public final class ControlActivity extends Activity {
                     && mp.solidBorder() == MaterialParams.DEFAULT_SOLID_BORDER;
             solidDrawerValue.setText(standardSolid ? "标准"
                     : "不透明度 " + mp.solidAlpha() + "% · 亮度 " + mp.solidBrightness() + "%");
+        }
+        if (gradientDrawerValue != null) {
+            boolean standardGradient = mp.gradientOrnament() == MaterialParams.DEFAULT_GRADIENT_ORNAMENT
+                    && mp.gradientGlow() == MaterialParams.DEFAULT_GRADIENT_GLOW
+                    && mp.gradientContrast() == MaterialParams.DEFAULT_GRADIENT_CONTRAST
+                    && mp.gradientSaturation() == MaterialParams.DEFAULT_GRADIENT_SATURATION;
+            gradientDrawerValue.setText(standardGradient ? "标准"
+                    : "纹饰 " + mp.gradientOrnament() + "% · 饱和 " + mp.gradientSaturation() + "%");
         }
     }
 
@@ -3383,16 +3651,17 @@ public final class ControlActivity extends Activity {
         controls.add(chip);
     }
 
-    private FrameLayout buildMaterialPreview() {
+    private FrameLayout buildMaterialPreview(int previewMode) {
         FrameLayout frame = previewFrame();
-        materialPreviewCanvas = new View(this) {
+        View previewCanvas = new View(this) {
             private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Rect glassBounds = new Rect();
+            private final Rect flatGlassBounds = new Rect();
             private final Rect solidBounds = new Rect();
+            private final Rect gradientBounds = new Rect();
             private final RectF rectF = new RectF();
-            private final Path glassPath = new Path();
-            private final Path solidPath = new Path();
+            private final Path cardPath = new Path();
             private final float[] corners = new float[4];
 
             @Override
@@ -3409,64 +3678,264 @@ public final class ControlActivity extends Activity {
                 MaterialParams.setActive(mp);
 
                 int pad = dp(12);
-                int gap = dp(10);
-                int cardW = Math.max(1, (w - pad * 2 - gap) / 2);
                 int cardH = Math.max(1, h - pad * 2);
                 float radius = ui.dpF(18);
 
-                glassBounds.set(pad, pad, pad + cardW, pad + cardH);
-                rectF.set(glassBounds);
-                glassPath.rewind();
-                glassPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+                if (previewMode == MATERIAL_PREVIEW_GLASS) {
+                    int gap = dp(10);
+                    int cardW = Math.max(1, (w - pad * 2 - gap) / 2);
+                    glassBounds.set(pad, pad, pad + cardW, pad + cardH);
+                    flatGlassBounds.set(pad + cardW + gap, pad, w - pad, pad + cardH);
+                    drawGlassCard(canvas, w, h, wallpaper, mp, glassBounds, radius, true);
+                    drawFlatGlassCard(canvas, w, h, wallpaper, mp, flatGlassBounds, radius, false);
+                } else if (previewMode == MATERIAL_PREVIEW_SOLID) {
+                    solidBounds.set(pad, pad, w - pad, pad + cardH);
+                    drawSolidCard(canvas, mp, solidBounds, radius, false);
+                } else if (previewMode == MATERIAL_PREVIEW_GRADIENT) {
+                    gradientBounds.set(pad, pad, w - pad, pad + cardH);
+                    drawGradientCard(canvas, mp, gradientBounds, radius, false);
+                } else {
+                    int gridPad = dp(10);
+                    int gap = dp(8);
+                    int cardW = Math.max(1, (w - gridPad * 2 - gap) / 2);
+                    int rowH = Math.max(1, (h - gridPad * 2 - gap) / 2);
+                    float gridRadius = ui.dpF(15);
+                    int col2Left = gridPad + cardW + gap;
+                    int row2Top = gridPad + rowH + gap;
+                    glassBounds.set(gridPad, gridPad, gridPad + cardW, gridPad + rowH);
+                    flatGlassBounds.set(col2Left, gridPad, w - gridPad, gridPad + rowH);
+                    solidBounds.set(gridPad, row2Top, gridPad + cardW, h - gridPad);
+                    gradientBounds.set(col2Left, row2Top, w - gridPad, h - gridPad);
+                    drawGlassCard(canvas, w, h, wallpaper, mp, glassBounds, gridRadius, true);
+                    drawFlatGlassCard(canvas, w, h, wallpaper, mp, flatGlassBounds, gridRadius, true);
+                    drawSolidCard(canvas, mp, solidBounds, gridRadius, true);
+                    drawGradientCard(canvas, mp, gradientBounds, gridRadius, true);
+                }
+            }
+
+            private void drawGlassCard(Canvas canvas, int w, int h, Bitmap wallpaper,
+                    MaterialParams mp, Rect bounds, float radius, boolean compact) {
+                rectF.set(bounds);
+                cardPath.rewind();
+                cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
                 LiquidGlass.setUniformRadius(corners, radius);
-                boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, this, glassBounds,
-                        corners, glassPath, 6f, 20f, 24f, .42f, 255,
+                boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, this, bounds,
+                        corners, cardPath, 6f, 20f, 24f, .42f, 255,
                         (recording, padded) -> {
                             drawBackdrop(recording, w, h, wallpaper);
                             return true;
                         });
-                LiquidGlass.drawSpecularOverlay(canvas, this, glassBounds, corners, glassPath,
+                LiquidGlass.drawSpecularOverlay(canvas, this, bounds, corners, cardPath,
                         true, !refracted, 255, 0x42101826);
 
-                int solidLeft = pad + cardW + gap;
-                solidBounds.set(solidLeft, pad, solidLeft + cardW, pad + cardH);
-                rectF.set(solidBounds);
-                solidPath.rewind();
-                solidPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+                String dynamicStatus = !compact ? GlassDynamicLight.previewStatusText(mp) : "";
+                boolean hasDynamicStatus = !dynamicStatus.isEmpty();
+                float cy = bounds.top + bounds.height() * (hasDynamicStatus ? 0.37f : 0.46f);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                textPaint.setTextSize(ui.dpF(compact ? 12.5f : 15f));
+                textPaint.setColor(Color.WHITE);
+                canvas.drawText("液态玻璃", bounds.exactCenterX(), cy, textPaint);
+
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(ui.dpF(compact ? 10f : 11.5f));
+                textPaint.setColor(0xd8ffffff);
+                String sub = compact
+                        ? "高光 " + mp.glassSpecular() + "%"
+                        : "折射 " + mp.glassRefraction() + "% · 模糊 " + mp.glassBlur()
+                                + "% · 高光 " + mp.glassSpecular() + "%";
+                canvas.drawText(sub, bounds.exactCenterX(), cy + ui.dpF(compact ? 18 : 21), textPaint);
+                if (hasDynamicStatus) {
+                    textPaint.setTextSize(ui.dpF(10.5f));
+                    textPaint.setColor(0xf0eef6ff);
+                    canvas.drawText(dynamicStatus, bounds.exactCenterX(), cy + ui.dpF(39), textPaint);
+                }
+            }
+
+            private void drawFlatGlassCard(Canvas canvas, int w, int h, Bitmap wallpaper,
+                    MaterialParams mp, Rect bounds, float radius, boolean compact) {
+                rectF.set(bounds);
+                cardPath.rewind();
+                cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+                LiquidGlass.drawFlatGlassBackdrop(canvas, this, bounds, cardPath, 255,
+                        (recording, padded) -> {
+                            drawBackdrop(recording, w, h, wallpaper);
+                            return true;
+                        });
+                LiquidGlass.drawFlatGlassOverlay(canvas, this, bounds, cardPath, 255, false);
+
+                float cy = bounds.top + bounds.height() * (compact ? 0.46f : 0.38f);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                textPaint.setTextSize(ui.dpF(compact ? 12.5f : 15f));
+                textPaint.setColor(Color.WHITE);
+                canvas.drawText("玻璃", bounds.exactCenterX(), cy, textPaint);
+
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(ui.dpF(compact ? 10f : 11f));
+                textPaint.setColor(0xd8ffffff);
+                if (compact) {
+                    canvas.drawText("模糊 " + mp.glassBlur() + "% · 颗粒 " + mp.glassGrain() + "%",
+                            bounds.exactCenterX(), cy + ui.dpF(18), textPaint);
+                } else {
+                    canvas.drawText("高光 " + mp.glassSpecular() + "% · 底色 " + mp.glassTint() + "%",
+                            bounds.exactCenterX(), cy + ui.dpF(19), textPaint);
+                    canvas.drawText("模糊 " + mp.glassBlur() + "% · 颗粒 " + mp.glassGrain() + "%",
+                            bounds.exactCenterX(), cy + ui.dpF(35), textPaint);
+                }
+            }
+
+            private void drawSolidCard(Canvas canvas, MaterialParams mp, Rect bounds,
+                    float radius, boolean compact) {
+                rectF.set(bounds);
+                cardPath.rewind();
+                cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
                 int sampleBase = appearance != null && appearance.colorEnabled()
                         ? appearance.color() : RenderOptions.DEFAULT_COLOR;
                 int solidColor = mp.applySolidArgb(sampleBase, 255);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(solidColor);
-                canvas.drawPath(solidPath, paint);
+                canvas.drawPath(cardPath, paint);
                 int borderAlpha = mp.scaleBorderAlpha(0x36);
                 if (borderAlpha > 0) {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(ui.dpF(1.3f));
                     paint.setColor((borderAlpha << 24) | 0x00ffffff);
-                    canvas.drawPath(solidPath, paint);
+                    canvas.drawPath(cardPath, paint);
                 }
 
+                float cy = bounds.top + bounds.height() * 0.46f;
+                double lum = Color.luminance(0xff000000 | (solidColor & 0x00ffffff));
                 textPaint.setTextAlign(Paint.Align.CENTER);
                 textPaint.setTypeface(Typeface.DEFAULT_BOLD);
-                textPaint.setTextSize(ui.dpF(13.5f));
-                textPaint.setColor(Color.WHITE);
-                float cy = pad + cardH * 0.46f;
-                canvas.drawText("液态玻璃", glassBounds.exactCenterX(), cy, textPaint);
-
-                double lum = Color.luminance(0xff000000 | (solidColor & 0x00ffffff));
+                textPaint.setTextSize(ui.dpF(compact ? 12.5f : 15f));
                 textPaint.setColor(lum > 0.55 ? 0xff101826 : Color.WHITE);
-                canvas.drawText("纯色效果", solidBounds.exactCenterX(), cy, textPaint);
+                canvas.drawText(compact ? "纯色" : "纯色效果", bounds.exactCenterX(), cy, textPaint);
 
                 textPaint.setTypeface(Typeface.DEFAULT);
-                textPaint.setTextSize(ui.dpF(11f));
-                textPaint.setColor(0xd8ffffff);
-                canvas.drawText("高光 " + mp.glassSpecular() + "% · 浓度 " + mp.glassTint() + "%",
-                        glassBounds.exactCenterX(), cy + ui.dpF(20), textPaint);
+                textPaint.setTextSize(ui.dpF(compact ? 10f : 11.5f));
                 textPaint.setColor(lum > 0.55 ? 0xb0101826 : 0xd8ffffff);
-                canvas.drawText("不透明度 " + mp.solidAlpha() + "% · 亮度 " + mp.solidBrightness() + "%",
-                        solidBounds.exactCenterX(), cy + ui.dpF(20), textPaint);
+                String sub = compact
+                        ? "透明 " + mp.solidAlpha() + "%"
+                        : "不透明度 " + mp.solidAlpha() + "% · 亮度 " + mp.solidBrightness()
+                                + "% · 描边 " + mp.solidBorder() + "%";
+                canvas.drawText(sub, bounds.exactCenterX(), cy + ui.dpF(compact ? 18 : 22), textPaint);
+            }
+
+            private void drawGradientCard(Canvas canvas, MaterialParams mp, Rect bounds,
+                    float radius, boolean compact) {
+                rectF.set(bounds);
+                cardPath.rewind();
+                cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
+                int sampleBase = appearance != null && appearance.colorEnabled()
+                        ? appearance.color() : RenderOptions.DEFAULT_COLOR;
+                float[] hsl = new float[3];
+                Color.colorToHSV(0xff000000 | (sampleBase & 0x00ffffff), hsl);
+                int c0 = Color.HSVToColor(new float[]{
+                        (hsl[0] + 350f) % 360f,
+                        Math.max(0.22f, Math.min(0.85f, hsl[1] * 0.85f)),
+                        Math.max(0.45f, Math.min(0.95f, hsl[2] * 1.15f))
+                });
+                int c1 = Color.HSVToColor(new float[]{
+                        hsl[0],
+                        Math.max(0.28f, Math.min(0.95f, hsl[1] * 1.05f)),
+                        Math.max(0.32f, Math.min(0.88f, hsl[2] * 0.96f))
+                });
+                int c2 = Color.HSVToColor(new float[]{
+                        (hsl[0] + 18f) % 360f,
+                        Math.max(0.32f, Math.min(1f, hsl[1] * 1.15f)),
+                        Math.max(0.22f, Math.min(0.74f, hsl[2] * 0.72f))
+                });
+                int g0 = 0xc6000000 | mp.adjustGradientRgb(c0);
+                int g1 = 0xba000000 | mp.adjustGradientRgb(c1);
+                int g2 = 0xc4000000 | mp.adjustGradientRgb(c2);
+
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(Color.WHITE);
+                paint.setAlpha(255);
+                paint.setShader(new android.graphics.LinearGradient(
+                        bounds.left, bounds.top, bounds.right, bounds.bottom,
+                        new int[]{g0, g1, g2}, new float[]{0f, 0.52f, 1f}, Shader.TileMode.CLAMP));
+                canvas.drawPath(cardPath, paint);
+                paint.setShader(new android.graphics.RadialGradient(
+                        bounds.left + bounds.width() * 0.24f,
+                        bounds.top + bounds.height() * 0.16f,
+                        Math.max(bounds.width(), bounds.height()) * 0.85f,
+                        new int[]{0x28ffffff, 0x0affffff, 0x00ffffff},
+                        new float[]{0f, 0.48f, 1f},
+                        Shader.TileMode.CLAMP));
+                canvas.drawPath(cardPath, paint);
+                paint.setShader(null);
+
+                canvas.save();
+                canvas.clipPath(cardPath);
+                int ornament = LockWallpaper.resolveControlCenterOrnament(ControlActivity.this);
+                int ornAlpha = mp.scaleGradientOrnamentAlpha(0x58);
+                if (ornAlpha > 0) {
+                    float minSide = Math.min(bounds.width(), bounds.height());
+                    float d1 = minSide * (compact ? 0.24f : 0.26f);
+                    ThemeGradientOrnaments.drawPreviewOrnament(canvas,
+                            bounds.right - d1 * 0.32f, bounds.top + d1 * 0.34f,
+                            d1, ornAlpha, ornament, true);
+                    float d2 = d1 * 0.62f;
+                    ThemeGradientOrnaments.drawPreviewOrnament(canvas,
+                            bounds.left + d2 * 0.42f, bounds.bottom - d2 * 0.36f,
+                            d2, Math.max(1, Math.round(ornAlpha * 0.68f)), ornament, false);
+                    float d3 = d1 * 0.40f;
+                    ThemeGradientOrnaments.drawPreviewOrnament(canvas,
+                            bounds.right - d1 * 1.12f, bounds.top + d1 * 0.78f,
+                            d3, Math.max(1, Math.round(ornAlpha * 0.46f)), ornament, true);
+                }
+
+                int glowOuter = mp.scaleGradientGlowAlpha(0x14);
+                int glowMid = mp.scaleGradientGlowAlpha(0x20);
+                int glowInner = mp.scaleGradientGlowAlpha(0x2c);
+                int glowRim = mp.scaleGradientGlowAlpha(0x56);
+                paint.setStyle(Paint.Style.STROKE);
+                if (glowOuter > 0) {
+                    paint.setStrokeWidth(ui.dpF(compact ? 7f : 9f));
+                    paint.setColor((glowOuter << 24) | 0x00ffffff);
+                    canvas.drawPath(cardPath, paint);
+                }
+                if (glowMid > 0) {
+                    paint.setStrokeWidth(ui.dpF(compact ? 4.2f : 5.4f));
+                    paint.setColor((glowMid << 24) | 0x00ffffff);
+                    canvas.drawPath(cardPath, paint);
+                }
+                if (glowInner > 0) {
+                    paint.setStrokeWidth(ui.dpF(compact ? 2.2f : 2.8f));
+                    paint.setColor((glowInner << 24) | 0x00ffffff);
+                    canvas.drawPath(cardPath, paint);
+                }
+                if (glowRim > 0) {
+                    paint.setStrokeWidth(ui.dpF(1.1f));
+                    paint.setShader(new android.graphics.LinearGradient(
+                            bounds.left, bounds.top, bounds.right, bounds.bottom,
+                            (glowRim << 24) | 0x00ffffff,
+                            (Math.max(1, glowRim / 2) << 24) | 0x00ffffff,
+                            Shader.TileMode.CLAMP));
+                    canvas.drawPath(cardPath, paint);
+                    paint.setShader(null);
+                }
+                canvas.restore();
+
+                float cy = bounds.top + bounds.height() * 0.46f;
+                double lum = Color.luminance(g1);
+                textPaint.setTextAlign(Paint.Align.CENTER);
+                textPaint.setTypeface(Typeface.DEFAULT_BOLD);
+                textPaint.setTextSize(ui.dpF(compact ? 12.5f : 15f));
+                textPaint.setColor(lum > 0.62 ? 0xff101826 : Color.WHITE);
+                canvas.drawText("主题色渐变", bounds.exactCenterX(), cy, textPaint);
+
+                textPaint.setTypeface(Typeface.DEFAULT);
+                textPaint.setTextSize(ui.dpF(compact ? 10f : 11.5f));
+                textPaint.setColor(lum > 0.62 ? 0xb0101826 : 0xd8ffffff);
+                String sub = compact
+                        ? "纹饰 " + mp.gradientOrnament() + "%"
+                        : "纹饰 " + mp.gradientOrnament() + "% · 光晕 " + mp.gradientGlow()
+                                + "% · 深浅 " + mp.gradientContrast() + "% · 饱和 " + mp.gradientSaturation() + "%";
+                canvas.drawText(sub, bounds.exactCenterX(), cy + ui.dpF(compact ? 18 : 22), textPaint);
             }
 
             private void drawBackdrop(Canvas canvas, int w, int h, Bitmap wallpaper) {
@@ -3490,7 +3959,16 @@ public final class ControlActivity extends Activity {
                 }
             }
         };
-        frame.addView(materialPreviewCanvas, new FrameLayout.LayoutParams(-1, -1));
+        if (previewMode == MATERIAL_PREVIEW_ALL) {
+            materialPreviewCanvas = previewCanvas;
+        } else if (previewMode == MATERIAL_PREVIEW_GLASS) {
+            materialGlassPreviewCanvas = previewCanvas;
+        } else if (previewMode == MATERIAL_PREVIEW_SOLID) {
+            materialSolidPreviewCanvas = previewCanvas;
+        } else {
+            materialGradientPreviewCanvas = previewCanvas;
+        }
+        frame.addView(previewCanvas, new FrameLayout.LayoutParams(-1, -1));
         return frame;
     }
 
@@ -3526,9 +4004,7 @@ public final class ControlActivity extends Activity {
                 value.setText((progress + min) + "%");
                 updateMaterialDrawerSummaries();
                 updateDependentSliderStates();
-                if (materialPreviewCanvas != null) {
-                    materialPreviewCanvas.invalidate();
-                }
+                invalidateMaterialPreviews();
             }
 
             @Override
@@ -3562,6 +4038,73 @@ public final class ControlActivity extends Activity {
         slider.setProgress(Math.max(0, Math.min(slider.getMax(), actual - min)));
     }
 
+    private Switch materialDrawerSwitch(LinearLayout group, String label, String note,
+            Consumer<Boolean> change) {
+        LinearLayout row = ui.horizontal();
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(6), 0, dp(6));
+        LinearLayout texts = ui.column();
+        texts.addView(ui.text(label, 14, ui.primary));
+        if (note != null) {
+            TextView noteView = ui.text(note, 11.5f, ui.secondary);
+            noteView.setPadding(0, dp(2), 0, 0);
+            texts.addView(noteView);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+        Switch toggle = createStyledSwitch(change);
+        toggle.setTag(row);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(-2, -2);
+        swLp.setMarginStart(dp(10));
+        row.addView(toggle, swLp);
+        row.setOnClickListener(v -> {
+            if (toggle.isEnabled()) {
+                toggle.performClick();
+            }
+        });
+        group.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return toggle;
+    }
+
+    private void onDynamicLightToggleChanged() {
+        MaterialParams next = readMaterialSliders();
+        MaterialParams.setActive(next);
+        GlassDynamicLight.onMaterialParamsChanged(this, next);
+        if (next.isGlassDiurnalLightEnabled()) {
+            GlassDynamicLight.refreshDiurnal();
+        }
+        updateMaterialDrawerSummaries();
+        updateDependentSliderStates();
+        invalidateMaterialPreviews();
+        saveMaterialParams();
+    }
+
+    private void syncMaterialLightPreviewState() {
+        View activeHost = screen == MATERIAL_GLASS_PAGE
+                ? materialGlassPreviewCanvas
+                : (screen == MATERIAL_PARAMS_PAGE ? materialPreviewCanvas : null);
+        if (materialPreviewCanvas != null && materialPreviewCanvas != activeHost) {
+            GlassDynamicLight.setPreviewHost(materialPreviewCanvas, false);
+        }
+        if (materialGlassPreviewCanvas != null && materialGlassPreviewCanvas != activeHost) {
+            GlassDynamicLight.setPreviewHost(materialGlassPreviewCanvas, false);
+        }
+        boolean active = materialLightResumed && activeHost != null;
+        if (active) {
+            MaterialParams current = readMaterialSliders();
+            MaterialParams.setActive(current);
+            GlassDynamicLight.setPreviewHost(activeHost, true);
+            GlassDynamicLight.setPaused(false);
+            GlassDynamicLight.onMaterialParamsChanged(this, current);
+            GlassDynamicLight.refreshDiurnal();
+            activeHost.invalidate();
+        } else {
+            if (activeHost != null) {
+                GlassDynamicLight.setPreviewHost(activeHost, false);
+            }
+            GlassDynamicLight.setPaused(true);
+        }
+    }
+
     private MaterialParams readMaterialSliders() {
         if (glassRefractionSlider == null) {
             return materialParams;
@@ -3575,7 +4118,15 @@ public final class ControlActivity extends Activity {
                 sliderValue(solidAlphaSlider, MaterialParams.DEFAULT_SOLID_ALPHA),
                 sliderValue(solidBrightnessSlider, MaterialParams.DEFAULT_SOLID_BRIGHTNESS),
                 sliderValue(solidSaturationSlider, MaterialParams.DEFAULT_SOLID_SATURATION),
-                sliderValue(solidBorderSlider, MaterialParams.DEFAULT_SOLID_BORDER)
+                sliderValue(solidBorderSlider, MaterialParams.DEFAULT_SOLID_BORDER),
+                sliderValue(gradientOrnamentSlider, MaterialParams.DEFAULT_GRADIENT_ORNAMENT),
+                sliderValue(gradientGlowSlider, MaterialParams.DEFAULT_GRADIENT_GLOW),
+                sliderValue(gradientContrastSlider, MaterialParams.DEFAULT_GRADIENT_CONTRAST),
+                glassGyroSwitch != null && glassGyroSwitch.isChecked() ? 1 : 0,
+                sliderValue(glassGyroSensitivitySlider, MaterialParams.DEFAULT_GLASS_GYRO_SENSITIVITY),
+                glassDiurnalSwitch != null && glassDiurnalSwitch.isChecked() ? 1 : 0,
+                sliderValue(glassGrainSlider, MaterialParams.DEFAULT_GLASS_GRAIN),
+                sliderValue(gradientSaturationSlider, MaterialParams.DEFAULT_GRADIENT_SATURATION)
         );
     }
 
@@ -3590,21 +4141,43 @@ public final class ControlActivity extends Activity {
         setSliderValue(glassBlurSlider, params.glassBlur());
         setSliderValue(glassSpecularSlider, params.glassSpecular());
         setSliderValue(glassTintSlider, params.glassTint());
+        setSliderValue(glassGrainSlider, params.glassGrain());
         setSliderValue(solidAlphaSlider, params.solidAlpha());
         setSliderValue(solidBrightnessSlider, params.solidBrightness());
         setSliderValue(solidSaturationSlider, params.solidSaturation());
         setSliderValue(solidBorderSlider, params.solidBorder());
-        syncing = wasSyncing;
-        updateMaterialDrawerSummaries();
-        if (materialPreviewCanvas != null) {
-            materialPreviewCanvas.invalidate();
+        setSliderValue(gradientOrnamentSlider, params.gradientOrnament());
+        setSliderValue(gradientGlowSlider, params.gradientGlow());
+        setSliderValue(gradientContrastSlider, params.gradientContrast());
+        setSliderValue(gradientSaturationSlider, params.gradientSaturation());
+        if (glassGyroSwitch != null) {
+            glassGyroSwitch.setChecked(params.isGlassGyroEnabled());
         }
+        setSliderValue(glassGyroSensitivitySlider, params.glassGyroSensitivity());
+        if (glassDiurnalSwitch != null) {
+            glassDiurnalSwitch.setChecked(params.isGlassDiurnalLightEnabled());
+        }
+        syncing = wasSyncing;
+        MaterialParams.setActive(params);
+        GlassDynamicLight.onMaterialParamsChanged(this, params);
+        updateMaterialDrawerSummaries();
+        updateDependentSliderStates();
+        invalidateMaterialPreviews();
     }
 
-    private void applyGlassPreset(int refraction, int dispersion, int blur, int specular, int tint) {
+    private void applyGlassPreset(int refraction, int dispersion, int blur, int specular, int tint, int grain) {
+        MaterialParams cur = readMaterialSliders();
+        applyGlassPreset(refraction, dispersion, blur, specular, tint,
+                cur.glassGyroEnabled(), cur.glassGyroSensitivity(), cur.glassDiurnalLight(), grain);
+    }
+
+    private void applyGlassPreset(int refraction, int dispersion, int blur, int specular, int tint,
+            int gyroEnabled, int gyroSensitivity, int diurnalLight, int grain) {
         MaterialParams cur = readMaterialSliders();
         loadMaterialSliders(new MaterialParams(refraction, dispersion, blur, specular, tint,
-                cur.solidAlpha(), cur.solidBrightness(), cur.solidSaturation(), cur.solidBorder()));
+                cur.solidAlpha(), cur.solidBrightness(), cur.solidSaturation(), cur.solidBorder(),
+                cur.gradientOrnament(), cur.gradientGlow(), cur.gradientContrast(),
+                gyroEnabled, gyroSensitivity, diurnalLight, grain, cur.gradientSaturation()));
         saveMaterialParams();
     }
 
@@ -3612,7 +4185,21 @@ public final class ControlActivity extends Activity {
         MaterialParams cur = readMaterialSliders();
         loadMaterialSliders(new MaterialParams(cur.glassRefraction(), cur.glassDispersion(),
                 cur.glassBlur(), cur.glassSpecular(), cur.glassTint(),
-                alpha, brightness, saturation, border));
+                alpha, brightness, saturation, border,
+                cur.gradientOrnament(), cur.gradientGlow(), cur.gradientContrast(),
+                cur.glassGyroEnabled(), cur.glassGyroSensitivity(), cur.glassDiurnalLight(),
+                cur.glassGrain(), cur.gradientSaturation()));
+        saveMaterialParams();
+    }
+
+    private void applyGradientPreset(int ornament, int glow, int contrast, int saturation) {
+        MaterialParams cur = readMaterialSliders();
+        loadMaterialSliders(new MaterialParams(cur.glassRefraction(), cur.glassDispersion(),
+                cur.glassBlur(), cur.glassSpecular(), cur.glassTint(),
+                cur.solidAlpha(), cur.solidBrightness(), cur.solidSaturation(), cur.solidBorder(),
+                ornament, glow, contrast,
+                cur.glassGyroEnabled(), cur.glassGyroSensitivity(), cur.glassDiurnalLight(),
+                cur.glassGrain(), saturation));
         saveMaterialParams();
     }
 
@@ -3623,6 +4210,7 @@ public final class ControlActivity extends Activity {
         MaterialParams next = readMaterialSliders();
         materialParams = next;
         MaterialParams.setActive(next);
+        GlassDynamicLight.onMaterialParamsChanged(this, next);
         sendControl(controlIntent().putExtra(MATERIAL_PARAMS, next.encode()), "正在保存材质参数…");
     }
 
@@ -4388,8 +4976,10 @@ public final class ControlActivity extends Activity {
         thirdPartyIconScaleSelector.value.setText(
                 THIRD_PARTY_SCALE_CHOICES[thirdPartyScaleIndex(ThemePreferences.readThirdPartyIconScale(this))]);
         bannerSync.setChecked(ThemePreferences.readBannerSync(this));
-        volumeStyleSelector.value.setText(VOLUME_STYLE_CHOICES[ThemePreferences.readVolumeStyle(this)]);
-        powerSliderSelector.value.setText(POWER_SLIDER_CHOICES[ThemePreferences.readPowerSliderStyle(this)]);
+        volumeStyleSelector.value.setText(VOLUME_STYLE_CHOICES[
+                choiceIndex(VOLUME_STYLE_VALUES, ThemePreferences.readVolumeStyle(this))]);
+        powerSliderSelector.value.setText(POWER_SLIDER_CHOICES[
+                choiceIndex(POWER_SLIDER_VALUES, ThemePreferences.readPowerSliderStyle(this))]);
         qsCornerSelector.value.setText(qsCornerLabel(ThemePreferences.readQsCornerRadius(this)));
         characterArt.setChecked(ThemePreferences.readCharacterArt(this));
         autoBrightnessDim.setChecked(ThemePreferences.readAutoBrightnessDim(this));
@@ -4436,7 +5026,7 @@ public final class ControlActivity extends Activity {
         int palette = appearance.effectiveMode(-1, (follow & ThemePreferences.FOLLOW_COLOR) != 0);
         colorModeSelector.value.setText(PALETTE_CHOICES[palette] + (palette == RenderOptions.CUSTOM
                 ? " " + ThemeColorPicker.label(appearance.color()) : ""));
-        cardModeSelector.value.setText(CARD_CHOICES[surfaces.cards()]);
+        cardModeSelector.value.setText(CARD_CHOICES[choiceIndex(CARD_VALUES, surfaces.cards())]);
         int bgIdx = Math.max(0, Math.min(BACKGROUND_CHOICES.length - 1, surfaces.background()));
         backgroundModeSelector.value.setText(BACKGROUND_CHOICES[bgIdx]);
         int pagePreset = ThemePreferences.readPagePresetWallpaper(this);
@@ -4472,7 +5062,7 @@ public final class ControlActivity extends Activity {
 
         applyThemeColors();
         updateBackgroundPreviews();
-        if (materialPreviewCanvas != null) materialPreviewCanvas.invalidate();
+        invalidateMaterialPreviews();
         updateScopeHealthUi(false);
         updateControlAvailability();
         syncing = wasSyncing;
@@ -4582,6 +5172,13 @@ public final class ControlActivity extends Activity {
             boolean active = sliderValue(glassRefractionSlider, 100) > 0;
             glassDispersionSlider.setEnabled(active && !waiting);
             if (glassDispersionSlider.getParent() instanceof View col) {
+                col.setAlpha(active ? 1f : 0.45f);
+            }
+        }
+        if (glassGyroSensitivitySlider != null && glassGyroSwitch != null) {
+            boolean active = glassGyroSwitch.isChecked();
+            glassGyroSensitivitySlider.setEnabled(active && !waiting);
+            if (glassGyroSensitivitySlider.getParent() instanceof View col) {
                 col.setAlpha(active ? 1f : 0.45f);
             }
         }
@@ -4797,12 +5394,17 @@ public final class ControlActivity extends Activity {
         int iconStyle = ThemePreferences.readIconStyle(this);
         boolean qsOptionsVisible = x && (selectedStyle == Style.OFF || qsTheme.isChecked());
         boolean hasGlassConsumer = m && (
-                (x && (selectedStyle == Style.LIQUID_GLASS || fluidCloudGlass.isChecked()
+                (x && (selectedStyle == Style.LIQUID_GLASS || selectedStyle == Style.FLAT_GLASS
+                        || fluidCloudGlass.isChecked()
                         || lockNotificationGlass.isChecked() || (qsOptionsVisible && tileLiquidGlass.isChecked())
                         || volumeStyle == ThemePreferences.VOLUME_STYLE_GLASS
                         || volumeStyle == ThemePreferences.VOLUME_STYLE_LIQUID_GLASS
-                        || powerStyle == 2 || iconStyle == 2))
-                || (hasCardScopes && hasAnyEffectiveCardMode(SurfaceOptions.GLASS))
+                        || volumeStyle == ThemePreferences.VOLUME_STYLE_FLAT_GLASS
+                        || powerStyle == ThemePreferences.POWER_SLIDER_GLASS
+                        || powerStyle == ThemePreferences.POWER_SLIDER_FLAT_GLASS
+                        || iconStyle == 2))
+                || (hasCardScopes && (hasAnyEffectiveCardMode(SurfaceOptions.GLASS)
+                        || hasAnyEffectiveCardMode(SurfaceOptions.FLAT_GLASS)))
                 || (hasLauncher && iconStyle == 2));
         boolean hasSolidConsumer = m && (
                 (x && (selectedStyle == Style.COLOR || volumeStyle == 2 || powerStyle == 1))
@@ -4810,6 +5412,7 @@ public final class ControlActivity extends Activity {
         boolean showMatParams = m;
         setVisible(matGlassDrawerWrapper, showMatParams);
         setVisible(matSolidDrawerWrapper, showMatParams);
+        setVisible(matGradientDrawerWrapper, showMatParams);
         setVisible(matPreviewCard, showMatParams);
         setVisible(matParamsEmptyCard, !showMatParams);
 
@@ -5282,13 +5885,17 @@ public final class ControlActivity extends Activity {
             @Override
             public SettingsUi.ChoiceList subChoices(int scope) {
                 SurfaceOptions.Choice saved = surfaces.scopes().get(scope);
-                int current = (card ? saved.cards() : saved.background()) + 1;
+                int current = card
+                        ? (saved.cards() == SurfaceOptions.INHERIT ? 0 : choiceIndex(CARD_VALUES, saved.cards()) + 1)
+                        : saved.background() + 1;
                 return new SettingsUi.ChoiceList(items, current, null);
             }
 
             @Override
             public void onSubSelect(int scope, int position) {
-                requestSurfaces(surfaces.withMode(card, scope, position - 1));
+                int mode = position == 0 ? SurfaceOptions.INHERIT
+                        : (card ? CARD_VALUES[position - 1] : position - 1);
+                requestSurfaces(surfaces.withMode(card, scope, mode));
             }
         });
     }

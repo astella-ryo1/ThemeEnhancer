@@ -119,7 +119,7 @@ final class ThemeGradientOrnaments {
     static Bitmap stampSpotsOnTile(
             Bitmap target, List<Spot> rawSpots, int origW, int origH, int ornament, float alphaScale) {
         if (target == null || target.isRecycled() || rawSpots == null || rawSpots.isEmpty()
-                || ornament == ORNAMENT_SNOWFLAKE) {
+                || ornament == ORNAMENT_SNOWFLAKE || alphaScale <= 0.005f) {
             return target;
         }
         int tw = target.getWidth();
@@ -130,7 +130,7 @@ final class ThemeGradientOrnaments {
         float sx = tw / (float) origW;
         float sy = th / (float) origH;
         float sAvg = 0.5f * (sx + sy);
-        float aScale = Math.max(0.15f, Math.min(1f, alphaScale));
+        float aScale = Math.max(0.01f, Math.min(1f, alphaScale));
         List<Spot> scaled = new ArrayList<>(rawSpots.size());
         for (Spot s : rawSpots) {
             float cx = s.cx * sx;
@@ -294,6 +294,187 @@ final class ThemeGradientOrnaments {
      * Replaces snowflakes on a pure gradient tile/slider/media/device-card bitmap.
      * Returns the original bitmap unchanged when ornament is ORNAMENT_SNOWFLAKE or no snowflakes exist.
      */
+    /**
+     * Applies both ornament variant (snowflake / star / butterfly) and strength (0..100%)
+     * to a raw tile bitmap. Strength 0 strips ornaments cleanly; strength 1..99 fades them.
+     */
+    static Bitmap applyOrnamentStrengthOnTile(Bitmap source, int ornament, int strengthPct) {
+        if (source == null || source.isRecycled()) {
+            return source;
+        }
+        int strength = Math.max(0, Math.min(100, strengthPct));
+        if (strength >= 100 && ornament == ORNAMENT_SNOWFLAKE) {
+            return source;
+        }
+        StrippedTile stripped = stripTileSnowflakes(source);
+        if (stripped == null) {
+            return source;
+        }
+        if (strength <= 0) {
+            return stripped.cleanBitmap;
+        }
+        float scale = strength / 100f;
+        if (ornament != ORNAMENT_SNOWFLAKE) {
+            return stampSpotsOnTile(stripped.cleanBitmap, stripped.spots,
+                    stripped.origWidth, stripped.origHeight, ornament, scale);
+        }
+        return blendRawSnowflakes(source, stripped.cleanBitmap, scale);
+    }
+
+    static Bitmap blendRawSnowflakes(Bitmap raw, Bitmap clean, float rawWeight) {
+        if (raw == null || clean == null || raw.getWidth() != clean.getWidth()
+                || raw.getHeight() != clean.getHeight()) {
+            return clean != null ? clean : raw;
+        }
+        float w = Math.max(0f, Math.min(1f, rawWeight));
+        if (w <= 0.005f) {
+            return clean;
+        }
+        if (w >= 0.995f) {
+            return raw;
+        }
+        int width = raw.getWidth();
+        int height = raw.getHeight();
+        int count = width * height;
+        int[] rawPx = new int[count];
+        int[] cleanPx = new int[count];
+        raw.getPixels(rawPx, 0, width, 0, 0, width, height);
+        clean.getPixels(cleanPx, 0, width, 0, 0, width, height);
+        float inv = 1f - w;
+        for (int i = 0; i < count; i++) {
+            int rp = rawPx[i];
+            int cp = cleanPx[i];
+            if (rp == cp) {
+                continue;
+            }
+            int a = clampByte(Math.round(((rp >>> 24) & 0xff) * w + ((cp >>> 24) & 0xff) * inv));
+            int r = clampByte(Math.round(((rp >>> 16) & 0xff) * w + ((cp >>> 16) & 0xff) * inv));
+            int g = clampByte(Math.round(((rp >>> 8) & 0xff) * w + ((cp >>> 8) & 0xff) * inv));
+            int b = clampByte(Math.round((rp & 0xff) * w + (cp & 0xff) * inv));
+            cleanPx[i] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        out.setDensity(raw.getDensity());
+        out.setPixels(cleanPx, 0, width, 0, 0, width, height);
+        return out;
+    }
+
+    static boolean applyOrnamentStrengthOnPureSurface(
+            int[] pixels, int w, int h, int ornament, int strengthPct, boolean allowCenterCircle) {
+        int strength = Math.max(0, Math.min(100, strengthPct));
+        if (pixels == null || w < 24 || h < 24 || (ornament == ORNAMENT_SNOWFLAKE && strength >= 100)) {
+            return false;
+        }
+        List<Spot> spots = detectSpots(pixels, w, h, false, allowCenterCircle);
+        if (spots.isEmpty()) {
+            return false;
+        }
+        int[] rawCopy = (ornament == ORNAMENT_SNOWFLAKE && strength > 0) ? pixels.clone() : null;
+        inpaintSpots(pixels, w, h, spots, false);
+        if (strength <= 0) {
+            return true;
+        }
+        float scale = strength / 100f;
+        if (ornament == ORNAMENT_SNOWFLAKE && rawCopy != null) {
+            float inv = 1f - scale;
+            for (int i = 0; i < pixels.length; i++) {
+                int rp = rawCopy[i];
+                int cp = pixels[i];
+                if (rp == cp) {
+                    continue;
+                }
+                int a = clampByte(Math.round(((rp >>> 24) & 0xff) * scale + ((cp >>> 24) & 0xff) * inv));
+                int r = clampByte(Math.round(((rp >>> 16) & 0xff) * scale + ((cp >>> 16) & 0xff) * inv));
+                int g = clampByte(Math.round(((rp >>> 8) & 0xff) * scale + ((cp >>> 8) & 0xff) * inv));
+                int b = clampByte(Math.round((rp & 0xff) * scale + (cp & 0xff) * inv));
+                pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            return true;
+        }
+        List<Spot> scaled = scaleSpotsAlpha(spots, scale);
+        stampOrnaments(pixels, w, h, scaled, ornament, null);
+        return true;
+    }
+
+    static boolean applyOrnamentStrengthOnAppIcon(
+            int[] pixels, int w, int h, BaseBackdropPlan plan, int ornament, int strengthPct) {
+        int strength = Math.max(0, Math.min(100, strengthPct));
+        if (pixels == null || plan == null || plan.width != w || plan.height != h
+                || plan.spots.isEmpty() || (ornament == ORNAMENT_SNOWFLAKE && strength >= 100)) {
+            return false;
+        }
+        int[] rawCopy = (ornament == ORNAMENT_SNOWFLAKE && strength > 0) ? pixels.clone() : null;
+        boolean[] allowedMask = new boolean[w * h];
+        List<Spot> activeSpots = new ArrayList<>(plan.spots.size());
+        for (Spot spot : plan.spots) {
+            int total = 0;
+            int matched = 0;
+            for (int y = spot.minY; y <= spot.maxY; y++) {
+                int row = y * w;
+                for (int x = spot.minX; x <= spot.maxX; x++) {
+                    if (!inSpotDisc(spot, x, y)) {
+                        continue;
+                    }
+                    int idx = row + x;
+                    int bc = plan.rawPixels[idx];
+                    if (((bc >>> 24) & 0xff) < 16) {
+                        continue;
+                    }
+                    total++;
+                    if (maxChannelDiff(pixels[idx], bc) <= 44) {
+                        matched++;
+                        allowedMask[idx] = true;
+                        pixels[idx] = plan.cleanPixels[idx];
+                    }
+                }
+            }
+            if (total > 0 && matched >= total * 0.40f) {
+                activeSpots.add(spot);
+            }
+        }
+        if (activeSpots.isEmpty()) {
+            return false;
+        }
+        if (strength <= 0) {
+            return true;
+        }
+        float scale = strength / 100f;
+        if (ornament == ORNAMENT_SNOWFLAKE && rawCopy != null) {
+            float inv = 1f - scale;
+            for (int i = 0; i < pixels.length; i++) {
+                if (!allowedMask[i]) {
+                    continue;
+                }
+                int rp = rawCopy[i];
+                int cp = pixels[i];
+                if (rp == cp) {
+                    continue;
+                }
+                int a = clampByte(Math.round(((rp >>> 24) & 0xff) * scale + ((cp >>> 24) & 0xff) * inv));
+                int r = clampByte(Math.round(((rp >>> 16) & 0xff) * scale + ((cp >>> 16) & 0xff) * inv));
+                int g = clampByte(Math.round(((rp >>> 8) & 0xff) * scale + ((cp >>> 8) & 0xff) * inv));
+                int b = clampByte(Math.round((rp & 0xff) * scale + (cp & 0xff) * inv));
+                pixels[i] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+            return true;
+        }
+        stampOrnaments(pixels, w, h, scaleSpotsAlpha(activeSpots, scale), ornament, allowedMask);
+        return true;
+    }
+
+    private static List<Spot> scaleSpotsAlpha(List<Spot> spots, float scale) {
+        if (scale >= 0.995f) {
+            return spots;
+        }
+        List<Spot> out = new ArrayList<>(spots.size());
+        for (Spot s : spots) {
+            out.add(new Spot(s.cx, s.cy, s.width, s.height, s.peakAlpha * scale,
+                    clampByte(Math.round(s.maxOrigAlpha * scale)),
+                    s.minX, s.minY, s.maxX, s.maxY, s.rx, s.ry));
+        }
+        return out;
+    }
+
     static Bitmap replaceOnTileBitmap(Bitmap source, int ornament) {
         if (source == null || source.isRecycled() || ornament == ORNAMENT_SNOWFLAKE) {
             return source;
@@ -1186,6 +1367,81 @@ final class ThemeGradientOrnaments {
             int nb = clampByte(Math.round((sb * sa + db * dstA * (1f - sa)) / outA));
             int fa = Math.min(capA, clampByte(Math.round(outA * 255f)));
             pixels[i] = (fa << 24) | (nr << 16) | (ng << 8) | nb;
+        }
+    }
+
+    static void drawPreviewOrnament(
+            Canvas canvas, float cx, float cy, float diameter, int alpha, int ornament, boolean rightSide) {
+        if (alpha <= 0 || diameter <= 1f) {
+            return;
+        }
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        if (ornament == ORNAMENT_STAR) {
+            paint.setStyle(Paint.Style.FILL);
+            drawAuroraStar(canvas, paint, cx, cy, diameter, alpha, rightSide ? 1 : 0);
+        } else if (ornament == ORNAMENT_BUTTERFLY) {
+            paint.setStyle(Paint.Style.FILL);
+            drawVioletButterfly(canvas, paint, cx, cy, diameter, alpha, rightSide, rightSide ? 1 : 0);
+        } else {
+            float r = diameter * 0.46f;
+            int mainAlpha = clampByte(alpha);
+            int softAlpha = clampByte(Math.round(alpha * 0.34f));
+            canvas.save();
+            canvas.translate(cx, cy);
+            canvas.rotate(rightSide ? 12f : -18f);
+
+            paint.setStyle(Paint.Style.FILL);
+            paint.setShader(new android.graphics.RadialGradient(
+                    0f, 0f, r * 1.08f,
+                    new int[]{(softAlpha << 24) | 0x00f4f9ff, 0x00ffffff},
+                    new float[]{0f, 1f},
+                    android.graphics.Shader.TileMode.CLAMP));
+            canvas.drawCircle(0f, 0f, r * 1.08f, paint);
+            paint.setShader(null);
+
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+            float mainStroke = Math.max(0.75f, diameter * 0.024f);
+            float fineStroke = Math.max(0.6f, mainStroke * 0.72f);
+            paint.setColor((mainAlpha << 24) | 0x00ffffff);
+            for (int k = 0; k < 6; k++) {
+                canvas.save();
+                canvas.rotate(k * 60f);
+                paint.setStrokeWidth(mainStroke);
+                canvas.drawLine(0f, -r * 0.14f, 0f, -r, paint);
+
+                paint.setStrokeWidth(fineStroke);
+                float outerY = -r * 0.68f;
+                float outerLen = r * 0.25f;
+                canvas.drawLine(0f, outerY, -outerLen * 0.72f, outerY - outerLen * 0.68f, paint);
+                canvas.drawLine(0f, outerY, outerLen * 0.72f, outerY - outerLen * 0.68f, paint);
+
+                float innerY = -r * 0.40f;
+                float innerLen = r * 0.20f;
+                canvas.drawLine(0f, innerY, -innerLen * 0.76f, innerY - innerLen * 0.64f, paint);
+                canvas.drawLine(0f, innerY, innerLen * 0.76f, innerY - innerLen * 0.64f, paint);
+                canvas.restore();
+            }
+
+            Path hex = new Path();
+            float hr = r * 0.20f;
+            for (int k = 0; k < 6; k++) {
+                double rad = Math.toRadians(k * 60.0 - 30.0);
+                float hx = (float) (Math.cos(rad) * hr);
+                float hy = (float) (Math.sin(rad) * hr);
+                if (k == 0) {
+                    hex.moveTo(hx, hy);
+                } else {
+                    hex.lineTo(hx, hy);
+                }
+            }
+            hex.close();
+            paint.setStrokeWidth(fineStroke);
+            canvas.drawPath(hex, paint);
+            paint.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(0f, 0f, Math.max(0.8f, r * 0.07f), paint);
+            canvas.restore();
         }
     }
 

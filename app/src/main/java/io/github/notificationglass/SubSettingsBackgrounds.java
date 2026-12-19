@@ -819,6 +819,10 @@ final class SubSettingsBackgrounds {
                 fill = 0x38FFFFFF;
             }
         }
+        if (SurfaceOptions.isGlass(wallpaper.cardMode())
+                && CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, radius)) {
+            return true;
+        }
         return CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, radius, radius, fill, 0x40FFFFFF);
     }
 
@@ -1314,8 +1318,13 @@ final class SubSettingsBackgrounds {
         if (custom && isCloudPackage()) {
             if (isCloudTopTipsSurface(view)) {
                 if (isCloudTopTips(view)) {
-                    drawCloudFill(view, canvas, wallpaper, FROSTED_FILL,
-                            Math.min(view.getHeight() / 2f, 20f * DarkOverlayAppearance.density(view)));
+                    float density = DarkOverlayAppearance.density(view);
+                    float radiusDp = density > 0f ? Math.min(view.getHeight() / (2f * density), 20f) : 20f;
+                    if (!SurfaceOptions.isGlass(wallpaper.cardMode())
+                            || !CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, radiusDp)) {
+                        drawCloudFill(view, canvas, wallpaper, FROSTED_FILL,
+                                Math.min(view.getHeight() / 2f, 20f * density));
+                    }
                 }
                 return true;
             }
@@ -1401,6 +1410,10 @@ final class SubSettingsBackgrounds {
                 float top = hasAdjacentThirdBatchRow(row, rowEntry, -1) ? 0f : 16f;
                 float bottom = hasAdjacentThirdBatchRow(row, rowEntry, 1) ? 0f : 16f;
                 return CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, top, bottom);
+            }
+            if (SurfaceOptions.isGlass(wallpaper.cardMode())
+                    && CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, 16f)) {
+                return true;
             }
             return CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, 16f, 16f);
         }
@@ -1732,9 +1745,12 @@ final class SubSettingsBackgrounds {
         }
         if (CardAppearance.isCardListView(view)) {
             if (PKG_NOTIFICATION.equals(activePackage)
-                    && ("show_on_lock_screen".equals(entry) || "show_on_banner".equals(entry))) {
-                if (ready && CardAppearance.drawRoundedCardBackground(
-                        view, canvas, wallpaper, 14f, 14f)) {
+                    && ("show_on_lock_screen".equals(entry) || "show_on_banner".equals(entry)
+                            || "badge_setting_entry_container".equals(entry))) {
+                boolean drawn = ready && (SurfaceOptions.isGlass(wallpaper.cardMode())
+                        ? CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, 14f)
+                        : CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, 14f, 14f));
+                if (drawn) {
                     styleTextOnly(view);
                     return true;
                 }
@@ -1798,7 +1814,7 @@ final class SubSettingsBackgrounds {
             String entry, boolean ready) {
         if (PKG_WIRELESS.equals(activePackage) && wallpaper.cardMode() != SurfaceOptions.DEFAULT
                 && isWirelessDetailActionCard(view, entry)) {
-            if (CardAppearance.drawLiquidGlassRoundedCard(view, canvas, wallpaper, 16f)) {
+            if (CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, 16f)) {
                 if (isInstanceOfName(view, SECURITY_CARD_VIEW)) {
                     clearCouiCardSurface(view);
                 }
@@ -1816,14 +1832,14 @@ final class SubSettingsBackgrounds {
                 return CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, 18f, 0f);
             }
             if (entry.startsWith("entrance_card_") && view instanceof ViewGroup) {
-                if (CardAppearance.drawLiquidGlassRoundedCard(view, canvas, wallpaper, 18f)) {
+                if (CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, 18f)) {
                     styleCardRow(view);
                     return true;
                 }
                 return false;
             }
             if (isLinkerGuideCard(view)) {
-                if (CardAppearance.drawLiquidGlassRoundedCard(view, canvas, wallpaper, 18f)) {
+                if (CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, 18f)) {
                     clearLinkerCarouselCards(view);
                     styleCardRow(view);
                     return true;
@@ -1864,7 +1880,7 @@ final class SubSettingsBackgrounds {
 
         if (ready && PKG_AI.equals(activePackage) && "super_item_layout".equals(entry)
                 && isInstanceOfName(view, "com.coui.appcompat.cardview.COUICardView")) {
-            if (wallpaper.cardMode() != SurfaceOptions.GLASS) {
+            if (!SurfaceOptions.isGlass(wallpaper.cardMode())) {
                 applyCouiCardViewStyle(view, wallpaper);
                 return false;
             }
@@ -1902,7 +1918,7 @@ final class SubSettingsBackgrounds {
         if (listContainer || isManualStandaloneCard(entry)) {
             boolean drawn = listContainer
                     ? CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, 16f, 16f)
-                    : CardAppearance.drawLiquidGlassRoundedCard(view, canvas, wallpaper, 16f);
+                    : CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, 16f);
             if (drawn) {
                 styleCardRow(view);
                 return true;
@@ -1944,7 +1960,7 @@ final class SubSettingsBackgrounds {
         boolean questionList = "question_list".equals(entry);
         boolean drawn = questionList
                 ? CardAppearance.drawRoundedCardBackground(view, canvas, wallpaper, radius, radius)
-                : CardAppearance.drawLiquidGlassRoundedCard(view, canvas, wallpaper, radius > 0f ? radius : 20f);
+                : CardAppearance.drawForcedLiquidGlassRoundedCard(view, canvas, wallpaper, radius > 0f ? radius : 20f);
         if (!drawn) {
             return false;
         }
@@ -2439,7 +2455,7 @@ final class SubSettingsBackgrounds {
             } else {
                 restoreLinkerSupportAppCard(node);
             }
-        } else if (ready && customCards && wallpaper.cardMode() != SurfaceOptions.GLASS
+        } else if (ready && customCards && !SurfaceOptions.isGlass(wallpaper.cardMode())
                 && PKG_AI.equals(activePackage) && "super_item_layout".equals(entry)
                 && isInstanceOfName(node, "com.coui.appcompat.cardview.COUICardView")) {
             applyCouiCardViewStyle(node, wallpaper);
@@ -3691,8 +3707,7 @@ final class SubSettingsBackgrounds {
                         return;
                     }
                     Canvas canvas = (Canvas) param.args[0];
-                    CardAppearance.drawFrostedCard(view, canvas, wallpaper, area, path, FROSTED_FILL,
-                            isCloudPackage() ? 165 : 235);
+                    LiquidGlass.drawLiquidCapsule(canvas, view, wallpaper, area, path, area.height() * .5f);
                     if (fSetItemsTitleTextColor != null && textStyled.put(view, Boolean.TRUE) == null) {
                         try {
                             fSetItemsTitleTextColor.invoke(view, navTextColors);
@@ -3887,11 +3902,7 @@ final class SubSettingsBackgrounds {
                 capsule.roundOut(area);
                 capsulePath.reset();
                 capsulePath.addRoundRect(capsule, radius, radius, Path.Direction.CW);
-                CardAppearance.drawFrostedCard(view, canvas, lockWallpaper, area, capsulePath, FROSTED_FILL, 165);
-                paint.setColor(0x22FFFFFF);
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(density);
-                canvas.drawRoundRect(capsule, radius, radius, paint);
+                LiquidGlass.drawLiquidCapsule(canvas, view, lockWallpaper, area, capsulePath, radius);
                 paint.setStyle(Paint.Style.FILL);
                 View selectedItem = findSelectedCloudNavChild(view);
                 if (selectedItem != null && selectedItem.getWidth() > 0 && selectedItem.getHeight() > 0) {
@@ -4264,9 +4275,24 @@ final class SubSettingsBackgrounds {
             MANUAL_WEB_INJECTED.put(webView, now);
         }
         boolean styleCards = wallpaper.cardMode() != SurfaceOptions.DEFAULT;
+        boolean glassMode = wallpaper.cardMode() != SurfaceOptions.COLOR;
+        boolean flatGlassMode = wallpaper.cardMode() == SurfaceOptions.FLAT_GLASS;
+        MaterialParams mp = MaterialParams.current();
+        int blurPct = mp.glassBlur();
+        int blurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(10f * blurPct / 100f)));
+        int flatBlurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(11f * blurPct / 100f)));
+        float specScale = Math.max(0f, Math.min(2.0f, mp.glassSpecular() / 100f));
+        float tintScale = Math.max(0f, Math.min(2.0f, mp.glassTint() / 100f));
+        int grainPct = glassMode ? mp.glassGrain() : 0;
+        float bodyBase = Math.max(0.08f, Math.min(0.42f, (100 - wallpaper.params().transparency()) / 100f * 0.34f));
+        float bodyAlpha = Math.min(0.78f, bodyBase * tintScale);
         String cardFill;
         String subCardFill;
-        if (wallpaper.cardMode() == SurfaceOptions.COLOR) {
+        String cardShadow = "none";
+        String subCardShadow = "none";
+        String cardBlur = "";
+        String subCardBlur = "";
+        if (!glassMode) {
             int c = wallpaper.surfaceColor();
             int r = Color.red(c);
             int g = Color.green(c);
@@ -4274,11 +4300,66 @@ final class SubSettingsBackgrounds {
             cardFill = "rgba(" + r + "," + g + "," + b + ",0.86)";
             subCardFill = "rgba(" + Math.min(255, r + 18) + "," + Math.min(255, g + 18) + ","
                     + Math.min(255, b + 18) + ",0.72)";
+        } else if (flatGlassMode) {
+            String f0 = String.format(java.util.Locale.US, "%.2f", Math.min(0.36f, 0.14f * tintScale));
+            String f1 = String.format(java.util.Locale.US, "%.2f", Math.min(0.24f, 0.06f * tintScale));
+            String f2 = String.format(java.util.Locale.US, "%.2f", Math.min(0.30f, 0.10f * tintScale));
+            String f3 = String.format(java.util.Locale.US, "%.2f", Math.min(0.38f, 0.15f * tintScale));
+            String subA = String.format(java.util.Locale.US, "%.2f", Math.min(0.28f, 0.10f * tintScale));
+            cardFill = "linear-gradient(180deg,rgba(94,99,114," + f0 + ") 0%,rgba(0,0,0," + f1
+                    + ") 26%,rgba(0,0,0," + f2 + ") 72%,rgba(94,99,114," + f3 + ") 100%)";
+            subCardFill = "rgba(255,255,255," + subA + ")";
+            if (specScale > 0.01f) {
+                String rt = String.format(java.util.Locale.US, "%.2f", Math.min(0.95f, 0.69f * specScale));
+                String rb = String.format(java.util.Locale.US, "%.2f", Math.min(0.85f, 0.40f * specScale));
+                String rs = String.format(java.util.Locale.US, "%.2f", Math.min(0.75f, 0.27f * specScale));
+                String srt = String.format(java.util.Locale.US, "%.2f", Math.min(0.75f, 0.44f * specScale));
+                String srb = String.format(java.util.Locale.US, "%.2f", Math.min(0.65f, 0.25f * specScale));
+                String srs = String.format(java.util.Locale.US, "%.2f", Math.min(0.55f, 0.19f * specScale));
+                cardShadow = "inset 0 1px 1px rgba(255,255,255," + rt + "),inset 0 -1px 1px rgba(255,255,255," + rb
+                        + "),inset 1px 0 1px rgba(255,255,255," + rs + "),inset -1px 0 1px rgba(255,255,255," + rs + ")";
+                subCardShadow = "inset 0 1px 1px rgba(255,255,255," + srt + "),inset 0 -1px 1px rgba(255,255,255," + srb
+                        + "),inset 1px 0 1px rgba(255,255,255," + srs + "),inset -1px 0 1px rgba(255,255,255," + srs + ")";
+            }
+            cardBlur = "none";
+            subCardBlur = "none";
         } else {
-            cardFill = "rgba(255,255,255,0.16)";
-            subCardFill = "rgba(255,255,255,0.10)";
+            String sheen = String.format(java.util.Locale.US, "%.2f", Math.min(0.34f, 0.18f * specScale));
+            String topHi = String.format(java.util.Locale.US, "%.2f", Math.min(0.34f, 0.11f * specScale));
+            String alphaStr = String.format(java.util.Locale.US, "%.2f", bodyAlpha);
+            String alphaDeep = String.format(java.util.Locale.US, "%.2f", Math.min(0.84f, bodyAlpha * 1.18f));
+            String subAlpha = String.format(java.util.Locale.US, "%.2f", Math.min(0.45f, bodyAlpha * 0.65f));
+            cardFill = "radial-gradient(120% 90% at 14% 6%,rgba(255,255,255," + sheen
+                    + ") 0%,rgba(255,255,255,0) 48%),linear-gradient(180deg,rgba(255,255,255," + topHi
+                    + ") 0%,rgba(16,24,38," + alphaStr + ") 32%,rgba(16,24,38," + alphaDeep
+                    + ") 78%,rgba(255,255,255," + topHi + ") 100%)";
+            subCardFill = "linear-gradient(180deg,rgba(255,255,255," + topHi
+                    + ") 0%,rgba(16,24,38," + subAlpha + ") 40%,rgba(16,24,38," + alphaStr + ") 100%)";
+            if (specScale > 0.01f) {
+                String edgeTop = String.format(java.util.Locale.US, "%.2f", Math.min(0.95f, 0.72f * specScale));
+                String edgeSide = String.format(java.util.Locale.US, "%.2f", Math.min(0.82f, 0.36f * specScale));
+                String edgeBot = String.format(java.util.Locale.US, "%.2f", Math.min(0.86f, 0.48f * specScale));
+                String bloom = String.format(java.util.Locale.US, "%.2f", Math.min(0.36f, 0.16f * specScale));
+                cardShadow = "inset 0 1.5px 1.5px rgba(255,255,255," + edgeTop
+                        + "),inset 0 -1.5px 2px rgba(255,255,255," + edgeBot
+                        + "),inset 1.5px 0 1.5px rgba(255,255,255," + edgeSide
+                        + "),inset -1.5px 0 1.5px rgba(255,255,255," + edgeSide
+                        + "),inset 0 0 12px rgba(255,255,255," + bloom
+                        + "),0 6px 18px rgba(0,0,0,0.20)";
+                subCardShadow = "inset 0 1px 1px rgba(255,255,255," + edgeBot
+                        + "),inset 0 -1px 1px rgba(255,255,255," + edgeSide
+                        + "),inset 0 0 8px rgba(255,255,255," + bloom + ")";
+            } else {
+                cardShadow = "0 6px 18px rgba(0,0,0,0.20)";
+            }
+            cardBlur = blurPx > 0 ? "blur(" + blurPx + "px) saturate(1.42) brightness(1.06)" : "none";
+            subCardBlur = blurPx > 0 ? "blur(" + Math.max(1, blurPx / 2) + "px) saturate(1.25)" : "none";
         }
-        String js = buildManualWebThemeJs(cardFill, subCardFill, feedback, styleCards);
+        String wpUri = glassMode && blurPct > 0
+                ? wallpaper.webViewBlurredWallpaperDataUri(webView, false, blurPct) : "";
+        float[] wpGeo = LockWallpaper.webViewBackdropGeometry(webView);
+        String js = buildManualWebThemeJs(cardFill, subCardFill, cardShadow, subCardShadow, cardBlur,
+                subCardBlur, grainPct, glassMode, feedback, styleCards, wpUri, wpGeo);
         Runnable inject = () -> {
             if (!webView.isAttachedToWindow()) {
                 return;
@@ -4303,11 +4384,59 @@ final class SubSettingsBackgrounds {
         }
     }
 
-    private static String buildManualWebThemeJs(String cardFill, String subCardFill, boolean feedback,
-            boolean styleCards) {
+    private static String buildManualWebThemeJs(String cardFill, String subCardFill,
+            String cardShadow, String subCardShadow, String cardBlur, String subCardBlur,
+            int grainPct, boolean glassMode, boolean feedback, boolean styleCards,
+            String wpUri, float[] wpGeo) {
+        String wpQuoted = org.json.JSONObject.quote(wpUri != null ? wpUri : "");
+        int wpOffX = wpGeo != null && wpGeo.length >= 4 ? Math.round(wpGeo[0]) : 0;
+        int wpOffY = wpGeo != null && wpGeo.length >= 4 ? Math.round(wpGeo[1]) : 0;
+        int wpW = wpGeo != null && wpGeo.length >= 4 ? Math.round(wpGeo[2]) : 0;
+        int wpH = wpGeo != null && wpGeo.length >= 4 ? Math.round(wpGeo[3]) : 0;
         return "(function(){"
-                + "var CF='" + cardFill + "',SF='" + subCardFill + "',feedback=" + feedback
-                + ",SC=" + styleCards + ";"
+                + "var CF='" + cardFill + "',SF='" + subCardFill + "',CS='" + cardShadow
+                + "',SS='" + subCardShadow + "',CB='" + cardBlur + "',SB='" + subCardBlur
+                + "',GP=" + grainPct + ",GM=" + glassMode + ",feedback=" + feedback
+                + ",SC=" + styleCards + ",WP=" + wpQuoted + ",WX=" + wpOffX + ",WY=" + wpOffY
+                + ",WW=" + wpW + ",WH=" + wpH + ";"
+                + "function mkGrain(p){if(p<=0)return '';try{var s=64,c=document.createElement('canvas');"
+                + "c.width=s;c.height=s;var x=c.getContext('2d'),im=x.createImageData(s,s),d=im.data,"
+                + "sd=0x6d2b79f5,sc=Math.min(1,p/100);for(var i=0;i<s*s;i++){sd=(sd^(sd<<13))|0;"
+                + "sd=(sd^(sd>>>17))|0;sd=(sd^(sd<<5))|0;var v=(sd&1)===0?255:0;"
+                + "var a=Math.round((((sd>>>8)&255)*84/255)*sc),o=i<<2;d[o]=v;d[o+1]=v;d[o+2]=v;d[o+3]=a;}"
+                + "x.putImageData(im,0,0);return 'url(\"'+c.toDataURL('image/png')+'\")';}catch(e){return '';}}"
+                + "var GU=GM?mkGrain(GP):'';"
+                + "function syncThemeCss(){"
+                + "var ow=document.getElementById('__ng_svc_wp');if(ow)ow.remove();"
+                + "var st=document.getElementById('__ng_service_style');"
+                + "if(!st){st=document.createElement('style');st.id='__ng_service_style';"
+                + "(document.head||document.documentElement).appendChild(st);}"
+                + "var hasWp=GM&&WP&&WW>0&&WH>0;"
+                + "if(hasWp){var rt=document.documentElement.style;rt.setProperty('--ng-wx',WX+'px');"
+                + "rt.setProperty('--ng-wy',WY+'px');rt.setProperty('--ng-ww',WW+'px');rt.setProperty('--ng-wh',WH+'px');}"
+                + "var bgRule;"
+                + "if(GM){var ls=[],sz=[],rp=[],ps=[],at=[];"
+                + "if(GU){ls.push(GU);sz.push('16px 16px');rp.push('repeat');ps.push('0 0');at.push('scroll');}"
+                + "ls.push(CF);var gc=CF.indexOf('radial-gradient')!==-1?2:1;"
+                + "for(var gi=0;gi<gc;gi++){sz.push('100% 100%');rp.push('no-repeat');ps.push('0 0');at.push('scroll');}"
+                + "if(hasWp){ls.push('url(\"'+WP+'\")');sz.push('var(--ng-ww) var(--ng-wh)');rp.push('no-repeat');"
+                + "ps.push('var(--ng-wx) var(--ng-wy)');at.push('fixed');}"
+                + "bgRule='background-color:transparent!important;background-image:'+ls.join(',')+'!important;'"
+                + "+'background-size:'+sz.join(',')+'!important;background-repeat:'+rp.join(',')+'!important;'"
+                + "+'background-position:'+ps.join(',')+'!important;background-attachment:'+at.join(',')+'!important;';}"
+                + "else{bgRule='background:'+CF+'!important;';}"
+                + "var subRule=GM&&SF.indexOf('gradient')!==-1"
+                + "?('background-color:transparent!important;background-image:'+SF+'!important;')"
+                + ":('background:'+SF+'!important;');"
+                + "var blurRule=hasWp?'-webkit-backdrop-filter:none!important;backdrop-filter:none!important;':"
+                + "(CB?('-webkit-backdrop-filter:'+CB+'!important;backdrop-filter:'+CB+'!important;'):'');"
+                + "var subBlurRule=SB?('-webkit-backdrop-filter:'+SB+'!important;backdrop-filter:'+SB+'!important;'):'';"
+                + "var bdRule=GM?'border:none!important;':'border:1px solid rgba(255,255,255,0.22)!important;';"
+                + "var subBdRule=GM?'border:none!important;':'border:1px solid rgba(255,255,255,0.14)!important;';"
+                + "st.textContent='html,body,#app{background:transparent!important;background-image:none!important;}'"
+                + "+'[data-ng-card=\"1\"]{'+bgRule+blurRule+bdRule+'box-shadow:'+CS+'!important;}'"
+                + "+'[data-ng-card=\"sub\"]{'+subRule+subBlurRule+subBdRule+'box-shadow:'+SS+'!important;}';"
+                + "}"
                 + "function pRgb(s){if(!s)return null;var m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
                 + "if(!m)return null;return[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]];}"
                 + "function isLightGray(c){if(!c||c[3]<0.65)return false;var mx=Math.max(c[0],c[1],c[2]),mn=Math.min(c[0],c[1],c[2]);"
@@ -4322,18 +4451,15 @@ final class SubSettingsBackgrounds {
                 + "var ir=imgs[i].getBoundingClientRect();if(ir.width>=r.width*0.55&&ir.height>=r.height*0.55)return true;}"
                 + "return false;}"
                 + "function apply(){"
-                + "var st=document.getElementById('__ng_service_style');"
-                + "if(!st){st=document.createElement('style');st.id='__ng_service_style';"
-                + "st.textContent='html,body,#app{background:transparent!important;background-image:none!important;}';"
-                + "(document.head||document.documentElement).appendChild(st);}"
+                + "syncThemeCss();"
                 + "var vw=window.innerWidth||360;"
                 + "var nodes=document.querySelectorAll('body *');"
                 + "for(var i=0;i<nodes.length;i++){var el=nodes[i];var tag=el.tagName;"
                 + "if(tag==='SCRIPT'||tag==='STYLE'||tag==='IMG'||tag==='VIDEO'||tag==='CANVAS'||tag==='SOURCE')continue;"
-                + "if(el.closest('[data-ng-banner=\"1\"]'))continue;"
+                + "if(el.id==='__ng_svc_wp'||el.closest('[data-ng-banner=\"1\"]'))continue;"
                 + "var cs=getComputedStyle(el);var rect=el.getBoundingClientRect();"
                 + "if(rect.width<=0||rect.height<=0)continue;"
-                + "var bgImg=cs.backgroundImage;var hasUrlBg=bgImg&&bgImg.indexOf('url(')!==-1;"
+                + "var bgImg=cs.backgroundImage;var hasUrlBg=bgImg&&bgImg.indexOf('url(')!==-1&&!el.hasAttribute('data-ng-card');"
                 + "if(hasUrlBg&&rect.width>=vw*0.55&&rect.height>=70){el.setAttribute('data-ng-banner','1');continue;}"
                 + "if(rect.width>=vw*0.65&&rect.height>=90&&rect.height<=260&&hasPromoImg(el,rect)){"
                 + "el.setAttribute('data-ng-banner','1');continue;}"
@@ -4371,11 +4497,12 @@ final class SubSettingsBackgrounds {
                 + "else if(!SC){el.setAttribute('data-ng-native-card','1');}"
                 + "else if(isFixed){el.style.setProperty('background','rgba(34,38,52,0.78)','important');"
                 + "el.style.setProperty('border','1px solid rgba(255,255,255,0.28)','important');"
-                + "el.style.setProperty('box-shadow','none','important');el.setAttribute('data-ng-card','1');}"
+                + "el.style.setProperty('box-shadow','none','important');el.setAttribute('data-ng-card','fixed');}"
                 + "else{var nested=el.parentElement&&el.parentElement.closest('[data-ng-card=\"1\"]');"
-                + "el.style.setProperty('background',nested?SF:CF,'important');"
-                + "el.style.setProperty('border','1px solid rgba(255,255,255,'+(nested?'0.14':'0.22')+')','important');"
-                + "el.style.setProperty('box-shadow','none','important');el.setAttribute('data-ng-card','1');}"
+                + "el.style.removeProperty('background');el.style.removeProperty('background-image');"
+                + "el.style.removeProperty('border');el.style.removeProperty('box-shadow');"
+                + "el.style.removeProperty('backdrop-filter');el.style.removeProperty('-webkit-backdrop-filter');"
+                + "el.setAttribute('data-ng-card',nested?'sub':'1');}"
                 + "}"
                 + "var inNativeCard=!SC&&el.closest('[data-ng-native-card=\"1\"]');"
                 + "if((isDarkGray(fg)||isDeepBlue(fg))&&el.closest('[data-ng-feedback-button]')){"

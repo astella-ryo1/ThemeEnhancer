@@ -1,5 +1,7 @@
 package io.github.notificationglass;
 
+import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
@@ -58,6 +60,7 @@ final class LiquidGlass {
             uniform float refractionAmount;
             uniform float depthEffect;
             uniform float chromaticAberration;
+            uniform float2 tiltOffset;
             """ + GEOMETRY + """
             float circleMap(float x) {
                 return 1.0 - sqrt(max(0.0, 1.0 - x * x));
@@ -77,11 +80,12 @@ final class LiquidGlass {
                 float gradRadius = min(radius * 1.5, min(halfSize.x, halfSize.y));
                 float2 grad = safeNormalize(gradSdRoundedRect(centeredCoord, halfSize, gradRadius)
                         + depthEffect * safeNormalize(centeredCoord + float2(0.0001)));
+                float2 tiltedGrad = safeNormalize(grad + tiltOffset);
 
-                float2 refractedCoord = coord + d * grad;
+                float2 refractedCoord = coord + d * tiltedGrad;
                 float dispersionIntensity = chromaticAberration * ((centeredCoord.x * centeredCoord.y)
                         / max(halfSize.x * halfSize.y, 1.0));
-                float2 dispersedCoord = d * grad * dispersionIntensity;
+                float2 dispersedCoord = d * tiltedGrad * dispersionIntensity;
 
                 half4 color = half4(0.0);
                 half4 red = content.eval(refractedCoord + dispersedCoord);
@@ -128,6 +132,10 @@ final class LiquidGlass {
             uniform float crossWindow;
             uniform float4 bodyTint;
             uniform float specularScale;
+            uniform float2 lightDir;
+            uniform float3 lightTint;
+            uniform float lightIntensity;
+            uniform float dynamicAmount;
             """ + GEOMETRY + """
             half4 layer(half3 rgb, float opacity) {
                 half a = half(clamp(opacity, 0.0, 1.0));
@@ -149,18 +157,31 @@ final class LiquidGlass {
                         30.0, max(0.0, y * 2.0 - 1.0));
                 float darkVeil = mix(mix(18.0, 4.0, min(y * 2.0, 1.0)),
                         14.0, max(0.0, y * 2.0 - 1.0));
+                float effSpec = specularScale * lightIntensity;
+                half3 tint = half3(lightTint);
                 half4 baseBody = layer(half3(bodyTint.rgb), float(bodyTint.a));
-                half4 sheen = layer(half3(1.0), mix(veil, darkVeil, darkSurface) * specularScale / 255.0);
+                float2 dir = safeNormalize(lightDir);
+                float2 uv = coord / max(halfSize, float2(1.0));
+                float proj = dot(uv, dir);
+                float glareBand = exp(-pow((proj - 0.28) * 1.95, 2.0));
+                float broadLit = clamp(0.5 + 0.5 * proj, 0.0, 1.0);
+                float dynamicSheen = (glareBand * 0.15 + broadLit * 0.05)
+                        * mix(1.0, 0.72, darkSurface) * dynamicAmount * effSpec;
+                half4 sheen = layer(tint, mix(veil, darkVeil, darkSurface) * effSpec / 255.0 + dynamicSheen);
                 half4 result = over(sheen, baseBody);
-                if (sd > 0.5 || distanceDp >= 6.0 || specularScale <= 0.001) {
+                if (sd > 0.5 || distanceDp >= 6.0 || effSpec <= 0.001) {
                     return result;
                 }
 
                 float2 n = gradSdRoundedRect(coord, halfSize, radius);
-                float primary = pow(max(dot(n, normalize(float2(-0.65, -0.76))), 0.0), 2.2);
-                float secondary = pow(max(dot(n, normalize(float2(0.65, 0.76))), 0.0), 2.4);
+                float primary = pow(max(dot(n, dir), 0.0), 2.2);
+                float secondary = pow(max(dot(n, -dir), 0.0), 2.4);
                 float spec = primary + 0.55 * secondary;
-                float light = 0.26 + 0.74 * spec;
+                float2 rimDir = safeNormalize(mix(n, safeNormalize(uv + float2(0.0001)), 0.62 * dynamicAmount));
+                float dynPrimary = pow(max(dot(rimDir, dir), 0.0), 2.2);
+                float dynSecondary = pow(max(dot(rimDir, -dir), 0.0), 3.0);
+                float dynLight = 0.08 + 1.38 * dynPrimary + 0.32 * dynSecondary;
+                float light = mix(0.26 + 0.74 * spec, dynLight, dynamicAmount);
 
                 float shadow = max(n.y, 0.0) * (1.0 - smoothstep(0.8, 6.0, distanceDp));
                 result = over(layer(mix(half3(0.094, 0.157, 0.235), half3(0.0), half(darkSurface)),
@@ -168,19 +189,21 @@ final class LiquidGlass {
                 float edge = 1.0 - smoothstep(0.65, 1.2, distanceDp);
                 result = over(layer(half3(0.212, 0.29, 0.4),
                         edge * (1.0 - darkSurface) * specularScale * (40.0 / 255.0)), result);
-                float crisp = edge * light * mix(0.33, 0.90, darkSurface) * specularScale;
-                float bloom = smoothstep(0.55, 1.2, distanceDp)
-                        * (1.0 - smoothstep(1.2, 3.6, distanceDp)) * light * specularScale;
-                result = over(layer(half3(1.0), crisp + bloom * mix(0.95, 0.66, darkSurface)), result);
+                float crispBoost = mix(1.0, 1.22, dynamicAmount);
+                float crisp = edge * light * mix(0.33, 0.90, darkSurface) * effSpec * crispBoost;
+                float bloomOuter = mix(3.6, 5.0, dynamicAmount);
+                float bloom = smoothstep(0.50, 1.2, distanceDp)
+                        * (1.0 - smoothstep(1.2, bloomOuter, distanceDp)) * light * effSpec;
+                result = over(layer(tint, crisp + bloom * mix(0.95, 0.66, darkSurface)), result);
 
                 if (crossWindow > 0.5) {
                     half3 prism = mix(half3(0.48, 0.88, 1.0), half3(0.75, 0.62, 1.0),
                             half(clamp(n.x * 0.5 + 0.5, 0.0, 1.0)));
                     prism = mix(prism, half3(1.0, 0.78, 0.59), half(max(n.y, 0.0)));
-                    float iridescence = (1.0 - smoothstep(0.4, 2.1, distanceDp)) * light * 0.25 * specularScale;
-                    result = over(layer(prism, iridescence), result);
+                    float iridescence = (1.0 - smoothstep(0.4, 2.1, distanceDp)) * light * 0.25 * effSpec;
+                    result = over(layer(prism * tint, iridescence), result);
                     float meniscus = max(-n.y, 0.0) * (1.0 - smoothstep(1.0, 5.0, distanceDp));
-                    result = over(layer(half3(1.0), meniscus * 0.15 * specularScale), result);
+                    result = over(layer(tint, meniscus * 0.15 * effSpec), result);
                 }
                 return result;
             }
@@ -191,15 +214,18 @@ final class LiquidGlass {
 
     private LiquidGlass() {}
 
-    interface Backdrop {
+    interface BackdropSource {
         boolean draw(Canvas canvas, Rect paddedBounds);
     }
+
+    interface Backdrop extends BackdropSource {}
 
     private static final class NodeState {
         final Rect paddedBounds = new Rect();
         final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         final int[] viewLoc = new int[2];
         final int[] rootLoc = new int[2];
+        final GlassDynamicLight.Sample lightSample = new GlassDynamicLight.Sample();
         RenderNode node;
         RuntimeShader lens;
         RuntimeShader specular;
@@ -210,6 +236,13 @@ final class LiquidGlass {
         SpecularGeometry specularGeometry;
         boolean lensUnavailable;
         boolean specularUnavailable;
+        RenderNode flatNode;
+        RenderEffect flatEffect;
+        float flatBlurPx = -1f;
+        int flatWidth;
+        int flatHeight;
+        int flatPad = -1;
+        boolean flatUnavailable;
         int lastRelX = Integer.MIN_VALUE;
         int lastRelY = Integer.MIN_VALUE;
         boolean trackingAttached;
@@ -219,11 +252,12 @@ final class LiquidGlass {
 
     private record LensGeometry(int width, int height, int pad, float topLeft, float topRight,
             float bottomRight, float bottomLeft, float heightPx, float amountPx, float dispersion,
-            float blurPx) {}
+            float blurPx, float tiltOffsetX, float tiltOffsetY) {}
 
     private record SpecularGeometry(float width, float height, float topLeft, float topRight,
             float bottomRight, float bottomLeft, float density, boolean dark, boolean crossWindow,
-            int bodyTint, float specularScale) {}
+            int bodyTint, float specularScale, float lightDirX, float lightDirY,
+            float tintR, float tintG, float tintB, float lightIntensity, float dynamicAmount) {}
 
     static void setUniformRadius(float[] corners, float radius) {
         corners[0] = corners[1] = corners[2] = corners[3] = radius;
@@ -241,6 +275,8 @@ final class LiquidGlass {
             return false;
         }
         MaterialParams mp = MaterialParams.current();
+        GlassDynamicLight.onHostDraw(host, mp);
+        GlassDynamicLight.sample(mp, state.lightSample);
         float blurScale = mp.glassBlur() / 100f;
         float refractionScale = mp.glassRefraction() / 100f;
         float dispersionScale = mp.glassDispersion() / 100f;
@@ -257,10 +293,12 @@ final class LiquidGlass {
         float amountPx = Math.min(effectiveAmountDp * density, shortSide * .42f);
         int pad = (int) Math.ceil(amountPx * (1f + effectiveDispersion) + blurPx + 2f);
         float limit = shortSide * .5f;
+        float tiltX = amountPx > 0.001f ? state.lightSample.tiltOffsetX : 0f;
+        float tiltY = amountPx > 0.001f ? state.lightSample.tiltOffsetY : 0f;
         LensGeometry geometry = new LensGeometry(w, h, pad,
                 Math.min(corners[0], limit), Math.min(corners[1], limit),
                 Math.min(corners[2], limit), Math.min(corners[3], limit),
-                heightPx, amountPx, effectiveDispersion, blurPx);
+                heightPx, amountPx, effectiveDispersion, blurPx, tiltX, tiltY);
         try {
             if (state.node == null) {
                 state.node = new RenderNode("Liquid glass backdrop");
@@ -365,6 +403,7 @@ final class LiquidGlass {
         if (host == null) {
             return;
         }
+        GlassDynamicLight.onHostDetached(host);
         NodeState state = STATES.get(host);
         if (state == null) {
             return;
@@ -397,6 +436,7 @@ final class LiquidGlass {
         lens.setFloatUniform("refractionAmount", -geometry.amountPx());
         lens.setFloatUniform("depthEffect", 1f);
         lens.setFloatUniform("chromaticAberration", geometry.dispersion());
+        lens.setFloatUniform("tiltOffset", geometry.tiltOffsetX(), geometry.tiltOffsetY());
         if (geometry.blurPx() != state.blurPx) {
             state.blurPx = geometry.blurPx();
             state.backdropEffect = state.blurPx > .5f
@@ -422,6 +462,8 @@ final class LiquidGlass {
         int effectiveTint = mp.scaleTintArgb(bodyTint);
         float specScale = mp.glassSpecular() / 100f;
         NodeState state = STATES.computeIfAbsent(host, ignored -> new NodeState());
+        GlassDynamicLight.onHostDraw(host, mp);
+        GlassDynamicLight.sample(mp, state.lightSample);
         float density = host.getResources().getDisplayMetrics().density;
         Paint paint = state.paint;
         int save = canvas.save();
@@ -431,6 +473,7 @@ final class LiquidGlass {
             paint.setAlpha(alpha);
             float w = bounds.width();
             float h = bounds.height();
+            boolean drewShader = false;
             if (supportsShaders(canvas) && !state.specularUnavailable) {
                 try {
                     if (state.specular == null) {
@@ -438,9 +481,12 @@ final class LiquidGlass {
                     }
                     RuntimeShader shader = state.specular;
                     float limit = Math.min(w, h) * .5f;
+                    GlassDynamicLight.Sample light = state.lightSample;
                     SpecularGeometry geometry = new SpecularGeometry(w, h, Math.min(corners[0], limit),
                             Math.min(corners[1], limit), Math.min(corners[2], limit), Math.min(corners[3], limit),
-                            density, darkSurface, crossWindowOverlay, effectiveTint, specScale);
+                            density, darkSurface, crossWindowOverlay, effectiveTint, specScale,
+                            light.lightDirX, light.lightDirY, light.tintR, light.tintG, light.tintB,
+                            light.intensity, light.dynamicAmount);
                     if (!geometry.equals(state.specularGeometry)) {
                         shader.setFloatUniform("size", geometry.width(), geometry.height());
                         shader.setFloatUniform("cornerRadii", geometry.topLeft(), geometry.topRight(),
@@ -454,40 +500,279 @@ final class LiquidGlass {
                                 (effectiveTint & 0xff) / 255f,
                                 ((effectiveTint >>> 24) & 0xff) / 255f);
                         shader.setFloatUniform("specularScale", geometry.specularScale());
+                        shader.setFloatUniform("lightDir", geometry.lightDirX(), geometry.lightDirY());
+                        shader.setFloatUniform("lightTint", geometry.tintR(), geometry.tintG(), geometry.tintB());
+                        shader.setFloatUniform("lightIntensity", geometry.lightIntensity());
+                        shader.setFloatUniform("dynamicAmount", geometry.dynamicAmount());
                         state.specularGeometry = geometry;
                     }
                     paint.setShader(shader);
                     canvas.drawRect(0, 0, w, h, paint);
-                    return;
+                    drewShader = true;
                 } catch (IllegalArgumentException | IllegalStateException | LinkageError error) {
                     state.specularUnavailable = true;
                 }
             }
-            if ((effectiveTint >>> 24) > 0) {
-                paint.setShader(null);
-                paint.setColor(effectiveTint);
-                paint.setAlpha(((effectiveTint >>> 24) & 0xff) * alpha / 255);
-                canvas.drawRect(0, 0, w, h, paint);
-                paint.setAlpha(alpha);
-            }
-            if (specScale > 0.01f) {
-                paint.setAlpha(Math.min(255, Math.round(alpha * Math.min(1.5f, specScale))));
-                paint.setShader(new LinearGradient(0, 0, 0, h, darkSurface
-                        ? new int[]{0x12ffffff, 0x04ffffff, 0x0effffff}
-                        : new int[]{0x2effffff, 0x08ffffff, 0x1effffff}, null, Shader.TileMode.CLAMP));
-                canvas.drawRect(0, 0, w, h, paint);
-                canvas.translate(-bounds.left, -bounds.top);
-                paint.setShader(new LinearGradient(bounds.left, bounds.top, bounds.right, bounds.bottom,
-                        0xcaffffff, 0x68ffffff, Shader.TileMode.CLAMP));
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setStrokeWidth(2.2f * density);
-                canvas.drawPath(clipPath, paint);
+            if (!drewShader) {
+                if ((effectiveTint >>> 24) > 0) {
+                    paint.setShader(null);
+                    paint.setColor(effectiveTint);
+                    paint.setAlpha(((effectiveTint >>> 24) & 0xff) * alpha / 255);
+                    canvas.drawRect(0, 0, w, h, paint);
+                    paint.setAlpha(alpha);
+                }
+                float fallbackSpec = specScale * state.lightSample.intensity;
+                if (fallbackSpec > 0.01f) {
+                    paint.setAlpha(Math.min(255, Math.round(alpha * Math.min(1.5f, fallbackSpec))));
+                    paint.setShader(new LinearGradient(0, 0, 0, h, darkSurface
+                            ? new int[]{0x12ffffff, 0x04ffffff, 0x0effffff}
+                            : new int[]{0x2effffff, 0x08ffffff, 0x1effffff}, null, Shader.TileMode.CLAMP));
+                    canvas.drawRect(0, 0, w, h, paint);
+                    canvas.translate(-bounds.left, -bounds.top);
+                    paint.setShader(new LinearGradient(bounds.left, bounds.top, bounds.right, bounds.bottom,
+                            0xcaffffff, 0x68ffffff, Shader.TileMode.CLAMP));
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(2.2f * density);
+                    canvas.drawPath(clipPath, paint);
+                }
             }
         } finally {
             paint.setShader(null);
             paint.setStyle(Paint.Style.FILL);
             canvas.restoreToCount(save);
         }
+        drawGlassGrain(canvas, bounds, clipPath, alpha);
+    }
+
+    private static final int GRAIN_SIZE = 64;
+    private static final Paint GRAIN_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static BitmapShader grainShader;
+
+    private static BitmapShader getGrainShader() {
+        if (grainShader == null) {
+            int[] pixels = new int[GRAIN_SIZE * GRAIN_SIZE];
+            int seed = 0x6d2b79f5;
+            for (int i = 0; i < pixels.length; i++) {
+                seed ^= seed << 13;
+                seed ^= seed >>> 17;
+                seed ^= seed << 5;
+                int v = (seed & 1) == 0 ? 0xff : 0x00;
+                int a = ((seed >>> 8) & 0xff) * 112 / 255;
+                pixels[i] = (a << 24) | (v << 16) | (v << 8) | v;
+            }
+            Bitmap bmp = Bitmap.createBitmap(pixels, GRAIN_SIZE, GRAIN_SIZE, Bitmap.Config.ARGB_8888);
+            grainShader = new BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT);
+        }
+        return grainShader;
+    }
+
+    static void drawGlassGrain(Canvas canvas, Rect bounds, Path shape, int alpha) {
+        int grainPct = MaterialParams.current().glassGrain();
+        if (grainPct <= 0 || bounds == null || bounds.isEmpty() || alpha <= 0) {
+            return;
+        }
+        int scaledAlpha = Math.max(0, Math.min(255, Math.round(alpha * (grainPct / 100f))));
+        if (scaledAlpha <= 0) {
+            return;
+        }
+        GRAIN_PAINT.setShader(getGrainShader());
+        GRAIN_PAINT.setAlpha(scaledAlpha);
+        if (shape != null && !shape.isEmpty()) {
+            int save = canvas.save();
+            try {
+                canvas.clipPath(shape);
+                canvas.drawRect(bounds, GRAIN_PAINT);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        } else {
+            canvas.drawRect(bounds, GRAIN_PAINT);
+        }
+    }
+
+    static boolean drawFlatGlassBackdrop(Canvas canvas, View host, Rect bounds, Path shape,
+            int alpha, BackdropSource source) {
+        if (host == null || bounds == null || bounds.isEmpty() || shape == null || shape.isEmpty()
+                || alpha <= 0 || source == null || !supportsShaders(canvas)) {
+            return false;
+        }
+        int blurPct = MaterialParams.current().glassBlur();
+        if (blurPct <= 0) {
+            return false;
+        }
+        NodeState state = STATES.computeIfAbsent(host, ignored -> new NodeState());
+        if (state.flatUnavailable) {
+            return false;
+        }
+        float density = host.getResources().getDisplayMetrics().density;
+        int w = bounds.width();
+        int h = bounds.height();
+        float blurPx = Math.max(1f, 10f * (blurPct / 100f) * density);
+        int pad = (int) Math.ceil(blurPx) + 2;
+        try {
+            if (state.flatNode == null) {
+                state.flatNode = new RenderNode("Flat glass backdrop");
+            }
+            if (state.flatWidth != w || state.flatHeight != h || state.flatPad != pad) {
+                state.flatNode.setPosition(0, 0, w + 2 * pad, h + 2 * pad);
+                state.flatWidth = w;
+                state.flatHeight = h;
+                state.flatPad = pad;
+            }
+            if (state.flatBlurPx != blurPx || state.flatEffect == null) {
+                state.flatBlurPx = blurPx;
+                state.flatEffect = RenderEffect.createBlurEffect(blurPx, blurPx, Shader.TileMode.CLAMP);
+                state.flatNode.setRenderEffect(state.flatEffect);
+            }
+        } catch (IllegalArgumentException | IllegalStateException | LinkageError error) {
+            state.flatUnavailable = true;
+            return false;
+        }
+        state.paddedBounds.set(bounds);
+        state.paddedBounds.inset(-pad, -pad);
+        Canvas recording = state.flatNode.beginRecording(w + 2 * pad, h + 2 * pad);
+        boolean drawn;
+        try {
+            recording.translate(-state.paddedBounds.left, -state.paddedBounds.top);
+            drawn = source.draw(recording, state.paddedBounds);
+        } finally {
+            state.flatNode.endRecording();
+        }
+        if (!drawn) {
+            return false;
+        }
+        state.flatNode.setAlpha(alpha / 255f);
+        int save = canvas.save();
+        try {
+            canvas.clipPath(shape);
+            canvas.translate(state.paddedBounds.left, state.paddedBounds.top);
+            canvas.drawRenderNode(state.flatNode);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+        trackPosition(host);
+        return true;
+    }
+
+    private static final float[] CAPSULE_CORNERS = new float[4];
+    private static final Paint FLAT_GLASS_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static int flatGlassGradTop = Integer.MIN_VALUE;
+    private static int flatGlassGradBottom = Integer.MIN_VALUE;
+    private static int flatGlassTint = Integer.MIN_VALUE;
+    private static int flatGlassSpecular = Integer.MIN_VALUE;
+    private static int flatGlassNight = Integer.MIN_VALUE;
+    private static LinearGradient flatGlassFillShader;
+    private static LinearGradient flatGlassRimShader;
+
+    private static int scaleArgbAlpha(int argb, float scale) {
+        int a = Math.max(0, Math.min(255, Math.round(((argb >>> 24) & 0xff) * scale)));
+        return (a << 24) | (argb & 0x00ffffff);
+    }
+
+    static void drawFlatGlassOverlay(Canvas canvas, View view, Rect bounds, Path shape, int alpha, boolean pressed) {
+        if (bounds == null || bounds.isEmpty() || shape == null || shape.isEmpty() || alpha <= 0) {
+            return;
+        }
+        MaterialParams mp = MaterialParams.current();
+        int tintPct = mp.glassTint();
+        int specPct = mp.glassSpecular();
+        boolean night = view != null && ThemeBackgrounds.systemNight(view.getResources());
+        int nightKey = night ? 1 : 0;
+        float density = view != null ? view.getResources().getDisplayMetrics().density : 1f;
+        if (flatGlassFillShader == null || flatGlassGradTop != bounds.top || flatGlassGradBottom != bounds.bottom
+                || flatGlassTint != tintPct || flatGlassSpecular != specPct || flatGlassNight != nightKey) {
+            flatGlassGradTop = bounds.top;
+            flatGlassGradBottom = bounds.bottom;
+            flatGlassTint = tintPct;
+            flatGlassSpecular = specPct;
+            flatGlassNight = nightKey;
+            float tintScale = tintPct / 100f;
+            float specScale = specPct / 100f;
+            flatGlassFillShader = new LinearGradient(0, bounds.top, 0, bounds.bottom,
+                    night ? new int[]{
+                            scaleArgbAlpha(0x245e6372, tintScale),
+                            scaleArgbAlpha(0x10000000, tintScale),
+                            scaleArgbAlpha(0x19000000, tintScale),
+                            scaleArgbAlpha(0x265e6372, tintScale)
+                    } : new int[]{
+                            scaleArgbAlpha(0x34ffffff, tintScale),
+                            scaleArgbAlpha(0x18ffffff, tintScale),
+                            scaleArgbAlpha(0x20f0f5fc, tintScale),
+                            scaleArgbAlpha(0x2cffffff, tintScale)
+                    },
+                    new float[]{0f, .26f, .72f, 1f}, Shader.TileMode.CLAMP);
+            flatGlassRimShader = new LinearGradient(0, bounds.top, 0, bounds.bottom,
+                    new int[]{
+                            scaleArgbAlpha(0xb0ffffff, specScale),
+                            scaleArgbAlpha(0x4cffffff, specScale),
+                            scaleArgbAlpha(0x46ffffff, specScale),
+                            scaleArgbAlpha(0x68ffffff, specScale)
+                    },
+                    new float[]{0f, .12f, .88f, 1f}, Shader.TileMode.CLAMP);
+        }
+        int save = canvas.save();
+        try {
+            canvas.clipPath(shape);
+            if (tintPct > 0) {
+                FLAT_GLASS_PAINT.setStyle(Paint.Style.FILL);
+                FLAT_GLASS_PAINT.setShader(flatGlassFillShader);
+                FLAT_GLASS_PAINT.setAlpha(alpha);
+                canvas.drawRect(bounds, FLAT_GLASS_PAINT);
+                FLAT_GLASS_PAINT.setShader(null);
+            }
+            if (pressed) {
+                FLAT_GLASS_PAINT.setStyle(Paint.Style.FILL);
+                FLAT_GLASS_PAINT.setColor(0x18ffffff);
+                FLAT_GLASS_PAINT.setAlpha(0x18 * alpha / 255);
+                canvas.drawRect(bounds, FLAT_GLASS_PAINT);
+            }
+            drawGlassGrain(canvas, bounds, null, alpha);
+            if (specPct > 0) {
+                FLAT_GLASS_PAINT.setStyle(Paint.Style.STROKE);
+                FLAT_GLASS_PAINT.setStrokeWidth(2.0f * density);
+                FLAT_GLASS_PAINT.setShader(flatGlassRimShader);
+                FLAT_GLASS_PAINT.setAlpha(alpha);
+                canvas.drawPath(shape, FLAT_GLASS_PAINT);
+            }
+        } finally {
+            FLAT_GLASS_PAINT.setShader(null);
+            canvas.restoreToCount(save);
+        }
+    }
+
+    static void drawLiquidCapsule(Canvas canvas, View view, LockWallpaper follow, Rect bounds,
+            Path shape, float radius) {
+        if (bounds == null || bounds.isEmpty() || shape == null || shape.isEmpty() || follow == null) {
+            return;
+        }
+        if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
+            follow.observeView(view);
+            if (MaterialParams.current().glassBlur() > 0 && follow.pageWallpaperReady()) {
+                boolean dim = follow.isWindowDimmed(view);
+                drawFlatGlassBackdrop(canvas, view, bounds, shape, follow.shadeGlassOpacity(255),
+                        (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+            }
+            drawFlatGlassOverlay(canvas, view, bounds, shape, 255, false);
+            return;
+        }
+        follow.observeView(view);
+        float limit = Math.min(bounds.width(), bounds.height()) * .5f;
+        float corner = radius > 0f ? Math.min(radius, limit) : limit;
+        setUniformRadius(CAPSULE_CORNERS, corner);
+        boolean dim = follow.isWindowDimmed(view);
+        boolean refracted = drawRefractedBackdrop(canvas, view, bounds, CAPSULE_CORNERS, shape,
+                9f, 20f, 22f, .34f, follow.shadeGlassOpacity(255),
+                (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+        if (!refracted) {
+            int save = canvas.save();
+            try {
+                canvas.clipPath(shape);
+                follow.drawCardBackdrop(canvas, bounds, view);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+        }
+        drawSpecularOverlay(canvas, view, bounds, CAPSULE_CORNERS, shape, true, !refracted, 255, 0x46101826);
     }
 
     private static boolean supportsShaders(Canvas canvas) {

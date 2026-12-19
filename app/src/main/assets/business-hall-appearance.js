@@ -1,10 +1,49 @@
-(function (cards, background, accent) {
+(function (cards, background, accent, glassBlur, glassSpecular, glassTint, glassGrain, transparency,
+        wpUri, wpOffX, wpOffY, wpW, wpH) {
     const key = "__notificationGlassBusinessHall";
     const previous = window[key];
-    const signature = JSON.stringify([cards, background, accent]);
+    const blurPct = typeof glassBlur === "number" ? glassBlur : 100;
+    const specPct = typeof glassSpecular === "number" ? glassSpecular : 100;
+    const tintPct = typeof glassTint === "number" ? glassTint : 100;
+    const grainPct = typeof glassGrain === "number" ? glassGrain : 0;
+    const transPct = typeof transparency === "number" ? transparency : 30;
+    const hasWp = typeof wpUri === "string" && wpUri.length > 0 && wpW > 0 && wpH > 0;
+    const wpSig = hasWp ? (wpUri.length + ":" + wpUri.slice(-24) + ":" + wpOffX + "," + wpOffY + "," + wpW + "x" + wpH) : "";
+    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig]);
     if (previous && previous.signature === signature) return previous.report;
     if (previous) previous.dispose();
     if ((!cards && !background) || !document.body || !document.head) return;
+
+    function makeGrainUrl(pct) {
+        if (pct <= 0) return "";
+        try {
+            const sz = 64;
+            const c = document.createElement("canvas");
+            c.width = sz;
+            c.height = sz;
+            const ctx = c.getContext("2d");
+            const img = ctx.createImageData(sz, sz);
+            const d = img.data;
+            let seed = 0x6d2b79f5;
+            const scale = Math.min(1, pct / 100);
+            for (let i = 0; i < sz * sz; i++) {
+                seed = (seed ^ (seed << 13)) | 0;
+                seed = (seed ^ (seed >>> 17)) | 0;
+                seed = (seed ^ (seed << 5)) | 0;
+                const v = (seed & 1) === 0 ? 255 : 0;
+                const a = Math.round((((seed >>> 8) & 255) * 84 / 255) * scale);
+                const o = i << 2;
+                d[o] = v;
+                d[o + 1] = v;
+                d[o + 2] = v;
+                d[o + 3] = a;
+            }
+            ctx.putImageData(img, 0, 0);
+            return `url("${c.toDataURL("image/png")}")`;
+        } catch (e) {
+            return "";
+        }
+    }
 
     const mainLabels = new Set(["通话时长", "余额查询", "已用流量", "话费充值", "流量充值"]);
     const serviceLabels = new Set(["特惠流量", "热门彩铃", "宽带中心", "国际上网"]);
@@ -14,23 +53,142 @@
     const blueFixed = new Set();
     const changes = new Set();
     const style = document.createElement("style");
+    const staleWp = document.getElementById("__ng_bh_wp");
+    if (staleWp) staleWp.remove();
+    const wpLayer = null;
+    if (hasWp) {
+        document.documentElement.style.setProperty("--ng-wx", wpOffX + "px");
+        document.documentElement.style.setProperty("--ng-wy", wpOffY + "px");
+        document.documentElement.style.setProperty("--ng-ww", wpW + "px");
+        document.documentElement.style.setProperty("--ng-wh", wpH + "px");
+    }
     const rgb = [(accent >>> 16) & 255, (accent >>> 8) & 255, accent & 255];
     const outer = rgb.join(",");
     const inner = rgb.map(value => Math.round(value * .79)).join(",");
     const pillActive = rgb.map(value => Math.min(255, Math.round(value * 1.12 + 24))).join(",");
-    const glassTint = "linear-gradient(180deg,#5e637224 0%,#00000010 26%,#00000019 72%,#5e637226 100%)";
+    const blurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(10 * blurPct / 100)));
+    const specScale = Math.max(0, Math.min(2.0, specPct / 100));
+    const tintScale = Math.max(0, Math.min(2.0, tintPct / 100));
+    const grainUrl = makeGrainUrl(grainPct);
+    const wpUrl = hasWp && blurPct > 0 ? `url("${wpUri}")` : "";
+    const bodyBase = Math.max(0.06, Math.min(0.32, (100 - transPct) / 100 * 0.24));
+    const bodyAlpha = Math.min(0.55, bodyBase * tintScale).toFixed(2);
+    const bodyDeep = Math.min(0.62, bodyBase * 1.18 * tintScale).toFixed(2);
+    const edgeTop = Math.min(0.95, 0.72 * specScale).toFixed(2);
+    const edgeSide = Math.min(0.82, 0.36 * specScale).toFixed(2);
+    const edgeBottom = Math.min(0.86, 0.48 * specScale).toFixed(2);
+    const innerBloom = Math.min(0.36, 0.16 * specScale).toFixed(2);
+    const cornerSheen = Math.min(0.34, 0.18 * specScale).toFixed(2);
+    const glassGrad = `radial-gradient(120% 90% at 14% 6%,rgba(255,255,255,${cornerSheen}) 0%,rgba(255,255,255,0) 48%),`
+        + `linear-gradient(180deg,rgba(255,255,255,${Math.min(0.36, 0.11 * specScale).toFixed(2)}) 0%,rgba(16,24,38,${bodyAlpha}) 32%,`
+        + `rgba(16,24,38,${bodyDeep}) 78%,rgba(255,255,255,${Math.min(0.28, 0.08 * specScale).toFixed(2)}) 100%)`;
+    const glassLayers = [];
+    const glassSizes = [];
+    const glassRepeats = [];
+    const glassPositions = [];
+    const glassAttach = [];
+    if (grainUrl) {
+        glassLayers.push(grainUrl);
+        glassSizes.push("16px 16px");
+        glassRepeats.push("repeat");
+        glassPositions.push("0 0");
+        glassAttach.push("scroll");
+    }
+    glassLayers.push(glassGrad);
+    glassSizes.push("100% 100%", "100% 100%");
+    glassRepeats.push("no-repeat", "no-repeat");
+    glassPositions.push("0 0", "0 0");
+    glassAttach.push("scroll", "scroll");
+    if (wpUrl) {
+        glassLayers.push(wpUrl);
+        glassSizes.push("var(--ng-ww) var(--ng-wh)");
+        glassRepeats.push("no-repeat");
+        glassPositions.push("var(--ng-wx) var(--ng-wy)");
+        glassAttach.push("fixed");
+    }
+    const glassBgImg = glassLayers.join(",");
+    const glassBgSize = glassSizes.join(",");
+    const glassBgRepeat = glassRepeats.join(",");
+    const glassBgPos = glassPositions.join(",");
+    const glassBgAttach = glassAttach.join(",");
+    const glassBackdrop = wpUrl ? "none" : (blurPx > 0 ? `blur(${blurPx}px) saturate(1.42) brightness(1.06)` : "none");
+    const glassShadow = specScale > 0.01
+        ? `inset 0 1.5px 1.5px rgba(255,255,255,${edgeTop}),inset 0 -1.5px 2px rgba(255,255,255,${edgeBottom}),`
+            + `inset 1.5px 0 1.5px rgba(255,255,255,${edgeSide}),inset -1.5px 0 1.5px rgba(255,255,255,${edgeSide}),`
+            + `inset 0 0 12px rgba(255,255,255,${innerBloom}),0 6px 18px rgba(0,0,0,.22)`
+        : "0 6px 18px rgba(0,0,0,.22)";
+    const flatA0 = Math.min(0.36, 0.14 * tintScale).toFixed(2);
+    const flatA1 = Math.min(0.24, 0.06 * tintScale).toFixed(2);
+    const flatA2 = Math.min(0.30, 0.10 * tintScale).toFixed(2);
+    const flatA3 = Math.min(0.38, 0.15 * tintScale).toFixed(2);
+    const flatGrad = `linear-gradient(180deg,rgba(94,99,114,${flatA0}) 0%,rgba(0,0,0,${flatA1}) 26%,`
+        + `rgba(0,0,0,${flatA2}) 72%,rgba(94,99,114,${flatA3}) 100%)`;
+    const flatLayers = [];
+    const flatSizes = [];
+    const flatRepeats = [];
+    const flatPositions = [];
+    const flatAttach = [];
+    if (grainUrl) {
+        flatLayers.push(grainUrl);
+        flatSizes.push("16px 16px");
+        flatRepeats.push("repeat");
+        flatPositions.push("0 0");
+        flatAttach.push("scroll");
+    }
+    flatLayers.push(flatGrad);
+    flatSizes.push("100% 100%");
+    flatRepeats.push("no-repeat");
+    flatPositions.push("0 0");
+    flatAttach.push("scroll");
+    if (wpUrl) {
+        flatLayers.push(wpUrl);
+        flatSizes.push("var(--ng-ww) var(--ng-wh)");
+        flatRepeats.push("no-repeat");
+        flatPositions.push("var(--ng-wx) var(--ng-wy)");
+        flatAttach.push("fixed");
+    }
+    const flatBgImg = flatLayers.join(",");
+    const flatBgSize = flatSizes.join(",");
+    const flatBgRepeat = flatRepeats.join(",");
+    const flatBgPos = flatPositions.join(",");
+    const flatBgAttach = flatAttach.join(",");
+    const flatBackdrop = "none";
+    const flatRimTop = Math.min(0.95, 0.69 * specScale).toFixed(2);
+    const flatRimBot = Math.min(0.85, 0.40 * specScale).toFixed(2);
+    const flatRimSide = Math.min(0.75, 0.27 * specScale).toFixed(2);
+    const flatShadow = specScale > 0.01
+        ? `inset 0 1px 1px rgba(255,255,255,${flatRimTop}),inset 0 -1px 1px rgba(255,255,255,${flatRimBot}),`
+            + `inset 1px 0 1px rgba(255,255,255,${flatRimSide}),inset -1px 0 1px rgba(255,255,255,${flatRimSide})`
+        : "none";
+    const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
     style.textContent = `
         [data-ng-page] { background:transparent !important; }
         [data-ng-card="color"] { background:rgb(${outer}) !important; }
         [data-ng-card="inner"] { background:rgb(${inner}) !important; }
         [data-ng-card="glass"] {
-            background: ${glassTint} !important;
-            -webkit-backdrop-filter:blur(18px) !important;
-            backdrop-filter:blur(18px) !important;
-            box-shadow:inset 0 1px 1px #ffffffb0,inset 0 -1px 1px #ffffff65,
-                inset 1px 0 1px #ffffff46,inset -1px 0 1px #ffffff46 !important;
+            background-color:transparent !important;
+            background-image:${glassBgImg} !important;
+            background-size:${glassBgSize} !important;
+            background-repeat:${glassBgRepeat} !important;
+            background-position:${glassBgPos} !important;
+            background-attachment:${glassBgAttach} !important;
+            -webkit-backdrop-filter:${glassBackdrop} !important;
+            backdrop-filter:${glassBackdrop} !important;
+            box-shadow:${glassShadow} !important;
         }
-        [data-ng-card="glass-inner"] { background:rgba(255,255,255,.10) !important; }
+        [data-ng-card="glass-inner"] { background:rgba(255,255,255,${subGlassAlpha}) !important; }
+        [data-ng-card="flat-glass"] {
+            background-color:transparent !important;
+            background-image:${flatBgImg} !important;
+            background-size:${flatBgSize} !important;
+            background-repeat:${flatBgRepeat} !important;
+            background-position:${flatBgPos} !important;
+            background-attachment:${flatBgAttach} !important;
+            -webkit-backdrop-filter:${flatBackdrop} !important;
+            backdrop-filter:${flatBackdrop} !important;
+            box-shadow:${flatShadow} !important;
+        }
+        [data-ng-card="flat-glass-inner"] { background:rgba(255,255,255,${subGlassAlpha}) !important; }
         [data-ng-service-row] { border-radius:22px !important; }
         [data-ng-sim-pill="active"] {
             background:rgba(${pillActive},.62) !important;
@@ -276,14 +434,16 @@
         }
         if (!cards) return;
         const current = new Set();
+        const cardAttr = cards === 2 ? "glass" : cards === 3 ? "flat-glass" : "color";
+        const innerAttr = cards === 2 ? "glass-inner" : cards === 3 ? "flat-glass-inner" : "inner";
         for (const element of panels) {
-            element.setAttribute("data-ng-card", cards === 2 ? "glass" : "color");
+            element.setAttribute("data-ng-card", cardAttr);
             current.add(element);
             for (const child of element.querySelectorAll("div,section,li,button")) {
                 if (child !== element && !panels.has(child) && child.childElementCount > 0
                         && visibleRounded(child, 54, 35)
                         && child.getBoundingClientRect().width < element.getBoundingClientRect().width * .65) {
-                    child.setAttribute("data-ng-card", cards === 2 ? "glass-inner" : "inner");
+                    child.setAttribute("data-ng-card", innerAttr);
                     current.add(child);
                 }
             }
@@ -322,6 +482,7 @@
             simPills.forEach(el => el.removeAttribute("data-ng-sim-pill"));
             blueFixed.forEach(el => el.removeAttribute("data-ng-blue-fix"));
             changes.forEach(node => node.removeAttribute("data-ng-page"));
+            if (wpLayer) wpLayer.remove();
             style.remove();
             delete window[key];
         },

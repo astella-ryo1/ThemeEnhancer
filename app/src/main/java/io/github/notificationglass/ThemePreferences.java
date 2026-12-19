@@ -31,10 +31,12 @@ final class ThemePreferences {
     static final int VOLUME_STYLE_COLOR = 2;
     static final int VOLUME_STYLE_GLASS = 3;
     static final int VOLUME_STYLE_LIQUID_GLASS = 4;
+    static final int VOLUME_STYLE_FLAT_GLASS = 5;
     private static final String POWER_SLIDER_STYLE = "io.github.notificationglass.power_slider_style";
     static final int POWER_SLIDER_DEFAULT = 0;
     static final int POWER_SLIDER_COLOR = 1;
     static final int POWER_SLIDER_GLASS = 2;
+    static final int POWER_SLIDER_FLAT_GLASS = 3;
     private static final String ICON_STYLE = "io.github.notificationglass.icon_style";
     static final int ICON_STYLE_DEFAULT = 0;
     static final int ICON_STYLE_GRADIENT = 1;
@@ -337,6 +339,7 @@ final class ThemePreferences {
                         case "OFF" -> Style.OFF;
                         case "OUTLINE", "COLOR" -> Style.COLOR;
                         case "LIQUID_GLASS" -> Style.LIQUID_GLASS;
+                        case "FLAT_GLASS" -> Style.FLAT_GLASS;
                         default -> Style.GLASS;
                     };
                     return new ModuleOptions(value.startsWith("1"), style);
@@ -397,21 +400,21 @@ final class ThemePreferences {
     }
 
     static int readVolumeStyle(Context context) {
-        return readStyle(context, VOLUME_STYLE, VOLUME_STYLE_GRADIENT, VOLUME_STYLE_LIQUID_GLASS);
+        return readStyle(context, VOLUME_STYLE, VOLUME_STYLE_GRADIENT, VOLUME_STYLE_FLAT_GLASS);
     }
 
     static boolean writeVolumeStyle(Context context, int style) {
         return writeStyle(context, VOLUME_STYLE,
-                Math.max(VOLUME_STYLE_DEFAULT, Math.min(VOLUME_STYLE_LIQUID_GLASS, style)));
+                Math.max(VOLUME_STYLE_DEFAULT, Math.min(VOLUME_STYLE_FLAT_GLASS, style)));
     }
 
     static int readPowerSliderStyle(Context context) {
-        return readStyle(context, POWER_SLIDER_STYLE, POWER_SLIDER_GLASS, POWER_SLIDER_GLASS);
+        return readStyle(context, POWER_SLIDER_STYLE, POWER_SLIDER_GLASS, POWER_SLIDER_FLAT_GLASS);
     }
 
     static boolean writePowerSliderStyle(Context context, int style) {
         return writeStyle(context, POWER_SLIDER_STYLE,
-                Math.max(POWER_SLIDER_DEFAULT, Math.min(POWER_SLIDER_GLASS, style)));
+                Math.max(POWER_SLIDER_DEFAULT, Math.min(POWER_SLIDER_FLAT_GLASS, style)));
     }
 
     static Uri iconStyleUri() {

@@ -368,7 +368,7 @@ final class PhoneSettingsBackgrounds {
                             return;
                         }
                         if (simSlot) {
-                            if (CardAppearance.drawLiquidGlassRoundedCard(
+                            if (CardAppearance.drawForcedLiquidGlassRoundedCard(
                                     view, (Canvas) param.args[0], wallpaper, 18f)) {
                                 styleSimSlotCard(view);
                                 param.setResult(null);

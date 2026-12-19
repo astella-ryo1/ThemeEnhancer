@@ -262,6 +262,26 @@ final class ThemeBackgrounds {
         ongoingSnowflakes[1] = null;
     }
 
+    synchronized void invalidateMaterialCaches() {
+        tileImages.clear();
+        reshapedImages.clear();
+        sliderGradients[0] = null;
+        sliderGradients[1] = null;
+        inactiveSliders[0] = null;
+        inactiveSliders[1] = null;
+        dimmedSliders[0] = null;
+        dimmedSliders[1] = null;
+        ongoingGradients[0] = null;
+        ongoingGradients[1] = null;
+        ongoingSnowflakes[0] = null;
+        ongoingSnowflakes[1] = null;
+        for (TileGlowDrawable glow : tileGlows.values()) {
+            if (glow != null) {
+                glow.invalidateSelf();
+            }
+        }
+    }
+
     int accentColor() {
         return accentColor;
     }
@@ -366,15 +386,16 @@ final class ThemeBackgrounds {
         }
         int unifiedDp = cornerRadiusDp;
         int ornament = ornamentType;
-        if (unifiedDp <= 0 && ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+        int ornamentStrength = MaterialParams.current().gradientOrnament();
+        if (unifiedDp <= 0 && ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE && ornamentStrength >= 100) {
             return source;
         }
         Bitmap reshaped = reshapedImages.get(source);
         if (reshaped == null) {
-            if (ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+            if (ornament == ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE && ornamentStrength >= 100) {
                 reshaped = reshapeNativeTile(source, unifiedDp);
             } else if (unifiedDp <= 0) {
-                reshaped = ThemeGradientOrnaments.replaceOnTileBitmap(source, ornament);
+                reshaped = ThemeGradientOrnaments.applyOrnamentStrengthOnTile(source, ornament, ornamentStrength);
             } else {
                 // Always detect & strip snowflakes on the raw unmangled source FIRST so
                 // reshapeNativeTile never hollows or fuses snowflakes into the corner halo,
@@ -382,8 +403,17 @@ final class ThemeBackgrounds {
                 ThemeGradientOrnaments.StrippedTile stripped = ThemeGradientOrnaments.stripTileSnowflakes(source);
                 if (stripped != null) {
                     Bitmap base = reshapeNativeTile(stripped.cleanBitmap, unifiedDp);
-                    reshaped = ThemeGradientOrnaments.stampSpotsOnTile(
-                            base, stripped.spots, stripped.origWidth, stripped.origHeight, ornament, 1f);
+                    if (ornamentStrength <= 0) {
+                        reshaped = base;
+                    } else if (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                        reshaped = ThemeGradientOrnaments.stampSpotsOnTile(
+                                base, stripped.spots, stripped.origWidth, stripped.origHeight,
+                                ornament, ornamentStrength / 100f);
+                    } else {
+                        Bitmap fullReshaped = reshapeNativeTile(source, unifiedDp);
+                        reshaped = ThemeGradientOrnaments.blendRawSnowflakes(
+                                fullReshaped, base, ornamentStrength / 100f);
+                    }
                 } else {
                     reshaped = reshapeNativeTile(source, unifiedDp);
                 }
@@ -409,21 +439,32 @@ final class ThemeBackgrounds {
         if (cached == null) {
             Bitmap raw = image(SLIDER, night);
             if (raw != null) {
+                MaterialParams mp = MaterialParams.current();
+                int ornamentStrength = mp.gradientOrnament();
                 Bitmap reshaped;
-                if (ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                if (ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE || ornamentStrength < 100) {
                     ThemeGradientOrnaments.StrippedTile stripped = ThemeGradientOrnaments.stripTileSnowflakes(raw);
                     if (stripped != null) {
                         Bitmap cleanReshaped = reshapeNativeTile(stripped.cleanBitmap, cornerRadiusDp, 0.36f, true);
-                        reshaped = ThemeGradientOrnaments.stampSpotsOnTile(
-                                cleanReshaped, stripped.spots, stripped.origWidth, stripped.origHeight,
-                                ornamentType, 0.55f);
+                        if (ornamentStrength <= 0) {
+                            reshaped = cleanReshaped;
+                        } else if (ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
+                            reshaped = ThemeGradientOrnaments.stampSpotsOnTile(
+                                    cleanReshaped, stripped.spots, stripped.origWidth, stripped.origHeight,
+                                    ornamentType, 0.55f * (ornamentStrength / 100f));
+                        } else {
+                            Bitmap fullReshaped = reshapeNativeTile(raw, cornerRadiusDp, 0.36f, true);
+                            reshaped = ThemeGradientOrnaments.blendRawSnowflakes(
+                                    fullReshaped, cleanReshaped, ornamentStrength / 100f);
+                        }
                     } else {
                         reshaped = reshapeNativeTile(raw, cornerRadiusDp, 0.36f, true);
                     }
                 } else {
                     reshaped = reshapeNativeTile(raw, cornerRadiusDp, 0.36f, true);
                 }
-                cached = accentColor < 0 ? reshaped : tintNativeTile(reshaped, accentColor);
+                cached = (accentColor < 0 && !mp.hasGradientColorAdjust())
+                        ? reshaped : tintNativeTile(reshaped, accentColor);
                 dimmedSliders[preset] = cached;
             }
         }
@@ -440,7 +481,7 @@ final class ThemeBackgrounds {
         if (base == null) {
             return null;
         }
-        if (accentColor < 0) {
+        if (accentColor < 0 && !MaterialParams.current().hasGradientColorAdjust()) {
             return base;
         }
         Bitmap tile = tileImages.get(base);
@@ -516,7 +557,8 @@ final class ThemeBackgrounds {
                 }
             }
         }
-        ongoingGradients[preset] = accentColor < 0 ? croppedGradient : tintNativeTile(croppedGradient, accentColor);
+        ongoingGradients[preset] = (accentColor < 0 && !MaterialParams.current().hasGradientColorAdjust())
+                ? croppedGradient : tintNativeTile(croppedGradient, accentColor);
         if (ornamentType != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE) {
             ThemeGradientOrnaments.StrippedTile stripped = ThemeGradientOrnaments.stripTileSnowflakes(raw);
             Bitmap rendered = stripped != null
@@ -536,12 +578,20 @@ final class ThemeBackgrounds {
         int[] pixels = new int[count];
         source.getPixels(pixels, 0, width, 0, 0, width, height);
 
-        float[] accHsl = new float[3];
-        rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
-        boolean ultraPale = ThemeColors.isUltraPalePastel(accent);
-        float accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
-        float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
-        float baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+        MaterialParams mp = MaterialParams.current();
+        boolean recolor = accent >= 0;
+        boolean adjustContrast = mp.hasGradientColorAdjust();
+        boolean ultraPale = false;
+        float accH = 0f;
+        float baseSatScale = 1f;
+        if (recolor) {
+            float[] accHsl = new float[3];
+            rgbToHsl(Color.red(accent), Color.green(accent), Color.blue(accent), accHsl);
+            ultraPale = ThemeColors.isUltraPalePastel(accent);
+            accH = ThemeColors.resolveTileAccentHue(accHsl[0], ultraPale);
+            float accS = ThemeColors.effectiveHslSaturation(accent, accHsl[1]);
+            baseSatScale = ThemeColors.computeTileBaseSatScale(accS, ultraPale);
+        }
 
         float[] hsl = new float[3];
         for (int i = 0; i < count; i++) {
@@ -560,17 +610,23 @@ final class ThemeBackgrounds {
             if (origS < 0.06f) {
                 continue;
             }
-            float highlightKeep = origL > 0.88f
-                    ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
-                    : 1f;
-            float newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
-            float newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
-            int tinted = hslToArgb(a, newH, newS, origL);
-            float adjL = ThemeColors.computeTileLightness(pr, pg, pb, tinted, origL, ultraPale);
-            if (adjL != origL) {
-                tinted = hslToArgb(a, newH, newS, adjL);
+            float newH = origH;
+            float newS = origS;
+            float adjL = origL;
+            if (recolor) {
+                float highlightKeep = origL > 0.88f
+                        ? Math.max(0f, Math.min(1f, (0.98f - origL) / 0.10f))
+                        : 1f;
+                newH = ThemeColors.computeTileHue(accH, origH, ultraPale);
+                newS = Math.max(0f, Math.min(1f, origS * baseSatScale * highlightKeep));
+                int tinted = hslToArgb(a, newH, newS, origL);
+                adjL = ThemeColors.computeTileLightness(pr, pg, pb, tinted, origL, ultraPale);
             }
-            pixels[i] = tinted;
+            if (adjustContrast) {
+                newS = mp.adjustGradientSaturation(newS);
+                adjL = mp.adjustGradientLightness(adjL);
+            }
+            pixels[i] = hslToArgb(a, newH, newS, adjL);
         }
 
         Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
@@ -1581,9 +1637,10 @@ final class ThemeBackgrounds {
             int save = canvas.save();
             try {
                 canvas.clipPath(clipPath);
+                MaterialParams mp = MaterialParams.current();
                 for (int i = 0; i < WIDTHS_DP.length; i++) {
                     int color = colors[i];
-                    int a = (Color.alpha(color) * alpha + 127) / 255;
+                    int a = mp.scaleGradientGlowAlpha((Color.alpha(color) * alpha + 127) / 255);
                     if (a <= 0) {
                         continue;
                     }
@@ -1676,19 +1733,37 @@ final class ThemeBackgrounds {
             LockWallpaper backdrop = follow;
             if (backdrop != null && backdrop.enabled()) {
                 refracted = LiquidGlass.drawRefractedBackdrop(canvas, host, glassBounds, corners, clipPath,
-                        3.5f, 20f, 24f, 0.48f, backdrop.shadeGlassOpacity(alpha),
+                        9.5f, 20f, 24f, 0.48f, backdrop.shadeGlassOpacity(alpha),
                         (recording, padded) -> {
                             backdrop.observeView(host);
                             return backdrop.drawPageLensBackdrop(recording, padded, host, night, 255, true);
                         });
             }
+            int tileTint = MaterialParams.current().scaleTintArgb(night ? 0x2a101826 : 0x2affffff);
+            int tileTintAlpha = ((tileTint >>> 24) & 0xff) * alpha / 255;
             if (inner != null) {
+                if (tileTintAlpha > 0) {
+                    int tintSave = canvas.save();
+                    try {
+                        canvas.clipPath(clipPath);
+                        Paint tintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                        tintPaint.setColor((tileTintAlpha << 24) | (tileTint & 0x00ffffff));
+                        canvas.drawRect(glassBounds, tintPaint);
+                    } finally {
+                        canvas.restoreToCount(tintSave);
+                    }
+                }
                 super.draw(canvas);
+                LiquidGlass.drawGlassGrain(canvas, glassBounds, clipPath, alpha);
             } else {
-                int specularAlpha = Math.round(alpha * 0.18f);
+                int specularAlpha = Math.round(alpha * 0.28f);
                 if (specularAlpha > 0) {
                     LiquidGlass.drawSpecularOverlay(canvas, host, glassBounds, corners, clipPath,
-                            night, !refracted, specularAlpha, 0);
+                            night, !refracted, specularAlpha, night ? 0x2a101826 : 0x2affffff);
+                }
+                int remainingGrainAlpha = Math.max(0, alpha - specularAlpha);
+                if (remainingGrainAlpha > 0) {
+                    LiquidGlass.drawGlassGrain(canvas, glassBounds, clipPath, remainingGrainAlpha);
                 }
             }
         }

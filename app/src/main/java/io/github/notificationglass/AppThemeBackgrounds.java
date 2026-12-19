@@ -201,6 +201,13 @@ final class AppThemeBackgrounds {
             } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
                 XposedBridge.log(unavailable);
             }
+            try {
+                CardAppearance.installSettings(loader, () -> manager.lockWallpaper);
+            } catch (ClassNotFoundException | NoSuchMethodException unavailable) {
+                // The COUI card-list hook still covers preference card rows.
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+                XposedBridge.log(unavailable);
+            }
         }
         if (!INCALL.equals(packageName)) {
             DarkOverlayAppearance.install(loader, manager::darkOverlayPage,
@@ -351,12 +358,21 @@ final class AppThemeBackgrounds {
         WeakHashMap<View, Boolean> reported = new WeakHashMap<>();
         WeakHashMap<View, PageSurface> pageSurfaces = new WeakHashMap<>();
         int[] position = new int[2];
+        if (MMS.equals(packageName)) {
+            SettingsPageBackgrounds.hookToolbarButtonBackground(new ArrayList<>(), drawBackground,
+                    view -> lockWallpaper);
+        }
         GlassModule.addHook(new ArrayList<>(), drawBackground, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 LockWallpaper wallpaper = lockWallpaper;
                 View view = (View) param.thisObject;
                 if (wallpaper == null) {
+                    return;
+                }
+                if (MMS.equals(packageName) && CardAppearance.isCardListView(view)
+                        && CardAppearance.drawCardListBackground(view, (Canvas) param.args[0], wallpaper)) {
+                    param.setResult(null);
                     return;
                 }
                 if (CONTACTS.equals(packageName)

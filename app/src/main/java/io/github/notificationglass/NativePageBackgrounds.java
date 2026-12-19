@@ -119,6 +119,12 @@ final class NativePageBackgrounds {
                         boolean show = surfaces.wallpaper(view, true);
                         surfaces.clearBrowserFill(view.findViewById(BROWSER_AI_STATUS_BAR), show);
                         surfaces.clearBrowserFill(view.findViewById(BROWSER_AI_HEADER), show);
+                        clearBrowserAiTopBars(view, parent, surfaces, show);
+                        view.postDelayed(() -> {
+                            if (view.isAttachedToWindow()) {
+                                clearBrowserAiTopBars(view, parent, surfaces, surfaces.isEdited(view));
+                            }
+                        }, 180L);
                         if (show && reported.put(view, Boolean.TRUE) == null) {
                             XposedBridge.log("NotificationGlass: theme wallpaper applied to browser AI home");
                         }
@@ -129,6 +135,43 @@ final class NativePageBackgrounds {
         GlassModule.addHook(hooks, attach, refresh);
         GlassModule.addHook(hooks, configuration, refresh);
         GlassModule.addHook(hooks, background, refresh);
+    }
+
+    private static void clearBrowserAiTopBars(View aiView, View parent, PageSurfaces surfaces, boolean show) {
+        float density = aiView.getResources().getDisplayMetrics().density;
+        int maxTop = Math.round(120f * density);
+        int maxHeight = Math.round(160f * density);
+        int refWidth = Math.max(aiView.getWidth(), parent != null ? parent.getWidth() : 0);
+        scanBrowserTopBars(aiView, aiView, parent, refWidth, maxTop, maxHeight, 0, surfaces, show);
+        if (parent instanceof ViewGroup) {
+            scanBrowserTopBars(parent, aiView, parent, refWidth, maxTop, maxHeight, 0, surfaces, show);
+        }
+    }
+
+    private static void scanBrowserTopBars(View node, View aiView, View parent, int refWidth,
+            int maxTop, int maxHeight, int depth, PageSurfaces surfaces, boolean show) {
+        if (node == null || depth > 4) {
+            return;
+        }
+        if (node != aiView && node != parent) {
+            int w = node.getWidth();
+            int h = node.getHeight();
+            ViewGroup.LayoutParams lp = node.getLayoutParams();
+            boolean wide = (refWidth > 0 && w >= refWidth * 0.85f)
+                    || (w == 0 && lp != null && lp.width == ViewGroup.LayoutParams.MATCH_PARENT);
+            boolean topBand = node.getTop() <= maxTop && h <= maxHeight;
+            if (wide && topBand) {
+                surfaces.clearBrowserFill(node, show);
+            }
+        }
+        if (node instanceof ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View child = group.getChildAt(i);
+                if (child != aiView) {
+                    scanBrowserTopBars(child, aiView, parent, refWidth, maxTop, maxHeight, depth + 1, surfaces, show);
+                }
+            }
+        }
     }
 
     private static void browserHideSearchCard(Supplier<LockWallpaper> follow,
@@ -411,9 +454,24 @@ final class NativePageBackgrounds {
                 && Color.red(color) == gray && Color.green(color) == gray;
     }
 
+    private static boolean lightFill(Drawable background) {
+        if (!(background instanceof ColorDrawable fill)) {
+            return false;
+        }
+        int color = fill.getColor();
+        if (Color.alpha(color) != 255) {
+            return false;
+        }
+        int r = Color.red(color);
+        int g = Color.green(color);
+        int b = Color.blue(color);
+        int min = Math.min(r, Math.min(g, b));
+        int max = Math.max(r, Math.max(g, b));
+        return min >= 232 && (max - min) <= 14;
+    }
+
     private static boolean stockBrowserFill(Drawable background) {
-        return darkFill(background) || background instanceof ColorDrawable fill
-                && (fill.getColor() == Color.WHITE || fill.getColor() == 0xfff0f1f2);
+        return darkFill(background) || lightFill(background);
     }
 
     private static final class PageSurfaces {
@@ -532,7 +590,7 @@ final class NativePageBackgrounds {
             return true;
         }
         return follow.backgroundMode() == SurfaceOptions.COLOR
-                ? follow.cardMode() == SurfaceOptions.GLASS
+                ? SurfaceOptions.isGlass(follow.cardMode())
                 : follow.cardMode() != SurfaceOptions.COLOR;
     }
 
@@ -681,7 +739,13 @@ final class NativePageBackgrounds {
                     return;
                 }
                 if (transparent.test(view.getContext()) && usesDialpadGlass(follow)) {
-                    if (drawPanel.equals(param.method)) {
+                    if (follow != null && follow.pageWallpaperReady()
+                            && view.getWidth() > 0 && view.getHeight() > 0) {
+                        if (drawPanel.equals(param.method)) {
+                            drawGlassDialpad((Canvas) param.args[0], view, follow);
+                        }
+                        param.setResult(null);
+                    } else if (drawPanel.equals(param.method)) {
                         param.setResult(null);
                     }
                     return;
@@ -703,6 +767,51 @@ final class NativePageBackgrounds {
                         view.getScrollX() + view.getWidth(), view.getScrollY() + view.getHeight(), paint));
             }
 
+            private final Rect dialpadBounds = new Rect();
+            private final float[] dialpadCorners = new float[4];
+
+            private void drawGlassDialpad(Canvas canvas, View view, LockWallpaper follow) {
+                float density = view.getResources().getDisplayMetrics().density;
+                float left = view.getScrollX();
+                float top = view.getScrollY();
+                panelArea.set(left, top, left + view.getWidth(), top + view.getHeight());
+                dialpadBounds.set(Math.round(panelArea.left), Math.round(panelArea.top),
+                        Math.round(panelArea.right), Math.round(panelArea.bottom));
+                float radius = Math.min(24f * density, Math.min(panelArea.width() * .5f, panelArea.height()));
+                panelRadii[0] = panelRadii[1] = panelRadii[2] = panelRadii[3] = radius;
+                panelRadii[4] = panelRadii[5] = panelRadii[6] = panelRadii[7] = 0f;
+                panelShape.rewind();
+                panelShape.addRoundRect(panelArea, panelRadii, Path.Direction.CW);
+                boolean dim = follow.isWindowDimmed(view);
+                if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
+                    if (MaterialParams.current().glassBlur() > 0) {
+                        LiquidGlass.drawFlatGlassBackdrop(canvas, view, dialpadBounds, panelShape,
+                                follow.shadeGlassOpacity(255),
+                                (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+                    }
+                    LiquidGlass.drawFlatGlassOverlay(canvas, view, dialpadBounds, panelShape, 255, false);
+                    return;
+                }
+                dialpadCorners[0] = radius;
+                dialpadCorners[1] = radius;
+                dialpadCorners[2] = 0f;
+                dialpadCorners[3] = 0f;
+                boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, dialpadBounds,
+                        dialpadCorners, panelShape, 9f, 20f, 22f, .34f, follow.shadeGlassOpacity(255),
+                        (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+                if (!refracted) {
+                    int save = canvas.save();
+                    try {
+                        canvas.clipPath(panelShape);
+                        follow.drawCardBackdrop(canvas, dialpadBounds, view);
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
+                }
+                LiquidGlass.drawSpecularOverlay(canvas, view, dialpadBounds, dialpadCorners, panelShape,
+                        true, !refracted, 255, 0x46101826);
+            }
+
             private void drawColorDialpad(Canvas canvas, View view, LockWallpaper follow) {
                 float density = view.getResources().getDisplayMetrics().density;
                 float left = view.getScrollX();
@@ -713,7 +822,7 @@ final class NativePageBackgrounds {
                 panelShape.rewind();
                 panelShape.addRoundRect(panelArea, panelRadii, Path.Direction.CW);
 
-                boolean glass = follow.cardMode() == SurfaceOptions.GLASS;
+                boolean glass = SurfaceOptions.isGlass(follow.cardMode());
                 int color = follow.surfaceColor();
                 float strength = glass ? .52f : .38f;
                 panelPaint.setStyle(Paint.Style.FILL);
@@ -765,7 +874,6 @@ final class NativePageBackgrounds {
         var mask = GlassModule.field(menu, messages ? "a" : "mBackgroundPath");
         Method panelBackground = GlassModule.exact(menu, messages ? "d" : "applyPanelBackground");
         WeakHashMap<View, Boolean> originalModes = new WeakHashMap<>();
-        WeakHashMap<View, LockScreenGlass.Surface> surfaces = new WeakHashMap<>();
         XC_MethodHook useDrawnBackground = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
@@ -835,14 +943,10 @@ final class NativePageBackgrounds {
                 if (!area.intersect(0, 0, view.getWidth(), view.getHeight())) {
                     return;
                 }
-                LockScreenGlass.Surface surface = surfaces.computeIfAbsent(view, LockScreenGlass.Surface::new);
-                surface.setBounds(area);
-                surface.setCornerRadius(area.height() * .5f);
                 Canvas canvas = (Canvas) param.args[0];
-                follow.drawNavigationMenu(canvas, view, area, path);
-                surface.draw(canvas, path);
+                LiquidGlass.drawLiquidCapsule(canvas, view, follow, area, path, area.height() * .5f);
                 if (!reported) {
-                    Log.i("NotificationGlass", "Frosted navigation menu for " + view.getContext().getPackageName());
+                    Log.i("NotificationGlass", "Liquid glass navigation menu for " + view.getContext().getPackageName());
                     reported = true;
                 }
             }

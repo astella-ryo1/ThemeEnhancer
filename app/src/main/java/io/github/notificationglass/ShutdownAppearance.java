@@ -93,7 +93,8 @@ final class ShutdownAppearance {
                 }
                 views.putIfAbsent(view, null);
                 int style = activeStyle();
-                if (style != ThemePreferences.POWER_SLIDER_GLASS) liveBlur.removeBlur(view);
+                if (style != ThemePreferences.POWER_SLIDER_GLASS
+                        && style != ThemePreferences.POWER_SLIDER_FLAT_GLASS) liveBlur.removeBlur(view);
                 if (style == ThemePreferences.POWER_SLIDER_DEFAULT) {
                     return;
                 }
@@ -223,6 +224,15 @@ final class ShutdownAppearance {
                     float innerCorner = Math.max(0f, corner - stroke / 2f);
                     canvas.drawRoundRect(barBorder, innerCorner, innerCorner, barPaint);
                 }
+            } else if (style == ThemePreferences.POWER_SLIDER_FLAT_GLASS) {
+                rect.roundOut(barBounds);
+                if (MaterialParams.current().glassBlur() > 0) {
+                    boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                    liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
+                } else {
+                    liveBlur.removeBlur(view);
+                }
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, barBounds, barPath, alpha, false);
             } else {
                 rect.roundOut(barBounds);
                 LiquidGlass.setUniformRadius(glassCorners, corner);
@@ -293,7 +303,9 @@ final class ShutdownAppearance {
     }
 
     void refresh() {
-        if (activeStyle() != ThemePreferences.POWER_SLIDER_GLASS) liveBlur.clear();
+        int style = activeStyle();
+        if (style != ThemePreferences.POWER_SLIDER_GLASS
+                && style != ThemePreferences.POWER_SLIDER_FLAT_GLASS) liveBlur.clear();
         List.copyOf(views.keySet()).forEach(View::invalidate);
         List.copyOf(backdrops.keySet()).forEach(Drawable::invalidateSelf);
     }

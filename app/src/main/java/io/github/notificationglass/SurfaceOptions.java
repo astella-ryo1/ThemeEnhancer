@@ -13,7 +13,12 @@ record SurfaceOptions(int cards, int background, List<Choice> scopes, Background
     static final int DEFAULT = 0;
     static final int COLOR = 1;
     static final int GLASS = 2;
+    static final int FLAT_GLASS = 3;
     static final int LOCK = 2;
+
+    static boolean isGlass(int mode) {
+        return mode == GLASS || mode == FLAT_GLASS;
+    }
     static final int PRESET = 3;
     static final int CUSTOM = 4;
     private static final String KEY = "io.github.notificationglass.surfaces";
@@ -157,7 +162,7 @@ record SurfaceOptions(int cards, int background, List<Choice> scopes, Background
         try {
             List<Choice> scopes = new ArrayList<>(COUNT);
             for (int i = 2; i < offset; i += 2) {
-                scopes.add(new Choice(number(fields[i], INHERIT, GLASS), number(fields[i + 1], INHERIT, CUSTOM)));
+                scopes.add(new Choice(number(fields[i], INHERIT, FLAT_GLASS), number(fields[i + 1], INHERIT, CUSTOM)));
             }
             if (legacy) {
                 ThemePreferences.expandLegacyScopes(scopes, new Choice(INHERIT, INHERIT));
@@ -166,7 +171,7 @@ record SurfaceOptions(int cards, int background, List<Choice> scopes, Background
             }
             int blurRadius = fields.length == offset + 7 ? number(fields[offset + 6], 0, 48)
                     : BackgroundParams.DEFAULT_BLUR_RADIUS;
-            return new SurfaceOptions(number(fields[0], DEFAULT, GLASS), number(fields[1], DEFAULT, CUSTOM),
+            return new SurfaceOptions(number(fields[0], DEFAULT, FLAT_GLASS), number(fields[1], DEFAULT, CUSTOM),
                     scopes, new BackgroundParams(number(fields[offset], 0, 100),
                             number(fields[offset + 1], 0, 100), number(fields[offset + 2], 0, 100),
                             number(fields[offset + 3], 0, 200), number(fields[offset + 4], 0, 200),

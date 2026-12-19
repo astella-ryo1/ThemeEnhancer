@@ -173,7 +173,8 @@ final class DefaultShadeDetails {
                     return;
                 }
                 Style style = buttonStyle.get();
-                if ((glassEnabled.getAsBoolean() || style == Style.COLOR || style == Style.LIQUID_GLASS)
+                if ((glassEnabled.getAsBoolean() || style == Style.COLOR
+                        || style == Style.LIQUID_GLASS || style == Style.FLAT_GLASS)
                         && panel.isCurrentUnlocked()
                         && param.args[2] instanceof View
                         && ("MATERIAL".equals(mode.name()) || "NORMAL_LIGHT".equals(mode.name()))) {
@@ -230,7 +231,8 @@ final class DefaultShadeDetails {
     }
 
     void refresh() throws ReflectiveOperationException {
-        if (buttonStyle.get() != Style.LIQUID_GLASS) liveBlur.clear();
+        Style currentStyle = buttonStyle.get();
+        if (currentStyle != Style.LIQUID_GLASS && currentStyle != Style.FLAT_GLASS) liveBlur.clear();
         Object controller = current.get();
         if (controller != null) {
             clearAllUpdate.invoke(null, controller);
@@ -276,7 +278,7 @@ final class DefaultShadeDetails {
 
     private void syncButton(ImageView button, Object controller) {
         Style style = buttonStyle.get();
-        if (style != Style.LIQUID_GLASS) liveBlur.removeBlur(button);
+        if (style != Style.LIQUID_GLASS && style != Style.FLAT_GLASS) liveBlur.removeBlur(button);
         ButtonState state = buttons.get(button);
         if (style == Style.OFF) {
             if (state != null) {
@@ -318,7 +320,7 @@ final class DefaultShadeDetails {
         }
         Drawable fallback = fallbackBackground();
         Drawable styled = switch (style) {
-            case COLOR, LIQUID_GLASS -> shadeGlassBackground(fallback, button, style);
+            case COLOR, LIQUID_GLASS, FLAT_GLASS -> shadeGlassBackground(fallback, button, style);
             default -> null;
         };
         if (canAttachGlass) {
@@ -339,7 +341,7 @@ final class DefaultShadeDetails {
 
     private void syncSettingsButton(ImageView button, Object header) {
         Style style = buttonStyle.get();
-        if (style != Style.LIQUID_GLASS) liveBlur.removeBlur(button);
+        if (style != Style.LIQUID_GLASS && style != Style.FLAT_GLASS) liveBlur.removeBlur(button);
         ButtonState state = settingsButtons.get(button);
         if (style == Style.OFF) {
             if (state != null) {
@@ -379,7 +381,7 @@ final class DefaultShadeDetails {
         }
         Drawable fallback = fallbackBackground();
         Drawable styled = switch (style) {
-            case COLOR, LIQUID_GLASS -> shadeGlassBackground(fallback, button, style);
+            case COLOR, LIQUID_GLASS, FLAT_GLASS -> shadeGlassBackground(fallback, button, style);
             default -> null;
         };
         if (style == Style.GLASS && header != null) {
@@ -519,6 +521,16 @@ final class DefaultShadeDetails {
                                             button, ThemeBackgrounds.systemNight(button.getResources()), 255, true));
                     LiquidGlass.drawSpecularOverlay(canvas, button, bounds, glassCorners, shape,
                             true, !refracted, alpha, 0x42101826);
+                } else if (style == Style.FLAT_GLASS) {
+                    boolean hasBackdrop = follow != null && follow.enabled()
+                            && follow.params().transparency() < 100;
+                    if (!hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                        liveBlur.drawHardwareBlur(button, canvas, bounds, radius, 14,
+                                ThemeBackgrounds.systemNight(button.getResources()), alpha);
+                    } else {
+                        liveBlur.removeBlur(button);
+                    }
+                    LiquidGlass.drawFlatGlassOverlay(canvas, button, bounds, shape, alpha, false);
                 } else if (style != Style.COLOR && follow != null && follow.enabled()) {
                     follow.drawShadeGlassBackdrop(canvas, bounds, button,
                             ThemeBackgrounds.systemNight(button.getResources()), alpha);
