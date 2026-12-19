@@ -7,6 +7,7 @@ import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BlurMaskFilter;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -14,6 +15,8 @@ import android.graphics.PaintFlagsDrawFilter;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
+import android.graphics.RectF;
+import android.graphics.drawable.AdaptiveIconDrawable;
 import android.graphics.drawable.Drawable;
 import android.net.Uri;
 import android.os.Handler;
@@ -36,6 +39,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Map;
@@ -90,6 +95,7 @@ final class GlobalIconStyle {
     private static final long LIVE_REFRESH_DEBOUNCE_MS = 120L;
     private static final ThreadLocal<Boolean> INTERNAL_READ = new ThreadLocal<>();
     private static final ThreadLocal<Integer> IN_MASK_BITMAP = new ThreadLocal<>();
+    private static final ThreadLocal<Drawable> CURRENT_MASK_DRAWABLE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> IN_CONVERT_GUARD = new ThreadLocal<>();
     private static final Object BASE_BACKDROP_LOCK = new Object();
     private static final String ICON_STYLE_SIG_FILE = "ng_icon_style_sig.txt";
@@ -186,11 +192,37 @@ final class GlobalIconStyle {
         }
     }
 
+    private static final ThreadLocal<String> ICON_PACKAGE = new ThreadLocal<>();
+
+    private static void installIconPackageHook() {
+        try {
+            for (Method method : Class.forName("android.app.OplusThemeHelper").getDeclaredMethods()) {
+                Class<?>[] types = method.getParameterTypes();
+                if (!method.getName().equals("getDrawable") || types.length < 3
+                        || types[1] != String.class || types[2] != int.class) continue;
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        param.setObjectExtra("ng_previous_package", ICON_PACKAGE.get());
+                        ICON_PACKAGE.set((String) param.args[1]);
+                    }
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        String previous = (String) param.getObjectExtra("ng_previous_package");
+                        if (previous == null) ICON_PACKAGE.remove();
+                        else ICON_PACKAGE.set(previous);
+                    }
+                });
+            }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) {
+            // Firmware without this helper keeps automatic detection.
+        }
+    }
+
     private static void installThirdPartyScaleHook() {
         if (!CONVERT_HOOKS_INSTALLED.compareAndSet(false, true)) {
             return;
         }
         try {
+            installIconPackageHook();
             Class<?> convertIconCls = Class.forName("com.oplus.theme.OplusConvertIcon");
             Method convertIconBitmap = convertIconCls.getDeclaredMethod(
                     "convertIconBitmap", Drawable.class, Resources.class, boolean.class, boolean.class);
@@ -223,6 +255,8 @@ final class GlobalIconStyle {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     Integer depth = IN_MASK_BITMAP.get();
                     IN_MASK_BITMAP.set(depth == null ? 1 : depth + 1);
+                    param.setObjectExtra("ng_prev_drawable", CURRENT_MASK_DRAWABLE.get());
+                    CURRENT_MASK_DRAWABLE.set(param.args[0] instanceof Drawable d ? d : null);
                     if (param.args[2] instanceof Resources res) {
                         ensureMaskBackdropDrawable(convertIconCls, res);
                     }
@@ -230,6 +264,12 @@ final class GlobalIconStyle {
 
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
+                    Object prev = param.getObjectExtra("ng_prev_drawable");
+                    if (prev instanceof Drawable d) {
+                        CURRENT_MASK_DRAWABLE.set(d);
+                    } else {
+                        CURRENT_MASK_DRAWABLE.remove();
+                    }
                     Integer depth = IN_MASK_BITMAP.get();
                     if (depth == null || depth <= 1) {
                         IN_MASK_BITMAP.remove();
@@ -256,26 +296,72 @@ final class GlobalIconStyle {
                     if (ctx == null || !ThemePreferences.isModuleEffective(ctx)) {
                         return;
                     }
+                    boolean removeBg = ThemePreferences.readThirdPartyIconRemoveBg(ctx);
                     float scale = ThemePreferences.readThirdPartyIconScale(ctx);
-                    if (scale >= 0.999f) {
+                    if (removeBg) {
+                        int mode = IconMatte.mode(ThemePreferences.iconRules(ctx), ICON_PACKAGE.get());
+                        Bitmap stripped = extractThirdPartyForeground(src, CURRENT_MASK_DRAWABLE.get(), mode);
+                        if (stripped != null) {
+                            param.setObjectExtra("ng_stripped_fg", stripped);
+                            param.setObjectExtra("ng_user_scale", scale);
+                            return;
+                        }
+                    }
+                    if (Math.abs(scale - 1f) < 0.001f) {
                         return;
                     }
-                    int w = src.getWidth();
-                    int h = src.getHeight();
-                    if (w <= 0 || h <= 0) {
+                    if (scale < 0.999f) {
+                        int edgeBg = sampleUniformOpaqueEdgeColor(
+                                src, src.getWidth(), src.getHeight(), 0.72f, 26);
+                        if (edgeBg == 0) {
+                            // Pictorial / gradient icon: scale after native masking so native
+                            // auto-crop doesn't strip transparent borders back to 100%.
+                            param.setObjectExtra("ng_post_scale", scale);
+                            return;
+                        }
+                        Bitmap prepared = scaleBitmapWithSolidFill(src, scale, edgeBg);
+                        if (prepared != null) {
+                            param.args[0] = prepared;
+                        }
+                    } else {
+                        Bitmap prepared = scaleBitmapWithSolidFill(src, scale, 0);
+                        if (prepared != null) {
+                            param.args[0] = prepared;
+                        }
+                    }
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object strippedObj = param.getObjectExtra("ng_stripped_fg");
+                    if (strippedObj instanceof Bitmap stripped) {
+                        try {
+                            if (param.getResult() instanceof Bitmap origOut && !origOut.isRecycled()) {
+                                Object scaleObj = param.getObjectExtra("ng_user_scale");
+                                float scale = scaleObj instanceof Float f ? f : 1f;
+                                Bitmap normalized = renderNormalizedForeground(
+                                        stripped, origOut.getWidth(), origOut.getHeight(),
+                                        origOut.getDensity(), scale);
+                                if (normalized != null) {
+                                    param.setResult(normalized);
+                                }
+                            }
+                        } finally {
+                            if (!stripped.isRecycled()) {
+                                stripped.recycle();
+                            }
+                        }
                         return;
                     }
-                    Bitmap prepared = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                    prepared.setDensity(src.getDensity());
-                    Canvas c = new Canvas(prepared);
-                    int edgeBg = sampleOpaqueEdgeBackgroundColor(src, w, h);
-                    if (edgeBg != 0) {
-                        c.drawColor(edgeBg);
+                    Object postScaleObj = param.getObjectExtra("ng_post_scale");
+                    if (postScaleObj instanceof Float postScale
+                            && postScale > 0.05f && postScale < 0.999f
+                            && param.getResult() instanceof Bitmap origOut && !origOut.isRecycled()) {
+                        Bitmap scaledOut = scaleBitmapWithSolidFill(origOut, postScale, 0);
+                        if (scaledOut != null) {
+                            param.setResult(scaledOut);
+                        }
                     }
-                    c.scale(scale, scale, w / 2f, h / 2f);
-                    Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-                    c.drawBitmap(src, 0f, 0f, p);
-                    param.args[0] = prepared;
                 }
             });
             XposedBridge.log("NotificationGlass: third-party icon guard & scale hooks installed for " + hookedPackage);
@@ -394,6 +480,731 @@ final class GlobalIconStyle {
         }
     }
 
+    private static Bitmap extractThirdPartyForeground(Bitmap src, Drawable original, int mode) {
+        if (mode == IconMatte.KEEP || src == null || src.isRecycled()) return null;
+        int w = src.getWidth(), h = src.getHeight();
+        if (w < 8 || h < 8 || w > 512 || h > 512) return null;
+        boolean force = mode == IconMatte.FORCE;
+        if (original instanceof AdaptiveIconDrawable adaptive && !force
+                && adaptive.getBackground() != null && !isUniformBackgroundDrawable(adaptive.getBackground())) {
+            return null;
+        }
+        Bitmap layer = tryExtractAdaptiveForeground(original, w, h);
+        if (layer != null && !force) return layer;
+        Bitmap input = layer == null ? src : layer;
+        int[] pixels = new int[w * h];
+        input.getPixels(pixels, 0, w, 0, 0, w, h);
+        int[] mark = force && original instanceof AdaptiveIconDrawable
+                ? IconMatte.enclosedGlyph(pixels, w, h) : null;
+        if (mark == null) mark = IconMatte.separate(pixels, w, h);
+        Bitmap result = mark == null ? null : Bitmap.createBitmap(mark, w, h, Bitmap.Config.ARGB_8888);
+        if (result == null && force) result = tryStripFlatEdgeBackground(input);
+        if (result == null && force) result = tryPeelInnerSolidContainer(input);
+        if (result == null) return layer;
+        if (layer != null) layer.recycle();
+        return result;
+    }
+
+    static boolean canRemoveThirdPartyBackground(Bitmap sampleBmp, Drawable rawDrawable) {
+        Bitmap stripped = extractThirdPartyForeground(sampleBmp, rawDrawable, IconMatte.AUTO);
+        if (stripped != null) {
+            if (!stripped.isRecycled()) {
+                stripped.recycle();
+            }
+            return true;
+        }
+        return false;
+    }
+
+    static float scorePictorialIcon(Bitmap sampleBmp) {
+        if (sampleBmp == null || sampleBmp.isRecycled()) {
+            return 0f;
+        }
+        int w = sampleBmp.getWidth();
+        int h = sampleBmp.getHeight();
+        if (w < 8 || h < 8) {
+            return 0f;
+        }
+        int[] px = new int[w * h];
+        sampleBmp.getPixels(px, 0, w, 0, 0, w, h);
+        boolean[] seen = new boolean[4096];
+        boolean[] edgeSeen = new boolean[4096];
+        int buckets = 0;
+        int edgeBuckets = 0;
+        int opaque = 0;
+        int edgeOpaque = 0;
+        int edgeTotal = 0;
+        long gradSum = 0L;
+        int gradCount = 0;
+        int band = Math.max(2, Math.min(w, h) / 10);
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            boolean onEdgeY = y < band || y >= h - band;
+            for (int x = 0; x < w; x++) {
+                boolean onEdge = onEdgeY || x < band || x >= w - band;
+                if (onEdge) edgeTotal++;
+                int c = px[row + x];
+                if (((c >>> 24) & 0xff) < 200) continue;
+                opaque++;
+                int r = (c >>> 16) & 0xff;
+                int g = (c >>> 8) & 0xff;
+                int b = c & 0xff;
+                int key = ((r >>> 4) << 8) | ((g >>> 4) << 4) | (b >>> 4);
+                if (!seen[key]) {
+                    seen[key] = true;
+                    buckets++;
+                }
+                if (onEdge) {
+                    edgeOpaque++;
+                    if (!edgeSeen[key]) {
+                        edgeSeen[key] = true;
+                        edgeBuckets++;
+                    }
+                }
+                if (x + 1 < w) {
+                    int n = px[row + x + 1];
+                    if (((n >>> 24) & 0xff) >= 200) {
+                        gradSum += maxChannelDiff(n, r, g, b);
+                        gradCount++;
+                    }
+                }
+                if (y + 1 < h) {
+                    int n = px[row + w + x];
+                    if (((n >>> 24) & 0xff) >= 200) {
+                        gradSum += maxChannelDiff(n, r, g, b);
+                        gradCount++;
+                    }
+                }
+            }
+        }
+        if (opaque < w * h * 0.82f || edgeOpaque < edgeTotal * 0.82f || buckets < 20 || edgeBuckets < 8) {
+            return 0f;
+        }
+        float meanGrad = gradCount > 0 ? (float) gradSum / gradCount : 0f;
+        return buckets * 2.0f + edgeBuckets * 3.0f + meanGrad * 1.6f;
+    }
+
+    private static Bitmap scaleBitmapWithSolidFill(Bitmap src, float scale, int fillColor) {
+        if (src == null || src.isRecycled()) {
+            return null;
+        }
+        int w = src.getWidth();
+        int h = src.getHeight();
+        if (w <= 0 || h <= 0) {
+            return null;
+        }
+        Bitmap prepared = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        prepared.setDensity(src.getDensity());
+        Canvas c = new Canvas(prepared);
+        if (fillColor != 0) {
+            c.drawColor(fillColor);
+        }
+        c.scale(scale, scale, w / 2f, h / 2f);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        c.drawBitmap(src, 0f, 0f, p);
+        return prepared;
+    }
+
+    private static Bitmap tryExtractAdaptiveForeground(Drawable origDrawable, int w, int h) {
+        if (!(origDrawable instanceof AdaptiveIconDrawable adaptive)) {
+            return null;
+        }
+        Drawable fg = adaptive.getForeground();
+        if (fg == null) {
+            return null;
+        }
+        Bitmap fgBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(fgBmp);
+        Rect prevBounds = new Rect(fg.getBounds());
+        try {
+            // Standard Android AdaptiveIcon full layer is 108dp for a 72dp viewport (1.5x).
+            int padX = w / 4;
+            int padY = h / 4;
+            fg.setBounds(-padX, -padY, w + padX, h + padY);
+            fg.draw(c);
+        } catch (Throwable ignored) {
+            fgBmp.recycle();
+            return null;
+        } finally {
+            try {
+                fg.setBounds(prevBounds);
+            } catch (Throwable ignored) {
+            }
+        }
+        int total = w * h;
+        int[] px = new int[total];
+        fgBmp.getPixels(px, 0, w, 0, 0, w, h);
+        int nonTrans = 0;
+        for (int p : px) {
+            if (((p >>> 24) & 0xff) >= 24) {
+                nonTrans++;
+            }
+        }
+        float ratio = nonTrans / (float) total;
+        if (ratio < 0.02f || ratio > 0.90f) {
+            fgBmp.recycle();
+            return null;
+        }
+        return fgBmp;
+    }
+
+    private static boolean isUniformBackgroundDrawable(Drawable bg) {
+        final int s = 36;
+        Bitmap sample = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(sample);
+        Rect prevBounds = new Rect(bg.getBounds());
+        try {
+            bg.setBounds(0, 0, s, s);
+            bg.draw(c);
+        } catch (Throwable ignored) {
+            sample.recycle();
+            return false;
+        } finally {
+            try {
+                bg.setBounds(prevBounds);
+            } catch (Throwable ignored) {
+            }
+        }
+        int[] px = new int[s * s];
+        sample.getPixels(px, 0, s, 0, 0, s, s);
+        sample.recycle();
+        return IconMatte.plainLayer(px, s);
+    }
+
+    /**
+     * Peels a full-size roughly-square/circular solid or smooth-gradient container
+     * (e.g. Tieba blue square, Hupu red circle, Telegram/Steam colored circle)
+     * while protecting non-square iconic shapes like YouTube's landscape play button
+     * or Proton's envelope, and rejecting pictorial artwork.
+     */
+    private static Bitmap tryPeelInnerSolidContainer(Bitmap src) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int total = w * h;
+        if (total <= 0 || total > 512 * 512) {
+            return null;
+        }
+        if (scorePictorialIcon(src) > 0f) {
+            return null;
+        }
+        int[] pixels = new int[total];
+        src.getPixels(pixels, 0, w, 0, 0, w, h);
+
+        int minX = w, minY = h, maxX = -1, maxY = -1;
+        int opaqueCount = 0;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                if (((pixels[row + x] >>> 24) & 0xff) >= 24) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                    opaqueCount++;
+                }
+            }
+        }
+        if (opaqueCount == 0 || maxX <= minX || maxY <= minY) {
+            return null;
+        }
+        int bw = maxX - minX + 1;
+        int bh = maxY - minY + 1;
+        float aspect = bw / (float) bh;
+        if (aspect < 0.85f || aspect > 1.18f) {
+            return null;
+        }
+        if (Math.max(bw, bh) < Math.min(w, h) * 0.52f) {
+            return null;
+        }
+        float fillRatio = opaqueCount / (float) (bw * bh);
+        if (fillRatio < 0.72f) {
+            return null;
+        }
+
+        // Collect boundary pixels of the opaque container and their inward samples.
+        int[] rHist = new int[256];
+        int[] gHist = new int[256];
+        int[] bHist = new int[256];
+        int maxRim = Math.min(total, (bw + bh) * 6);
+        int[] rimIndices = new int[maxRim];
+        int[] rimInwardIndices = new int[maxRim];
+        int rimCount = 0;
+        int rimOpaque = 0;
+        int inset = Math.min(bw, bh) >= 96 ? 3 : 2;
+        int midX = (minX + maxX) / 2;
+        int midY = (minY + maxY) / 2;
+        for (int y = minY; y <= maxY; y++) {
+            int row = y * w;
+            for (int x = minX; x <= maxX; x++) {
+                int idx = row + x;
+                int c = pixels[idx];
+                if (((c >>> 24) & 0xff) < 200) continue;
+                boolean onBoundary = x == minX || x == maxX || y == minY || y == maxY
+                        || ((pixels[idx - 1] >>> 24) & 0xff) < 200
+                        || ((pixels[idx + 1] >>> 24) & 0xff) < 200
+                        || ((pixels[idx - w] >>> 24) & 0xff) < 200
+                        || ((pixels[idx + w] >>> 24) & 0xff) < 200;
+                if (!onBoundary) continue;
+                int ix = x + (x < midX ? inset : -inset);
+                int iy = y + (y < midY ? inset : -inset);
+                ix = Math.max(minX, Math.min(maxX, ix));
+                iy = Math.max(minY, Math.min(maxY, iy));
+                int inIdx = iy * w + ix;
+                int ic = pixels[inIdx];
+                if (((ic >>> 24) & 0xff) >= 200) {
+                    rHist[(ic >>> 16) & 0xff]++;
+                    gHist[(ic >>> 8) & 0xff]++;
+                    bHist[ic & 0xff]++;
+                    rimOpaque++;
+                }
+                if (rimCount < maxRim) {
+                    rimIndices[rimCount] = idx;
+                    rimInwardIndices[rimCount] = inIdx;
+                    rimCount++;
+                }
+            }
+        }
+        if (rimOpaque < 24 || rimCount < 24) {
+            return null;
+        }
+        int mid = rimOpaque / 2;
+        int mr = medianChannel(rHist, mid);
+        int mg = medianChannel(gHist, mid);
+        int mb = medianChannel(bHist, mid);
+
+        // Verify the container rim is either uniform OR a smooth gradient (small local steps).
+        int closeRim = 0;
+        int smoothRim = 0;
+        int smoothTotal = 0;
+        for (int i = 0; i < rimCount; i++) {
+            int inIdx = rimInwardIndices[i];
+            int ic = pixels[inIdx];
+            if (maxChannelDiff(ic, mr, mg, mb) <= 135) {
+                closeRim++;
+            }
+            int ix = inIdx % w;
+            int iy = inIdx / w;
+            int nx = ix + (ix < midX ? 1 : -1);
+            int ny = iy + (iy < midY ? 1 : -1);
+            if (nx >= minX && nx <= maxX && ny >= minY && ny <= maxY) {
+                int nc = pixels[ny * w + nx];
+                if (((nc >>> 24) & 0xff) >= 200) {
+                    smoothTotal++;
+                    if (maxChannelDiff(ic, (nc >>> 16) & 0xff, (nc >>> 8) & 0xff, nc & 0xff) <= 18) {
+                        smoothRim++;
+                    }
+                }
+            }
+        }
+        if (closeRim < rimCount * 0.72f || (smoothTotal >= 16 && smoothRim < smoothTotal * 0.78f)) {
+            return null;
+        }
+
+        // Smooth-gradient-aware BFS starting from the container rim and inward seeds.
+        byte[] bgMask = new byte[total];
+        int[] queue = new int[total];
+        int head = 0;
+        int tail = 0;
+        final int maxDrift = 148;
+        final int maxStep = 16;
+        for (int i = 0; i < rimCount; i++) {
+            int idx = rimIndices[i];
+            int inIdx = rimInwardIndices[i];
+            int ic = pixels[inIdx];
+            if (((ic >>> 24) & 0xff) >= 200 && maxChannelDiff(ic, mr, mg, mb) <= maxDrift) {
+                if (bgMask[idx] == 0) {
+                    bgMask[idx] = 1;
+                    queue[tail++] = idx;
+                }
+                if (bgMask[inIdx] == 0) {
+                    bgMask[inIdx] = 1;
+                    queue[tail++] = inIdx;
+                }
+            }
+        }
+        if (tail == 0) {
+            return null;
+        }
+        while (head < tail) {
+            int idx = queue[head++];
+            int cur = pixels[idx];
+            int cr = (cur >>> 16) & 0xff;
+            int cg = (cur >>> 8) & 0xff;
+            int cb = cur & 0xff;
+            int x = idx % w;
+            int y = idx / w;
+            int[] neighbors = {
+                    x > 0 ? idx - 1 : -1,
+                    x + 1 < w ? idx + 1 : -1,
+                    y > 0 ? idx - w : -1,
+                    y + 1 < h ? idx + w : -1
+            };
+            for (int n : neighbors) {
+                if (n < 0 || bgMask[n] != 0) continue;
+                int nc = pixels[n];
+                int na = (nc >>> 24) & 0xff;
+                if (na < 200) {
+                    bgMask[n] = 1;
+                    queue[tail++] = n;
+                    continue;
+                }
+                int drift = maxChannelDiff(nc, mr, mg, mb);
+                int step = maxChannelDiff(nc, cr, cg, cb);
+                if (drift <= 36 || (drift <= maxDrift && step <= maxStep)) {
+                    bgMask[n] = 1;
+                    queue[tail++] = n;
+                }
+            }
+        }
+
+        int remain = 0;
+        int remainOpaque = 0;
+        int rMinX = w, rMinY = h, rMaxX = -1, rMaxY = -1;
+        int[] rrHist = new int[256];
+        int[] rgHist = new int[256];
+        int[] rbHist = new int[256];
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int idx = row + x;
+                if (bgMask[idx] == 1) {
+                    pixels[idx] = 0;
+                    continue;
+                }
+                int c = pixels[idx];
+                int a = (c >>> 24) & 0xff;
+                if (a < 16) continue;
+                boolean touchesBg = (x > 0 && bgMask[idx - 1] == 1)
+                        || (x + 1 < w && bgMask[idx + 1] == 1)
+                        || (y > 0 && bgMask[idx - w] == 1)
+                        || (y + 1 < h && bgMask[idx + w] == 1);
+                if (touchesBg) {
+                    int diff = maxChannelDiff(c, mr, mg, mb);
+                    if (diff < 80) {
+                        float keep = clamp01((diff - 24f) / 56f);
+                        int newA = clampByte(Math.round(a * keep));
+                        pixels[idx] = (newA << 24) | (c & 0x00ffffff);
+                        a = newA;
+                    }
+                }
+                if (a >= 24) remain++;
+                if (a >= 200) {
+                    remainOpaque++;
+                    if (x < rMinX) rMinX = x;
+                    if (x > rMaxX) rMaxX = x;
+                    if (y < rMinY) rMinY = y;
+                    if (y > rMaxY) rMaxY = y;
+                    rrHist[(c >>> 16) & 0xff]++;
+                    rgHist[(c >>> 8) & 0xff]++;
+                    rbHist[c & 0xff]++;
+                }
+            }
+        }
+        float remainRatio = remain / (float) opaqueCount;
+        if (remainRatio < 0.04f || remainRatio > 0.68f) {
+            return null;
+        }
+        // Reject peeling iconic rings (e.g. Mi Fitness orange ring) where removing the outer
+        // color leaves only a featureless solid single-color disk or square.
+        if (remainOpaque > 16 && rMaxX > rMinX && rMaxY > rMinY) {
+            int rbw = rMaxX - rMinX + 1;
+            int rbh = rMaxY - rMinY + 1;
+            float rAspect = rbw / (float) rbh;
+            float rFill = remainOpaque / (float) (rbw * rbh);
+            if (rAspect >= 0.85f && rAspect <= 1.18f && rFill >= 0.72f) {
+                int rMid = remainOpaque / 2;
+                int rmr = medianChannel(rrHist, rMid);
+                int rmg = medianChannel(rgHist, rMid);
+                int rmb = medianChannel(rbHist, rMid);
+                int uniformRemain = 0;
+                for (int y = rMinY; y <= rMaxY; y++) {
+                    int row = y * w;
+                    for (int x = rMinX; x <= rMaxX; x++) {
+                        int c = pixels[row + x];
+                        if (((c >>> 24) & 0xff) >= 200 && maxChannelDiff(c, rmr, rmg, rmb) <= 36) {
+                            uniformRemain++;
+                        }
+                    }
+                }
+                if (uniformRemain >= remainOpaque * 0.85f) {
+                    return null;
+                }
+            }
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    private static Bitmap tryStripFlatEdgeBackground(Bitmap src) {
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int total = w * h;
+        if (total <= 0 || total > 512 * 512) {
+            return null;
+        }
+        int edgeColor = sampleUniformOpaqueEdgeColor(src, w, h, 0.70f, 34);
+        if (edgeColor == 0) {
+            return null;
+        }
+        int er = (edgeColor >>> 16) & 0xff;
+        int eg = (edgeColor >>> 8) & 0xff;
+        int eb = edgeColor & 0xff;
+        int[] pixels = new int[total];
+        src.getPixels(pixels, 0, w, 0, 0, w, h);
+
+        byte[] bgMask = new byte[total];
+        int[] queue = new int[total];
+        int head = 0;
+        int tail = 0;
+        final int hardTol = 38;
+        final int softTol = 74;
+
+        // Seed from outer border (inset=0) AND an inset ring so rounded-corner shadows or
+        // thin anti-aliased outlines at the outer 1-2px edge don't block BFS from reaching
+        // the solid/white background inside.
+        int inset = Math.max(2, Math.min(w, h) / 14);
+        int[] rings = inset * 2 < Math.min(w, h) ? new int[]{0, inset} : new int[]{0};
+        for (int r : rings) {
+            int x0 = r;
+            int x1 = w - 1 - r;
+            int y0 = r;
+            int y1 = h - 1 - r;
+            for (int x = x0; x <= x1; x++) {
+                int top = y0 * w + x;
+                if (bgMask[top] == 0 && isBgSeed(pixels[top], er, eg, eb, hardTol)) {
+                    bgMask[top] = 1;
+                    queue[tail++] = top;
+                }
+                int bot = y1 * w + x;
+                if (bgMask[bot] == 0 && isBgSeed(pixels[bot], er, eg, eb, hardTol)) {
+                    bgMask[bot] = 1;
+                    queue[tail++] = bot;
+                }
+            }
+            for (int y = y0 + 1; y < y1; y++) {
+                int left = y * w + x0;
+                if (bgMask[left] == 0 && isBgSeed(pixels[left], er, eg, eb, hardTol)) {
+                    bgMask[left] = 1;
+                    queue[tail++] = left;
+                }
+                int right = y * w + x1;
+                if (bgMask[right] == 0 && isBgSeed(pixels[right], er, eg, eb, hardTol)) {
+                    bgMask[right] = 1;
+                    queue[tail++] = right;
+                }
+            }
+        }
+        if (tail == 0) {
+            return null;
+        }
+        while (head < tail) {
+            int idx = queue[head++];
+            int x = idx % w;
+            int y = idx / w;
+            if (x > 0) {
+                int n = idx - 1;
+                if (bgMask[n] == 0 && isBgSeed(pixels[n], er, eg, eb, hardTol)) {
+                    bgMask[n] = 1;
+                    queue[tail++] = n;
+                }
+            }
+            if (x + 1 < w) {
+                int n = idx + 1;
+                if (bgMask[n] == 0 && isBgSeed(pixels[n], er, eg, eb, hardTol)) {
+                    bgMask[n] = 1;
+                    queue[tail++] = n;
+                }
+            }
+            if (y > 0) {
+                int n = idx - w;
+                if (bgMask[n] == 0 && isBgSeed(pixels[n], er, eg, eb, hardTol)) {
+                    bgMask[n] = 1;
+                    queue[tail++] = n;
+                }
+            }
+            if (y + 1 < h) {
+                int n = idx + w;
+                if (bgMask[n] == 0 && isBgSeed(pixels[n], er, eg, eb, hardTol)) {
+                    bgMask[n] = 1;
+                    queue[tail++] = n;
+                }
+            }
+        }
+
+        int remain = 0;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                int idx = row + x;
+                if (bgMask[idx] == 1) {
+                    pixels[idx] = 0;
+                    continue;
+                }
+                int c = pixels[idx];
+                int a = (c >>> 24) & 0xff;
+                if (a < 16) {
+                    continue;
+                }
+                boolean touchesBg = (x > 0 && bgMask[idx - 1] == 1)
+                        || (x + 1 < w && bgMask[idx + 1] == 1)
+                        || (y > 0 && bgMask[idx - w] == 1)
+                        || (y + 1 < h && bgMask[idx + w] == 1);
+                if (touchesBg) {
+                    int diff = maxChannelDiff(c, er, eg, eb);
+                    if (diff < softTol) {
+                        float keep = clamp01((diff - hardTol * 0.6f) / (softTol - hardTol * 0.6f));
+                        int newA = clampByte(Math.round(a * keep));
+                        pixels[idx] = (newA << 24) | (c & 0x00ffffff);
+                        if (newA >= 24) {
+                            remain++;
+                        }
+                        continue;
+                    }
+                }
+                if (a >= 24) {
+                    remain++;
+                }
+            }
+        }
+        float remainRatio = remain / (float) total;
+        if (remainRatio < 0.03f || remainRatio > 0.84f) {
+            return null;
+        }
+        return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
+    }
+
+    private static boolean isBgSeed(int c, int er, int eg, int eb, int tol) {
+        int a = (c >>> 24) & 0xff;
+        if (a < 24) {
+            return true;
+        }
+        return maxChannelDiff(c, er, eg, eb) <= tol;
+    }
+
+    private static int maxChannelDiff(int c, int er, int eg, int eb) {
+        int dr = Math.abs(((c >>> 16) & 0xff) - er);
+        int dg = Math.abs(((c >>> 8) & 0xff) - eg);
+        int db = Math.abs((c & 0xff) - eb);
+        return Math.max(dr, Math.max(dg, db));
+    }
+
+    private static Bitmap renderNormalizedForeground(
+            Bitmap fg, int targetW, int targetH, int density, float userScale) {
+        int fw = fg.getWidth();
+        int fh = fg.getHeight();
+        int[] px = new int[fw * fh];
+        fg.getPixels(px, 0, fw, 0, 0, fw, fh);
+        int minX = fw, minY = fh, maxX = -1, maxY = -1;
+        double lumaSum = 0d;
+        int highSatCount = 0;
+        int fgCount = 0;
+        for (int y = 0; y < fh; y++) {
+            int row = y * fw;
+            for (int x = 0; x < fw; x++) {
+                int c = px[row + x];
+                int a = (c >>> 24) & 0xff;
+                if (a < 24) {
+                    continue;
+                }
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+                int r = (c >>> 16) & 0xff;
+                int g = (c >>> 8) & 0xff;
+                int b = c & 0xff;
+                lumaSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                int mx = Math.max(r, Math.max(g, b));
+                int mn = Math.min(r, Math.min(g, b));
+                if (mx > 0 && (mx - mn) / (float) mx >= 0.22f) {
+                    highSatCount++;
+                }
+                fgCount++;
+            }
+        }
+        if (fgCount == 0 || maxX < minX || maxY < minY) {
+            return null;
+        }
+        int bw = maxX - minX + 1;
+        int bh = maxY - minY + 1;
+        float fillRatio = Math.max(0.30f, Math.min(0.96f, 0.64f * userScale));
+        float maxSide = Math.min(targetW, targetH) * fillRatio;
+        float fit = maxSide / Math.max(bw, bh);
+        float drawW = bw * fit;
+        float drawH = bh * fit;
+        float left = (targetW - drawW) * 0.5f;
+        float top = (targetH - drawH) * 0.5f;
+
+        Bitmap out = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888);
+        out.setDensity(density);
+        Canvas canvas = new Canvas(out);
+        Rect srcRect = new Rect(minX, minY, maxX + 1, maxY + 1);
+        RectF dstRect = new RectF(left, top, left + drawW, top + drawH);
+
+        // Add subtle contact shadow (slightly stronger for near-white monochrome foregrounds).
+        double avgLuma = lumaSum / fgCount;
+        float satRatio = highSatCount / (float) fgCount;
+        boolean paleMono = avgLuma > 232d && satRatio < 0.14f;
+        int shadowAlpha = paleMono ? 0x52 : 0x26;
+        try {
+            Bitmap alphaMask = fg.extractAlpha();
+            Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+            shadowPaint.setColor(Color.argb(shadowAlpha, 12, 18, 32));
+            float blur = Math.max(1.5f, Math.min(targetW, targetH) * (paleMono ? 0.030f : 0.020f));
+            shadowPaint.setMaskFilter(new BlurMaskFilter(blur, BlurMaskFilter.Blur.NORMAL));
+            float dy = Math.max(1f, targetH * 0.014f);
+            RectF shadowRect = new RectF(dstRect.left, dstRect.top + dy, dstRect.right, dstRect.bottom + dy);
+            canvas.drawBitmap(alphaMask, srcRect, shadowRect, shadowPaint);
+            alphaMask.recycle();
+        } catch (Throwable ignored) {
+        }
+
+        Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(fg, srcRect, dstRect, drawPaint);
+        return out;
+    }
+
+    private static int sampleUniformOpaqueEdgeColor(
+            Bitmap src, int w, int h, float minUniformRatio, int maxDiffTol) {
+        int[] rHist = new int[256];
+        int[] gHist = new int[256];
+        int[] bHist = new int[256];
+        int inset = 0;
+        int opaqueCount = collectBorderOpaqueSamples(src, w, h, 0, rHist, gHist, bHist);
+        if (opaqueCount < 0) {
+            inset = Math.max(4, Math.min(w, h) / 10);
+            if (inset * 2 < Math.min(w, h)) {
+                opaqueCount = collectBorderOpaqueSamples(src, w, h, inset, rHist, gHist, bHist);
+            }
+        }
+        if (opaqueCount <= 0) {
+            return 0;
+        }
+        int mid = opaqueCount / 2;
+        int mr = medianChannel(rHist, mid);
+        int mg = medianChannel(gHist, mid);
+        int mb = medianChannel(bHist, mid);
+
+        int x0 = inset;
+        int x1 = w - 1 - inset;
+        int y0 = inset;
+        int y1 = h - 1 - inset;
+        int step = Math.max(1, Math.min(w, h) / 48);
+        int close = 0;
+        for (int x = x0; x <= x1; x += step) {
+            if (isCloseOpaque(src.getPixel(x, y0), mr, mg, mb, maxDiffTol)) close++;
+            if (isCloseOpaque(src.getPixel(x, y1), mr, mg, mb, maxDiffTol)) close++;
+        }
+        for (int y = y0 + step; y < y1; y += step) {
+            if (isCloseOpaque(src.getPixel(x0, y), mr, mg, mb, maxDiffTol)) close++;
+            if (isCloseOpaque(src.getPixel(x1, y), mr, mg, mb, maxDiffTol)) close++;
+        }
+        return close >= opaqueCount * minUniformRatio ? Color.argb(255, mr, mg, mb) : 0;
+    }
+
+    private static boolean isCloseOpaque(int c, int mr, int mg, int mb, int tol) {
+        return ((c >>> 24) & 0xff) >= 200 && maxChannelDiff(c, mr, mg, mb) <= tol;
+    }
+
     private static int sampleOpaqueEdgeBackgroundColor(Bitmap src, int w, int h) {
         int[] rHist = new int[256];
         int[] gHist = new int[256];
@@ -483,6 +1294,7 @@ final class GlobalIconStyle {
                 ? ThemePreferences.readThirdPartyIconScale(ctx)
                 : ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT;
         int scalePct = Math.round(scale * 100f);
+        boolean removeBg = effective && ThemePreferences.readThirdPartyIconRemoveBg(ctx);
         MaterialParams mp = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? MaterialParams.refresh(ctx)
                 : MaterialParams.STANDARD;
@@ -493,7 +1305,7 @@ final class GlobalIconStyle {
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
         return "v14|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
-                + "|" + gOrnament + "|" + gContrast + "|" + gSaturation;
+                + "|" + gOrnament + "|" + gContrast + "|" + gSaturation + (removeBg ? "|rb3:" + ThemePreferences.iconRules(ctx).hashCode() : "");
     }
 
     private static File signatureFile(Context ctx) {
@@ -580,6 +1392,8 @@ final class GlobalIconStyle {
         observe(resolver, ThemePreferences.thirdPartyIconRadiusUri(), observer);
         observe(resolver, ThemePreferences.thirdPartyIconCropUri(), observer);
         observe(resolver, ThemePreferences.thirdPartyIconScaleUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconRemoveBgUri(), observer);
+        observe(resolver, ThemePreferences.iconRulesUri(), observer);
         observe(resolver, ThemePreferences.moduleUri(), observer);
         observe(resolver, ThemePreferences.scopesUri(), observer);
         observe(resolver, ThemePreferences.qsThemeUri(), observer);
@@ -2401,8 +3215,32 @@ final class GlobalIconStyle {
         return Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
     }
 
+    static Set<String> loadAdaptedThemeIconNames() {
+        Set<String> names = new HashSet<>();
+        File iconsZip = new File("/data/theme/icons");
+        if (!iconsZip.isFile() || !iconsZip.canRead()) {
+            return names;
+        }
+        try (ZipFile zf = new ZipFile(iconsZip)) {
+            Enumeration<? extends ZipEntry> entries = zf.entries();
+            while (entries.hasMoreElements()) {
+                ZipEntry e = entries.nextElement();
+                String entryName = e.getName();
+                if (entryName == null || !entryName.endsWith(".png")) {
+                    continue;
+                }
+                String base = basename(entryName).toLowerCase(Locale.ROOT);
+                if (base.endsWith(".png")) {
+                    names.add(base.substring(0, base.length() - 4));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return names;
+    }
+
     static Bitmap renderPreviewThirdPartyIcon(Context ctx, PreviewAssets assets, Bitmap rawAppIcon,
-            int style, int radiusDelta, float crop, float scale) {
+            Drawable rawAppDrawable, int style, int radiusDelta, float crop, float scale, boolean removeBg, int mode) {
         if (assets == null || assets.rawBackdrop == null || assets.rawBackdrop.isRecycled()
                 || assets.rawMask == null || assets.rawMask.isRecycled()
                 || rawAppIcon == null || rawAppIcon.isRecycled()) {
@@ -2442,19 +3280,111 @@ final class GlobalIconStyle {
         }
         boolean cutoutMask = isCutoutMask(maskBmp);
 
-        Bitmap fg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas fgCanvas = new Canvas(fg);
-        Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        if (scale < 0.999f) {
-            int edgeBg = sampleOpaqueEdgeBackgroundColor(rawAppIcon, rawAppIcon.getWidth(), rawAppIcon.getHeight());
-            if (edgeBg != 0) {
-                fgCanvas.drawColor(edgeBg);
+        // Measure the real inner window span of maskBmp (so stripped preview icons match
+        // Launcher's inner window sizing 1:1) AND harden maskBmp alpha so semi-transparent
+        // theme masks never turn pictorial icons (e.g. Cloud Genshin) into translucent ghosts.
+        int mMinX = mw, mMinY = mh, mMaxX = -1, mMaxY = -1;
+        int[] normMaskPx = new int[mw * mh];
+        maskBmp.getPixels(normMaskPx, 0, mw, 0, 0, mw, mh);
+        for (int y = 0; y < mh; y++) {
+            int row = y * mw;
+            for (int x = 0; x < mw; x++) {
+                int c = normMaskPx[row + x];
+                int a = (c >>> 24) & 0xff;
+                boolean inside = cutoutMask ? (a < 128) : (a >= 128);
+                if (inside) {
+                    if (x < mMinX) mMinX = x;
+                    if (x > mMaxX) mMaxX = x;
+                    if (y < mMinY) mMinY = y;
+                    if (y > mMaxY) mMaxY = y;
+                }
+                int ha;
+                if (a <= 112) {
+                    ha = 0;
+                } else if (a >= 144) {
+                    ha = 255;
+                } else {
+                    ha = clampByte(Math.round((a - 112) * (255f / 32f)));
+                }
+                normMaskPx[row + x] = (ha << 24) | (c & 0x00ffffff);
             }
         }
-        fgCanvas.save();
-        fgCanvas.scale(scale, scale, w / 2f, h / 2f);
-        fgCanvas.drawBitmap(rawAppIcon, null, new Rect(0, 0, w, h), drawPaint);
-        fgCanvas.restore();
+        maskBmp.recycle();
+        maskBmp = Bitmap.createBitmap(normMaskPx, mw, mh, Bitmap.Config.ARGB_8888);
+        float windowRatio = 0.65f;
+        if (mMaxX > mMinX && mMaxY > mMinY) {
+            float span = Math.max(mMaxX - mMinX + 1, mMaxY - mMinY + 1);
+            float base = Math.max(1f, Math.min(mw, mh));
+            windowRatio = Math.max(0.50f, Math.min(0.90f, span / base));
+        }
+
+        Bitmap sizedSrc = Bitmap.createScaledBitmap(rawAppIcon, w, h, true);
+        Bitmap stripped = removeBg ? extractThirdPartyForeground(sizedSrc, rawAppDrawable, mode) : null;
+        Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        if (stripped != null) {
+            int winW = Math.max(16, Math.round(w * windowRatio));
+            int winH = Math.max(16, Math.round(h * windowRatio));
+            Bitmap normalized = renderNormalizedForeground(stripped, winW, winH, sizedSrc.getDensity(), scale);
+            stripped.recycle();
+            if (sizedSrc != rawAppIcon) {
+                sizedSrc.recycle();
+            }
+            maskBmp.recycle();
+            if (normalized != null) {
+                // Clip normalized foreground to a binarized opaque outer silhouette of rawBackdrop
+                // (never `result` directly, whose liquid-glass center is translucent and would fade
+                // the foreground into a ghost!).
+                int[] rawBgPx = new int[w * h];
+                assets.rawBackdrop.getPixels(rawBgPx, 0, w, 0, 0, w, h);
+                for (int i = 0; i < rawBgPx.length; i++) {
+                    int a = (rawBgPx[i] >>> 24) & 0xff;
+                    rawBgPx[i] = a >= 24 ? 0xffffffff : 0x00000000;
+                }
+                Bitmap tileSilhouette = Bitmap.createBitmap(rawBgPx, w, h, Bitmap.Config.ARGB_8888);
+                Bitmap clippedToTile = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                Canvas cc = new Canvas(clippedToTile);
+                cc.drawBitmap(normalized, (w - winW) * 0.5f, (h - winH) * 0.5f, drawPaint);
+                Paint tileMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+                tileMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
+                cc.drawBitmap(tileSilhouette, 0f, 0f, tileMaskPaint);
+                tileSilhouette.recycle();
+                normalized.recycle();
+
+                Canvas outCanvas = new Canvas(result);
+                outCanvas.drawBitmap(clippedToTile, 0f, 0f, drawPaint);
+                clippedToTile.recycle();
+                return result;
+            }
+            return result;
+        }
+
+        Bitmap fg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas fgCanvas = new Canvas(fg);
+        boolean postScalePictorial = false;
+        if (Math.abs(scale - 1f) < 0.001f) {
+            fgCanvas.drawBitmap(sizedSrc, 0f, 0f, drawPaint);
+        } else if (scale < 0.999f) {
+            int edgeBg = sampleUniformOpaqueEdgeColor(sizedSrc, w, h, 0.72f, 26);
+            if (edgeBg != 0) {
+                Bitmap prepared = scaleBitmapWithSolidFill(sizedSrc, scale, edgeBg);
+                fgCanvas.drawBitmap(prepared != null ? prepared : sizedSrc, 0f, 0f, drawPaint);
+                if (prepared != null && prepared != sizedSrc) {
+                    prepared.recycle();
+                }
+            } else {
+                fgCanvas.drawBitmap(sizedSrc, 0f, 0f, drawPaint);
+                postScalePictorial = true;
+            }
+        } else {
+            Bitmap prepared = scaleBitmapWithSolidFill(sizedSrc, scale, 0);
+            fgCanvas.drawBitmap(prepared != null ? prepared : sizedSrc, 0f, 0f, drawPaint);
+            if (prepared != null && prepared != sizedSrc) {
+                prepared.recycle();
+            }
+        }
+        if (sizedSrc != rawAppIcon) {
+            sizedSrc.recycle();
+        }
 
         Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         maskPaint.setXfermode(new PorterDuffXfermode(
@@ -2480,6 +3410,14 @@ final class GlobalIconStyle {
             fg = clipped;
         }
         maskBmp.recycle();
+
+        if (postScalePictorial) {
+            Bitmap shrunk = scaleBitmapWithSolidFill(fg, scale, 0);
+            if (shrunk != null) {
+                fg.recycle();
+                fg = shrunk;
+            }
+        }
 
         Canvas outCanvas = new Canvas(result);
         outCanvas.drawBitmap(fg, 0f, 0f, drawPaint);

@@ -1,0 +1,63 @@
+package io.github.notificationglass;
+
+/** Standalone pixel tests. Run with javac and java, without the Android runtime. */
+public final class IconMatteTest {
+    private static void check(boolean ok, String message) {
+        if (!ok) throw new AssertionError(message);
+    }
+
+    public static void main(String[] args) {
+        String rules = "one.app=1,other.app=2";
+        check(IconMatte.mode(rules, "one.app") == IconMatte.KEEP, "keep");
+        check(IconMatte.mode(rules, "other.app") == IconMatte.FORCE, "force");
+        check(IconMatte.mode(rules, "app") == IconMatte.AUTO, "partial package name");
+        for (int n : new int[]{96, 240}) {
+            for (String kind : new String[]{"flat", "linear", "split", "badge", "ring", "circle",
+                    "partial", "contrast", "rounded", "painting"}) {
+                int[] src = new int[n * n], expected = new int[n * n];
+                boolean preserve = switch (kind) {
+                    case "split", "badge", "ring", "painting" -> true;
+                    default -> false;
+                };
+                for (int i = 0; i < src.length; i++) {
+                    double x = (i % n + .5) / n - .5, y = (i / n + .5) / n - .5;
+                    double r = Math.hypot(x, y);
+                    boolean cross = Math.min(Math.abs(x), Math.abs(y)) < .055
+                            && Math.max(Math.abs(x), Math.abs(y)) < .27;
+                    boolean bar = x > .11 && x < .21 && y > .11 && y < .31;
+                    int blue = 0xff1166ee;
+                    int bg = switch (kind) {
+                        case "linear" -> 0xff0000ec | ((int) ((x + .5) * 230) << 16)
+                                | ((int) ((y + .5) * 195) << 8);
+                        case "split" -> x < 0 ? blue : 0xffff0000;
+                        case "badge" -> x < -.2 && y < -.2 ? -1 : blue;
+                        case "circle" -> r < .36 ? blue : 0;
+                        case "rounded" -> r < .55 ? blue : 0;
+                        case "ring" -> r < .26 ? -1 : r < .45 ? blue : 0;
+                        case "painting" -> 0xff000000 | (i * 1234567 & 0xffffff);
+                        default -> blue;
+                    };
+                    int mark = cross && !preserve ? -1 : 0;
+                    if (bar && kind.equals("partial")) mark = 0x90ffe033;
+                    if (bar && kind.equals("contrast")) mark = 0xff3186ff;
+                    src[i] = mark == 0 ? bg : mark;
+                    expected[i] = mark;
+                }
+                if (kind.equals("split") || kind.equals("badge")) {
+                    check(!IconMatte.plainLayer(src, n), kind + " adaptive layer");
+                }
+                int[] result = IconMatte.separate(src, n, n);
+                check(preserve ? result == null : java.util.Arrays.equals(result, expected), kind + " " + n);
+            }
+            int[] badge = new int[n * n];
+            for (int i = 0; i < badge.length; i++) {
+                double r = Math.hypot(i % n + .5 - n / 2, i / n + .5 - n / 2);
+                badge[i] = r > n * .35 || r < n * .15 ? -1 : 0xff1144dd;
+            }
+            int[] glyph = IconMatte.enclosedGlyph(badge, n, n);
+            check(glyph != null && glyph[0] == 0 && glyph[n * n / 2 + n / 2] == -1, "closed white mark");
+            check(IconMatte.plainLayer(badge, n) == false, "two concentric edges");
+            System.out.println(n + "px: 12 cases passed");
+        }
+    }
+}

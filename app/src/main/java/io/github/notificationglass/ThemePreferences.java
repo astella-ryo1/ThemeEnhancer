@@ -51,8 +51,9 @@ final class ThemePreferences {
     static final float THIRD_PARTY_ICON_CROP_DEFAULT = 1.0f;
     private static final String THIRD_PARTY_ICON_SCALE = "io.github.notificationglass.third_party_icon_scale";
     static final float THIRD_PARTY_ICON_SCALE_MIN = 0.5f;
-    static final float THIRD_PARTY_ICON_SCALE_MAX = 1.0f;
+    static final float THIRD_PARTY_ICON_SCALE_MAX = 1.3f;
     static final float THIRD_PARTY_ICON_SCALE_DEFAULT = 1.0f;
+    private static final String THIRD_PARTY_ICON_REMOVE_BG = "io.github.notificationglass.third_party_icon_remove_bg";
     private static final String WALLPAPER_EFFECT = "io.github.notificationglass.wallpaper_effect";
     static final int WALLPAPER_EFFECT_DEFAULT = 0;
     static final int WALLPAPER_EFFECT_FOLLOW = 1;
@@ -507,6 +508,38 @@ final class ThemePreferences {
         } catch (RuntimeException unavailable) {
             return false;
         }
+    }
+
+    private static final String ICON_RULES = "io.github.notificationglass.icon_rules";
+
+    static Uri iconRulesUri() {
+        return Settings.Global.getUriFor(ICON_RULES);
+    }
+
+    static String iconRules(Context context) {
+        return readString(context, ICON_RULES, "");
+    }
+
+    static boolean writeIconRules(Context context, String rules) {
+        if (rules == null || rules.length() > 16000) return false;
+        if (!rules.isEmpty()) {
+            for (String entry : rules.split(",", -1)) {
+                if (!entry.matches("[A-Za-z0-9_.]+=[12]")) return false;
+            }
+        }
+        return writeString(context, ICON_RULES, rules);
+    }
+
+    static Uri thirdPartyIconRemoveBgUri() {
+        return Settings.Global.getUriFor(THIRD_PARTY_ICON_REMOVE_BG);
+    }
+
+    static boolean readThirdPartyIconRemoveBg(Context context) {
+        return Boolean.TRUE.equals(read(context, THIRD_PARTY_ICON_REMOVE_BG));
+    }
+
+    static boolean writeThirdPartyIconRemoveBg(Context context, boolean value) {
+        return write(context, THIRD_PARTY_ICON_REMOVE_BG, value);
     }
 
     static Uri wallpaperEffectUri() {

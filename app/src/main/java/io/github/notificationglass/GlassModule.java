@@ -1196,6 +1196,15 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT);
                 thirdPartyIconScaleSaved = ThemePreferences.writeThirdPartyIconScale(context, nextScale);
             }
+            boolean thirdPartyIconRemoveBgSaved = true;
+            if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG)) {
+                boolean nextRemoveBg = intent.getBooleanExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG, false);
+                thirdPartyIconRemoveBgSaved = ThemePreferences.writeThirdPartyIconRemoveBg(context, nextRemoveBg);
+            }
+            if (intent.hasExtra(ControlActivity.ICON_RULES)) {
+                thirdPartyIconRemoveBgSaved &= ThemePreferences.writeIconRules(context,
+                        intent.getStringExtra(ControlActivity.ICON_RULES));
+            }
             boolean wallpaperEffectSaved = true;
             if (intent.hasExtra(ControlActivity.WALLPAPER_EFFECT)) {
                 int nextEffect = intent.getIntExtra(ControlActivity.WALLPAPER_EFFECT,
@@ -1553,6 +1562,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             if (!thirdPartyIconScaleSaved) {
                 result += "。未能保存第三方图标缩放比例设置。";
+            }
+            if (!thirdPartyIconRemoveBgSaved) {
+                result += "。未能保存第三方图标去底设置。";
             }
             if (!wallpaperEffectSaved) {
                 result += "。未能保存壁纸特效设置。";

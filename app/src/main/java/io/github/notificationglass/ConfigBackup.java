@@ -74,6 +74,8 @@ final class ConfigBackup {
             int thirdPartyIconRadius,
             float thirdPartyIconCrop,
             float thirdPartyIconScale,
+            boolean thirdPartyIconRemoveBg,
+            String iconRules,
             int wallpaperEffect,
             boolean wallpaperEffectEnabled,
             int moduleScopes,
@@ -157,6 +159,8 @@ final class ConfigBackup {
                 ThemePreferences.readThirdPartyIconRadius(context),
                 ThemePreferences.readThirdPartyIconCrop(context),
                 ThemePreferences.readThirdPartyIconScale(context),
+                ThemePreferences.readThirdPartyIconRemoveBg(context),
+                ThemePreferences.iconRules(context),
                 ThemePreferences.readWallpaperEffect(context),
                 ThemePreferences.readWallpaperEffectEnabled(context),
                 ThemePreferences.readScopes(context),
@@ -247,6 +251,8 @@ final class ConfigBackup {
                 ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT,
                 ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT,
                 ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT,
+                false, // thirdPartyIconRemoveBg
+                "", // iconRules
                 ThemePreferences.WALLPAPER_EFFECT_DEFAULT,
                 true,  // wallpaperEffectEnabled
                 ThemePreferences.ALL_MODIFICATION_SCOPES,
@@ -326,6 +332,8 @@ final class ConfigBackup {
         s.put("third_party_icon_radius", data.thirdPartyIconRadius());
         s.put("third_party_icon_crop", (double) data.thirdPartyIconCrop());
         s.put("third_party_icon_scale", (double) data.thirdPartyIconScale());
+        s.put("third_party_icon_remove_bg", data.thirdPartyIconRemoveBg());
+        s.put("icon_rules", data.iconRules());
         s.put("wallpaper_effect", data.wallpaperEffect());
         s.put("wallpaper_effect_enabled", data.wallpaperEffectEnabled());
         s.put("module_scopes", data.moduleScopes());
@@ -481,6 +489,8 @@ final class ConfigBackup {
                 thirdPartyIconRadius,
                 thirdPartyIconCrop,
                 thirdPartyIconScale,
+                s.optBoolean("third_party_icon_remove_bg", base.thirdPartyIconRemoveBg()),
+                s.optString("icon_rules", base.iconRules()),
                 wallpaperEffect,
                 s.optBoolean("wallpaper_effect_enabled", base.wallpaperEffectEnabled()),
                 moduleScopes,
@@ -553,6 +563,8 @@ final class ConfigBackup {
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_RADIUS, data.thirdPartyIconRadius())
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_CROP, data.thirdPartyIconCrop())
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_SCALE, data.thirdPartyIconScale())
+                .putExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG, data.thirdPartyIconRemoveBg())
+                .putExtra(ControlActivity.ICON_RULES, data.iconRules())
                 .putExtra(ControlActivity.WALLPAPER_EFFECT, data.wallpaperEffect())
                 .putExtra(ControlActivity.WALLPAPER_EFFECT_ENABLED, data.wallpaperEffectEnabled())
                 .putExtra(ControlActivity.MODULE_SCOPES, data.moduleScopes())
