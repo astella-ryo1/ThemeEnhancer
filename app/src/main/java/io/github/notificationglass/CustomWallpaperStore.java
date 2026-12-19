@@ -7,11 +7,13 @@ import android.net.Uri;
 import android.util.AtomicFile;
 import android.util.Log;
 
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 
 final class CustomWallpaperStore {
     static final String AUTHORITY = "io.github.themeenhancer.custom_wallpapers";
@@ -20,6 +22,10 @@ final class CustomWallpaperStore {
     };
     static final int PRESET_COUNT = PRESET_TITLES.length;
     private static final String DIR_NAME = "custom_wallpapers";
+    private static final String HOST_MIRROR_DIR = "ng_custom_wp";
+    private static final int MAX_HOST_MIRROR_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_HOST_MIRROR_FILES = 4;
+    private static final Object HOST_MIRROR_LOCK = new Object();
 
     private CustomWallpaperStore() {
     }
@@ -132,11 +138,130 @@ final class CustomWallpaperStore {
                 }
             }
         }
+        Throwable loadError = null;
         try (InputStream in = context.getContentResolver().openInputStream(imageUri(id))) {
-            return in == null ? null : BitmapFactory.decodeStream(in);
+            if (in != null) {
+                byte[] bytes = readBoundedBytes(in, MAX_HOST_MIRROR_BYTES);
+                if (bytes != null && bytes.length > 0) {
+                    Bitmap decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                    if (decoded != null) {
+                        writeHostMirror(context, id, bytes);
+                        return decoded;
+                    }
+                }
+            }
         } catch (IOException | RuntimeException | OutOfMemoryError error) {
-            Log.w("NotificationGlass", "Failed loading custom wallpaper " + id, error);
+            loadError = error;
+        }
+        Bitmap cached = decodeHostMirror(context, id);
+        if (cached != null) {
+            Log.i("NotificationGlass", "Loaded custom wallpaper " + id + " from local host cache");
+            return cached;
+        }
+        if (loadError != null) {
+            Log.w("NotificationGlass", "Failed loading custom wallpaper " + id, loadError);
+        }
+        return null;
+    }
+
+    private static boolean isSafeId(String id) {
+        return id != null && !id.isEmpty()
+                && !id.contains("/") && !id.contains("\\") && !id.contains("..");
+    }
+
+    private static File hostMirrorDir(Context context) {
+        File base = null;
+        try {
+            base = context.createDeviceProtectedStorageContext().getCacheDir();
+        } catch (RuntimeException ignored) {
+        }
+        if (base == null) {
+            try {
+                base = context.getCacheDir();
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return base == null ? null : new File(base, HOST_MIRROR_DIR);
+    }
+
+    private static File hostMirrorFile(Context context, String id) {
+        if (context == null || !isSafeId(id)) {
             return null;
+        }
+        File dir = hostMirrorDir(context);
+        return dir == null ? null : new File(dir, id + ".bin");
+    }
+
+    private static byte[] readBoundedBytes(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(32 * 1024);
+        byte[] buffer = new byte[16 * 1024];
+        int total = 0;
+        int read;
+        while ((read = in.read(buffer)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            out.write(buffer, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static void writeHostMirror(Context context, String id, byte[] data) {
+        if (context == null || data == null || data.length == 0 || !isSafeId(id)) {
+            return;
+        }
+        synchronized (HOST_MIRROR_LOCK) {
+            try {
+                File dir = hostMirrorDir(context);
+                if (dir == null || (!dir.isDirectory() && !dir.mkdirs())) {
+                    return;
+                }
+                File target = new File(dir, id + ".bin");
+                AtomicFile atomic = new AtomicFile(target);
+                FileOutputStream fos = null;
+                try {
+                    fos = atomic.startWrite();
+                    fos.write(data);
+                    atomic.finishWrite(fos);
+                } catch (IOException | RuntimeException error) {
+                    if (fos != null) {
+                        atomic.failWrite(fos);
+                    }
+                    return;
+                }
+                File[] files = dir.listFiles((ignored, name) -> name.endsWith(".bin"));
+                if (files != null && files.length > MAX_HOST_MIRROR_FILES) {
+                    Arrays.sort(files, (a, b) -> Long.compare(a.lastModified(), b.lastModified()));
+                    int removeCount = files.length - MAX_HOST_MIRROR_FILES;
+                    for (File candidate : files) {
+                        if (removeCount <= 0) {
+                            break;
+                        }
+                        if (candidate.getName().equals(target.getName())) {
+                            continue;
+                        }
+                        if (candidate.delete()) {
+                            removeCount--;
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+    }
+
+    private static Bitmap decodeHostMirror(Context context, String id) {
+        synchronized (HOST_MIRROR_LOCK) {
+            File file = hostMirrorFile(context, id);
+            if (file == null || !file.isFile() || file.length() <= 0) {
+                return null;
+            }
+            try (InputStream in = new FileInputStream(file)) {
+                return BitmapFactory.decodeStream(in);
+            } catch (IOException | RuntimeException | OutOfMemoryError ignored) {
+                return null;
+            }
         }
     }
 

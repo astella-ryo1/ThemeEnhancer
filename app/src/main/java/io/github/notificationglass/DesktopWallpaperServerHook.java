@@ -2,9 +2,11 @@ package io.github.notificationglass;
 
 import android.app.WallpaperManager;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
 import android.database.ContentObserver;
 import android.net.Uri;
 import android.os.Binder;
@@ -41,6 +43,8 @@ final class DesktopWallpaperServerHook {
     private static volatile Context cachedSystemContext;
     private static volatile Handler mainHandler;
     private static volatile Method pkgSettingGetName;
+    private static volatile Field cprAppInfoField;
+    private static volatile Field cprNameField;
     private static final Runnable BROADCAST_TASK = DesktopWallpaperServerHook::broadcastWallpaperChanged;
 
     private DesktopWallpaperServerHook() {
@@ -78,6 +82,95 @@ final class DesktopWallpaperServerHook {
             XposedBridge.log(error);
         }
         installAppsFilterVisibility(classLoader);
+        installAppStartupProviderAllowlist(classLoader);
+    }
+
+    private static void installAppStartupProviderAllowlist(ClassLoader classLoader) {
+        try {
+            Class<?> startupClass = Class.forName(
+                    "com.android.server.am.OplusAppStartupManager", false, classLoader);
+            Set<XC_MethodHook.Unhook> preventHooked = XposedBridge.hookAllMethods(startupClass,
+                    "shouldPreventStartProvider", new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (isTargetModuleProvider(param.args)) {
+                                param.setResult(Boolean.FALSE);
+                            }
+                        }
+                    });
+            Set<XC_MethodHook.Unhook> allowHooked = XposedBridge.hookAllMethods(startupClass,
+                    "isAllowStartFromProvider", new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (isTargetModuleProvider(param.args)) {
+                                param.setResult(Boolean.TRUE);
+                            }
+                        }
+                    });
+            XposedBridge.log("NotificationGlass: OplusAppStartupManager provider allowlist installed (prevent="
+                    + preventHooked.size() + ", allow=" + allowHooked.size() + ")");
+        } catch (ClassNotFoundException ignored) {
+        } catch (RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: OplusAppStartupManager provider allowlist hook failed");
+            XposedBridge.log(error);
+        }
+    }
+
+    private static boolean isTargetModuleProvider(Object[] args) {
+        if (args == null || args.length == 0) {
+            return false;
+        }
+        try {
+            for (Object arg : args) {
+                if (arg == null) {
+                    continue;
+                }
+                if (arg instanceof ApplicationInfo ai && MODULE_PACKAGE.equals(ai.packageName)) {
+                    return true;
+                }
+                if (arg instanceof ComponentName cn && MODULE_PACKAGE.equals(cn.getPackageName())) {
+                    return true;
+                }
+                if (arg.getClass().getName().endsWith(".ContentProviderRecord")) {
+                    Field appInfoField = cprAppInfoField;
+                    if (appInfoField == null || appInfoField.getDeclaringClass() != arg.getClass()) {
+                        appInfoField = findField(arg.getClass(), "appInfo");
+                        if (appInfoField != null) {
+                            cprAppInfoField = appInfoField;
+                        }
+                    }
+                    if (appInfoField != null && appInfoField.get(arg) instanceof ApplicationInfo ai
+                            && MODULE_PACKAGE.equals(ai.packageName)) {
+                        return true;
+                    }
+                    Field nameField = cprNameField;
+                    if (nameField == null || nameField.getDeclaringClass() != arg.getClass()) {
+                        nameField = findField(arg.getClass(), "name");
+                        if (nameField != null) {
+                            cprNameField = nameField;
+                        }
+                    }
+                    if (nameField != null && nameField.get(arg) instanceof ComponentName cn
+                            && MODULE_PACKAGE.equals(cn.getPackageName())) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static Field findField(Class<?> type, String name) {
+        for (Class<?> cur = type; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+            try {
+                Field field = cur.getDeclaredField(name);
+                field.setAccessible(true);
+                return field;
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        return null;
     }
 
     private static void installAppsFilterVisibility(ClassLoader classLoader) {
