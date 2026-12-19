@@ -10,7 +10,10 @@
     const hasWp = typeof wpUri === "string" && wpUri.length > 0 && wpW > 0 && wpH > 0;
     const wpSig = hasWp ? (wpUri.length + ":" + wpUri.slice(-24) + ":" + wpOffX + "," + wpOffY + "," + wpW + "x" + wpH) : "";
     const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig]);
-    if (previous && previous.signature === signature) return previous.report;
+    if (previous && previous.signature === signature) {
+        previous.refresh();
+        return previous.report;
+    }
     if (previous) previous.dispose();
     if ((!cards && !background) || !document.body || !document.head) return;
 
@@ -163,6 +166,7 @@
     const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
     style.textContent = `
         [data-ng-page] { background:transparent !important; }
+        [data-ng-card="native-flat"] { background:transparent !important; box-shadow:none !important; }
         [data-ng-card="color"] { background:rgb(${outer}) !important; }
         [data-ng-card="inner"] { background:rgb(${inner}) !important; }
         [data-ng-card="glass"] {
@@ -448,7 +452,7 @@
         }
         if (!cards) return;
         const current = new Set();
-        const cardAttr = cards === 2 ? "glass" : cards === 3 ? "flat-glass" : "color";
+        const cardAttr = cards === 2 ? "glass" : cards === 3 ? (background ? "native-flat" : "flat-glass") : "color";
         const innerAttr = cards === 2 ? "glass-inner" : cards === 3 ? "flat-glass-inner" : "inner";
         for (const element of panels) {
             element.setAttribute("data-ng-card", cardAttr);
@@ -495,6 +499,18 @@
     const observer = new MutationObserver(scheduleUpdate);
     window[key] = {
         signature,
+        refresh: scheduleUpdate,
+        geometry() {
+            const rows = [];
+            for (const el of assigned) {
+                if (el.getAttribute("data-ng-card") !== "native-flat") continue;
+                const r = el.getBoundingClientRect();
+                if (r.width <= 0 || r.height <= 0) continue;
+                rows.push([r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY,
+                    parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0].map(Math.round));
+            }
+            return [innerWidth, rows];
+        },
         report: [0, false],
         dispose() {
             observer.disconnect();

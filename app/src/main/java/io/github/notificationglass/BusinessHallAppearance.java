@@ -5,6 +5,7 @@ import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
@@ -46,7 +47,19 @@ final class BusinessHallAppearance {
                     private final WeakHashMap<WebView, Drawable> backgrounds = new WeakHashMap<>();
                     private final WeakHashMap<WebView, String> reported = new WeakHashMap<>();
                     private final WeakHashMap<WebView, Integer> lastOffYs = new WeakHashMap<>();
+                    private final WeakHashMap<WebView, FlatPanels> panels = new WeakHashMap<>();
                     private String script;
+
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        WebView web = (WebView) param.thisObject;
+                        FlatPanels layout = panels.get(web);
+                        if (layout == null || !web.isShown()) return;
+                        LockWallpaper follow = wallpaper.get();
+                        if (follow == null || follow.cardMode() != SurfaceOptions.FLAT_GLASS
+                                || !follow.pageWallpaperReady() || pageHost(web) == null) return;
+                        layout.draw((Canvas) param.args[0], web, follow);
+                    }
 
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
@@ -72,7 +85,13 @@ final class BusinessHallAppearance {
                         if (page == null || before == null && cards == SurfaceOptions.DEFAULT
                                 && background == SurfaceOptions.DEFAULT) return;
                         boolean useNativeBackground = host != null && follow.pageWallpaperReady();
-                        String wpUri = useNativeBackground && SurfaceOptions.isGlass(cards) && glassBlur > 0
+                        if (useNativeBackground && cards == SurfaceOptions.FLAT_GLASS) {
+                            if (before != null && !page.equals(before.page())) panels.remove(web);
+                            panels.computeIfAbsent(web, ignored -> new FlatPanels()).measure(web);
+                        } else {
+                            panels.remove(web);
+                        }
+                        String wpUri = useNativeBackground && cards == SurfaceOptions.GLASS && glassBlur > 0
                                 ? follow.webViewBlurredWallpaperDataUri(web, false, glassBlur) : "";
                         float[] geo = useNativeBackground
                                 ? LockWallpaper.webViewBackdropGeometry(web)
@@ -142,6 +161,8 @@ final class BusinessHallAppearance {
                                 try {
                                     JSONArray report = new JSONArray(result);
                                     int count = report.getInt(0);
+                                    FlatPanels layout = panels.get(web);
+                                    if (layout != null) layout.measure(web);
                                     boolean wallpaperReady = useNativeBackground && follow.pageWallpaperReady();
                                     if (wallpaperReady && count > 0) {
                                         if (!backgrounds.containsKey(web)) {
@@ -173,6 +194,78 @@ final class BusinessHallAppearance {
 
                 });
         installNativeSimPillHooks(wallpaper);
+    }
+
+    // Keep card positions in document coordinates so ordinary WebView scrolls need no JS round trip.
+    private static final class FlatPanels {
+        private static final String QUERY = "window.__notificationGlassBusinessHall?.geometry?.()";
+        private record Card(Rect bounds, Path shape) {}
+        private final ArrayList<Card> cards = new ArrayList<>();
+        private final Path mask = new Path();
+        private final Rect area = new Rect();
+        private boolean pending;
+        private String last;
+        private int width;
+
+        void measure(WebView web) {
+            if (pending) return;
+            pending = true;
+            web.post(() -> {
+                if (!web.isAttachedToWindow() || !web.isShown()) {
+                    pending = false;
+                    return;
+                }
+                web.evaluateJavascript(QUERY, value -> {
+                    pending = false;
+                    if (value == null || !value.startsWith("[") || value.length() > 8192
+                            || (value.equals(last) && width == web.getWidth())) return;
+                    try {
+                        JSONArray result = new JSONArray(value);
+                        JSONArray rows = result.getJSONArray(1);
+                        int cssWidth = result.getInt(0);
+                        if (cssWidth <= 0 || rows.length() > 64 || web.getWidth() <= 0) return;
+                        float scale = (float) web.getWidth() / cssWidth;
+                        ArrayList<Card> next = new ArrayList<>();
+                        for (int i = 0; i < rows.length(); i++) {
+                            JSONArray r = rows.getJSONArray(i);
+                            Rect box = new Rect(Math.round(r.getInt(0) * scale), Math.round(r.getInt(1) * scale),
+                                    Math.round(r.getInt(2) * scale), Math.round(r.getInt(3) * scale));
+                            if (box.isEmpty()) continue;
+                            float radius = r.getInt(4) * scale;
+                            Path shape = new Path();
+                            shape.addRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, Path.Direction.CW);
+                            next.add(new Card(box, shape));
+                        }
+                        cards.clear();
+                        cards.addAll(next);
+                        width = web.getWidth();
+                        last = value;
+                        web.postInvalidateOnAnimation();
+                    } catch (JSONException ignored) {
+                        // Navigation can replace the document while the query is pending.
+                    }
+                });
+            });
+        }
+
+        void draw(Canvas canvas, WebView web, LockWallpaper follow) {
+            if (cards.isEmpty() || width != web.getWidth()) return;
+            int x = web.getScrollX(), y = web.getScrollY();
+            area.set(x, y, x + width, y + web.getHeight());
+            mask.rewind();
+            for (Card card : cards) {
+                if (Rect.intersects(area, card.bounds())) mask.addPath(card.shape());
+            }
+            if (mask.isEmpty()) return;
+            boolean dim = follow.isWindowDimmed(web);
+            LiquidGlass.drawFlatGlassBackdrop(canvas, web, area, mask, 255,
+                    (c, bounds) -> follow.drawPageLensBackdrop(c, bounds, web, dim, 255, true));
+            for (Card card : cards) {
+                if (Rect.intersects(area, card.bounds())) {
+                    LiquidGlass.drawFlatGlassOverlay(canvas, web, card.bounds(), card.shape(), 255, false);
+                }
+            }
+        }
     }
 
     private static void installNativeSimPillHooks(Supplier<LockWallpaper> wallpaper) {
