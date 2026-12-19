@@ -783,6 +783,15 @@ final class NativePageBackgrounds {
                 panelShape.rewind();
                 panelShape.addRoundRect(panelArea, panelRadii, Path.Direction.CW);
                 boolean dim = follow.isWindowDimmed(view);
+                // Composite translucent glass over the wallpaper, never over call log text.
+                int base = canvas.save();
+                try {
+                    canvas.clipPath(panelShape);
+                    canvas.drawColor(dim ? 0xff161821 : 0xffe3e5ec);
+                    follow.drawGeneralPageBackdrop(canvas, dialpadBounds, view, dim, 255);
+                } finally {
+                    canvas.restoreToCount(base);
+                }
                 if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
                     if (MaterialParams.current().glassBlur() > 0) {
                         LiquidGlass.drawFlatGlassBackdrop(canvas, view, dialpadBounds, panelShape,

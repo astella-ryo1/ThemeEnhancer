@@ -103,8 +103,8 @@
         glassLayers.push(wpUrl);
         glassSizes.push("var(--ng-ww) var(--ng-wh)");
         glassRepeats.push("no-repeat");
-        glassPositions.push("var(--ng-wx) var(--ng-wy)");
-        glassAttach.push("fixed");
+        glassPositions.push("calc(var(--ng-wx) - var(--ng-left, 0px)) calc(var(--ng-wy) - var(--ng-top, 0px))");
+        glassAttach.push("scroll");
     }
     const glassBgImg = glassLayers.join(",");
     const glassBgSize = glassSizes.join(",");
@@ -144,8 +144,8 @@
         flatLayers.push(wpUrl);
         flatSizes.push("var(--ng-ww) var(--ng-wh)");
         flatRepeats.push("no-repeat");
-        flatPositions.push("var(--ng-wx) var(--ng-wy)");
-        flatAttach.push("fixed");
+        flatPositions.push("calc(var(--ng-wx) - var(--ng-left, 0px)) calc(var(--ng-wy) - var(--ng-top, 0px))");
+        flatAttach.push("scroll");
     }
     const flatBgImg = flatLayers.join(",");
     const flatBgSize = flatSizes.join(",");
@@ -394,8 +394,22 @@
     }
 
     function clearCard(element) {
+        element.style.removeProperty("--ng-left");
+        element.style.removeProperty("--ng-top");
         element.removeAttribute("data-ng-card");
         element.removeAttribute("data-ng-service-row");
+    }
+
+    let wallpaperPanels = [];
+    function alignWallpaper() {
+        const origins = wallpaperPanels.map(el => {
+            const r = el.getBoundingClientRect();
+            return [r.left + el.clientLeft, r.top + el.clientTop];
+        });
+        wallpaperPanels.forEach((el, i) => {
+            el.style.setProperty("--ng-left", origins[i][0] + "px");
+            el.style.setProperty("--ng-top", origins[i][1] + "px");
+        });
     }
 
     function update() {
@@ -453,6 +467,8 @@
         }
         assigned.clear();
         current.forEach(element => assigned.add(element));
+        wallpaperPanels = wpUrl && (cards === 2 || cards === 3) ? Array.from(panels) : [];
+        alignWallpaper();
     }
 
     let pending = false;
@@ -465,7 +481,14 @@
             if (window[key] && window[key].signature === signature) update();
         });
     }
+    let alignmentFrame = 0;
     function onScroll() {
+        if (wallpaperPanels.length && !alignmentFrame) {
+            alignmentFrame = requestAnimationFrame(() => {
+                alignmentFrame = 0;
+                alignWallpaper();
+            });
+        }
         clearTimeout(scrollTimer);
         scrollTimer = setTimeout(scheduleUpdate, 60);
     }
@@ -475,6 +498,7 @@
         report: [0, false],
         dispose() {
             observer.disconnect();
+            cancelAnimationFrame(alignmentFrame);
             clearTimeout(scrollTimer);
             document.removeEventListener("scroll", onScroll, true);
             window.removeEventListener("resize", scheduleUpdate);
