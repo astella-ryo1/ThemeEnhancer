@@ -76,6 +76,7 @@ final class ConfigBackup {
             float thirdPartyIconScale,
             boolean thirdPartyIconRemoveBg,
             String iconRules,
+            int thirdPartyIconTint,
             int wallpaperEffect,
             boolean wallpaperEffectEnabled,
             int moduleScopes,
@@ -161,6 +162,7 @@ final class ConfigBackup {
                 ThemePreferences.readThirdPartyIconScale(context),
                 ThemePreferences.readThirdPartyIconRemoveBg(context),
                 ThemePreferences.iconRules(context),
+                ThemePreferences.readThirdPartyIconTint(context),
                 ThemePreferences.readWallpaperEffect(context),
                 ThemePreferences.readWallpaperEffectEnabled(context),
                 ThemePreferences.readScopes(context),
@@ -253,6 +255,7 @@ final class ConfigBackup {
                 ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT,
                 false, // thirdPartyIconRemoveBg
                 "", // iconRules
+                ThemePreferences.THIRD_PARTY_ICON_TINT_OFF, // thirdPartyIconTint
                 ThemePreferences.WALLPAPER_EFFECT_DEFAULT,
                 true,  // wallpaperEffectEnabled
                 ThemePreferences.ALL_MODIFICATION_SCOPES,
@@ -334,6 +337,7 @@ final class ConfigBackup {
         s.put("third_party_icon_scale", (double) data.thirdPartyIconScale());
         s.put("third_party_icon_remove_bg", data.thirdPartyIconRemoveBg());
         s.put("icon_rules", data.iconRules());
+        s.put("third_party_icon_tint", data.thirdPartyIconTint());
         s.put("wallpaper_effect", data.wallpaperEffect());
         s.put("wallpaper_effect_enabled", data.wallpaperEffectEnabled());
         s.put("module_scopes", data.moduleScopes());
@@ -491,6 +495,8 @@ final class ConfigBackup {
                 thirdPartyIconScale,
                 s.optBoolean("third_party_icon_remove_bg", base.thirdPartyIconRemoveBg()),
                 s.optString("icon_rules", base.iconRules()),
+                clamp(s.optInt("third_party_icon_tint", base.thirdPartyIconTint()),
+                        ThemePreferences.THIRD_PARTY_ICON_TINT_OFF, ThemePreferences.THIRD_PARTY_ICON_TINT_ON),
                 wallpaperEffect,
                 s.optBoolean("wallpaper_effect_enabled", base.wallpaperEffectEnabled()),
                 moduleScopes,
@@ -565,6 +571,7 @@ final class ConfigBackup {
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_SCALE, data.thirdPartyIconScale())
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG, data.thirdPartyIconRemoveBg())
                 .putExtra(ControlActivity.ICON_RULES, data.iconRules())
+                .putExtra(ControlActivity.THIRD_PARTY_ICON_TINT, data.thirdPartyIconTint())
                 .putExtra(ControlActivity.WALLPAPER_EFFECT, data.wallpaperEffect())
                 .putExtra(ControlActivity.WALLPAPER_EFFECT_ENABLED, data.wallpaperEffectEnabled())
                 .putExtra(ControlActivity.MODULE_SCOPES, data.moduleScopes())

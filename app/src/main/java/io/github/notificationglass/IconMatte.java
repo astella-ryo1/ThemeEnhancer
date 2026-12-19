@@ -11,9 +11,103 @@ final class IconMatte {
         return entries.contains("," + pkg + "=2,") ? FORCE : AUTO;
     }
 
-    // Fit each channel to a plane using only the outermost solid pixels on each scanline.
+    // Fit each channel to a plane (or 2nd-order smooth surface for radial/vignette gradients)
+    // using only the outermost solid pixels on each scanline.
     // A sharp two-colour split must fail even though almost all pixel pairs are smooth.
     private final float[] origin = new float[3], dx = new float[3], dy = new float[3];
+    private final float[][] quad = new float[3][6];
+    private boolean useQuad;
+
+    private boolean fitQuad(int[] px, int w, int h) {
+        int[] rim = new int[2 * (w + h)];
+        int count = 0;
+        for (int row = 0; row < w + h; row++) {
+            int start = row < h ? row * w : row - h;
+            int step = row < h ? 1 : w;
+            int end = start + (row < h ? w - 1 : h - 1) * step;
+            while (start < end && (px[start] >>> 24) < 235) start += step;
+            while (end > start && (px[end] >>> 24) < 235) end -= step;
+            if (end > start) {
+                rim[count++] = start;
+                rim[count++] = end;
+            }
+        }
+        if (count < w + h) return false;
+        double[][] a = new double[6][6];
+        double[][] b = new double[3][6];
+        double invW = 2d / Math.max(1, w - 1), invH = 2d / Math.max(1, h - 1);
+        double[] ft = new double[6];
+        for (int i = 0; i < count; i++) {
+            int idx = rim[i];
+            double nu = (idx % w) * invW - 1d;
+            double nv = (idx / w) * invH - 1d;
+            ft[0] = 1d;
+            ft[1] = nu;
+            ft[2] = nv;
+            ft[3] = nu * nu;
+            ft[4] = nu * nv;
+            ft[5] = nv * nv;
+            for (int r = 0; r < 6; r++) {
+                for (int k = 0; k < 6; k++) a[r][k] += ft[r] * ft[k];
+                for (int c = 0; c < 3; c++) b[c][r] += ft[r] * ((px[idx] >>> (8 * c)) & 255);
+            }
+        }
+        for (int c = 0; c < 3; c++) {
+            double[] sol = solve6(a, b[c]);
+            if (sol == null) return false;
+            for (int k = 0; k < 6; k++) quad[c][k] = (float) sol[k];
+        }
+        useQuad = true;
+        int bad = 0;
+        for (int i = 0; i < count; i++) {
+            int j = rim[i];
+            if (errorQuad(px[j], j % w, j / w, w, h) > 12) bad++;
+        }
+        if (bad <= count / 16) return true;
+        useQuad = false;
+        return false;
+    }
+
+    private static double[] solve6(double[][] a, double[] b) {
+        double[][] m = new double[6][7];
+        for (int i = 0; i < 6; i++) {
+            System.arraycopy(a[i], 0, m[i], 0, 6);
+            m[i][6] = b[i];
+        }
+        for (int i = 0; i < 6; i++) {
+            int piv = i;
+            for (int r = i + 1; r < 6; r++) {
+                if (Math.abs(m[r][i]) > Math.abs(m[piv][i])) piv = r;
+            }
+            if (Math.abs(m[piv][i]) < 1e-9) return null;
+            double[] tmp = m[i];
+            m[i] = m[piv];
+            m[piv] = tmp;
+            double div = m[i][i];
+            for (int j = i; j < 7; j++) m[i][j] /= div;
+            for (int r = 0; r < 6; r++) {
+                if (r == i) continue;
+                double f = m[r][i];
+                for (int j = i; j < 7; j++) m[r][j] -= f * m[i][j];
+            }
+        }
+        double[] sol = new double[6];
+        for (int i = 0; i < 6; i++) sol[i] = m[i][6];
+        return sol;
+    }
+
+    private int errorQuad(int pixel, int x, int y, int w, int h) {
+        float nu = x * (2f / Math.max(1, w - 1)) - 1f;
+        float nv = y * (2f / Math.max(1, h - 1)) - 1f;
+        float nu2 = nu * nu, nuv = nu * nv, nv2 = nv * nv;
+        int diff = 0;
+        for (int c = 0; c < 3; c++) {
+            float[] q = quad[c];
+            int predicted = Math.round(q[0] + q[1] * nu + q[2] * nv + q[3] * nu2 + q[4] * nuv + q[5] * nv2);
+            diff = Math.max(diff, Math.abs(((pixel >>> (8 * c)) & 255) - predicted));
+        }
+        return diff;
+    }
 
     private boolean fit(int[] px, int w, int h) {
         int[] rim = new int[2 * (w + h)];
@@ -64,6 +158,53 @@ final class IconMatte {
             if (error(px[j], j % w, j / w) > 12) bad++;
         }
         return bad <= count / 25;
+    }
+
+    // A logo may touch the tile boundary. Require the same flat colour on
+    // every side before allowing ink at the edge (never infer it from a corner).
+    private boolean flatSides(int[] pixels, int w, int h) {
+        int candidate = 0, votes = 0;
+        for (int i = 0; i < 2 * (w + h); i++) {
+            int p = pixels[edgeIndex(i, w, h)];
+            if ((p >>> 24) < 235) continue;
+            if (votes == 0) candidate = p;
+            votes += distance(candidate, p) <= 4 ? 1 : -1;
+        }
+        if (votes <= 0) return false;
+        int offset = 0, weakSides = 0, strong90 = 0, mid60 = 0;
+        float minRatio = 1f;
+        for (int side = 0; side < 4; side++) {
+            int length = side < 2 ? w : h;
+            int matches = 0, solid = 0;
+            for (int i = 0; i < length; i++) {
+                int p = pixels[edgeIndex(offset++, w, h)];
+                if ((p >>> 24) < 235) continue;
+                solid++;
+                if (distance(candidate, p) <= 4) matches++;
+            }
+            if (solid < length / 2) return false;
+            float ratio = matches / (float) solid;
+            if (ratio < minRatio) minRatio = ratio;
+            if (ratio < .74f) weakSides++;
+            if (ratio >= .90f) strong90++;
+            if (ratio >= .60f) mid60++;
+        }
+        boolean standardFlat = minRatio >= .42f && weakSides <= 1;
+        boolean oneTouchedSideFlat = strong90 >= 2 && mid60 >= 3 && minRatio >= .20f;
+        if (!standardFlat && !oneTouchedSideFlat) return false;
+        for (int c = 0; c < 3; c++) {
+            origin[c] = (candidate >>> (8 * c)) & 255;
+            dx[c] = dy[c] = 0;
+        }
+        return true;
+    }
+
+    private static int edgeIndex(int i, int w, int h) {
+        int pad = Math.min(w, h) / 32;
+        if (i < w) return pad * w + i;
+        if (i < 2 * w) return (h - 1 - pad) * w + i - w;
+        i -= 2 * w;
+        return i < h ? i * w + pad : (i - h) * w + w - 1 - pad;
     }
 
     private int error(int pixel, int x, int y) {
@@ -144,9 +285,19 @@ final class IconMatte {
     static int[] separate(int[] pixels, int w, int h) {
         if (w < 8 || h < 8 || w > 512 || h > 512 || pixels.length != w * h) return null;
         IconMatte model = new IconMatte();
-        if (!model.fit(pixels, w, h)) return null;
+        if (model.flatSides(pixels, w, h)) return model.extract(pixels, w, h, true);
+        if (model.fit(pixels, w, h)) {
+            int[] out = model.extract(pixels, w, h, false);
+            if (out != null) return out;
+        }
+        return model.fitQuad(pixels, w, h) ? model.extract(pixels, w, h, false) : null;
+    }
+
+    private int[] extract(int[] pixels, int w, int h, boolean flat) {
         int left = w, top = h, right = -1, bottom = -1, solid = 0;
         int count = 0, minX = w, minY = h, maxX = -1, maxY = -1, edgeHits = 0;
+        int bgTol = useQuad ? 12 : 9;
+        int aaTol = useQuad ? 6 : 3;
         int[] out = pixels.clone();
         for (int i = 0; i < pixels.length; i++) {
             int x = i % w, y = i / w, alpha = pixels[i] >>> 24;
@@ -158,8 +309,8 @@ final class IconMatte {
                 top = Math.min(top, y);
                 bottom = Math.max(bottom, y);
             }
-            int error = model.error(pixels[i], x, y);
-            if (error <= 9 && (alpha >= 235 || error <= 3)) {
+            int error = useQuad ? errorQuad(pixels[i], x, y, w, h) : error(pixels[i], x, y);
+            if (error <= bgTol && (alpha >= 235 || error <= aaTol)) {
                 out[i] = 0;
             } else if (alpha >= 24) {
                 count++;
@@ -167,12 +318,13 @@ final class IconMatte {
                 maxX = Math.max(maxX, x);
                 minY = Math.min(minY, y);
                 maxY = Math.max(maxY, y);
-                if (x == 0 || y == 0 || x == w - 1 || y == h - 1) edgeHits++;
+                if (alpha >= 235 && (x == 0 || y == 0 || x == w - 1 || y == h - 1)) edgeHits++;
             }
         }
         int bw = right - left + 1, bh = bottom - top + 1;
         if (solid < w * h * .24f || solid < bw * bh * .73f || bw < bh * .85f || bh < bw * .85f
-                || count < solid * .035f || count > solid * .62f || edgeHits > (w + h) / 40) return null;
+                || count < solid * .035f || count > solid * .62f
+                || (!flat && edgeHits > (w + h) / 16)) return null;
         // Avoid converting a ring into a featureless disc or a frame into a square.
         int fw = maxX - minX + 1, fh = maxY - minY + 1;
         if (fw >= fh * .85f && fh >= fw * .85f && count >= fw * fh * .72f) {
@@ -187,5 +339,52 @@ final class IconMatte {
             if (similar >= count * .85f) return null;
         }
         return out;
+    }
+
+    // Vertical stops sampled from the adapted folder, compass and notes icons.
+    static int[] themePalette() {
+        return new int[]{0xfffdddff, 0xfff7f9fc, 0xfffbcaff, 0xffad80da};
+    }
+
+    static void applyThemeGradient(int[] px, int w, int h, int[] palette) {
+        int top = h, bottom = -1, count = 0;
+        int[] hist = new int[256];
+        for (int i = 0; i < px.length; i++) {
+            if ((px[i] >>> 24) < 128) continue;
+            top = Math.min(top, i / w);
+            bottom = i / w;
+            hist[luma(px[i])]++;
+            count++;
+        }
+        if (count == 0) return;
+        // Keep narrow highlights but ignore isolated resampling noise.
+        int lo = 0, hi = 255, trim = count / 50;
+        for (int n = 0; lo < 255 && (n += hist[lo]) <= trim; lo++) {}
+        for (int n = 0; hi > 0 && (n += hist[hi]) <= trim; hi--) {}
+        float strength = Math.min(1f, Math.max(0f, (hi - lo - 18) / 105f));
+        for (int y = 0; y < h; y++) {
+            float pos = Math.max(0f, Math.min(1f, (y - top) / (float) Math.max(1, bottom - top)));
+            int base = blend(palette[0], palette[1], Math.min(1f, pos * 2.1f));
+            int detail = blend(palette[2], palette[3], pos);
+            for (int i = y * w; i < (y + 1) * w; i++) {
+                int p = px[i];
+                if ((p >>> 24) == 0) continue;
+                float tone = Math.max(0f, Math.min(1f, (luma(p) - lo) / (float) Math.max(1, hi - lo)));
+                px[i] = (p & 0xff000000) | blend(base, detail, strength * tone);
+            }
+        }
+    }
+
+    private static int luma(int p) {
+        return (54 * (p >>> 16 & 255) + 183 * (p >>> 8 & 255) + 19 * (p & 255) + 128) >>> 8;
+    }
+
+    private static int blend(int from, int to, float t) {
+        int color = 0;
+        for (int shift = 0; shift <= 16; shift += 8) {
+            int a = from >>> shift & 255, b = to >>> shift & 255;
+            color |= Math.round(a + (b - a) * t) << shift;
+        }
+        return color;
     }
 }

@@ -1205,6 +1205,12 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 thirdPartyIconRemoveBgSaved &= ThemePreferences.writeIconRules(context,
                         intent.getStringExtra(ControlActivity.ICON_RULES));
             }
+            boolean thirdPartyIconTintSaved = true;
+            if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_TINT)) {
+                int nextTint = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_TINT,
+                        ThemePreferences.THIRD_PARTY_ICON_TINT_OFF);
+                thirdPartyIconTintSaved = ThemePreferences.writeThirdPartyIconTint(context, nextTint);
+            }
             boolean wallpaperEffectSaved = true;
             if (intent.hasExtra(ControlActivity.WALLPAPER_EFFECT)) {
                 int nextEffect = intent.getIntExtra(ControlActivity.WALLPAPER_EFFECT,
@@ -1565,6 +1571,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             if (!thirdPartyIconRemoveBgSaved) {
                 result += "。未能保存第三方图标去底设置。";
+            }
+            if (!thirdPartyIconTintSaved) {
+                result += "。未能保存第三方图标统一配色设置。";
             }
             if (!wallpaperEffectSaved) {
                 result += "。未能保存壁纸特效设置。";

@@ -161,6 +161,8 @@ public final class ControlActivity extends Activity {
     static final String THIRD_PARTY_ICON_SCALE = "third_party_icon_scale";
     static final String ICON_RULES = "icon_rules";
     static final String THIRD_PARTY_ICON_REMOVE_BG = "third_party_icon_remove_bg";
+    static final String THIRD_PARTY_ICON_TINT = "third_party_icon_tint";
+
     static final String WALLPAPER_EFFECT = "wallpaper_effect";
     static final String WALLPAPER_EFFECT_ENABLED = "wallpaper_effect_enabled";
     static final String PAGE_PRESET_WALLPAPER = "page_preset_wallpaper";
@@ -357,6 +359,7 @@ public final class ControlActivity extends Activity {
     private IconPreview iconPreview;
     private Switch thirdPartyIconRemoveBg;
     private SelectorHolder iconRulesSelector;
+    private Switch thirdPartyIconTint;
     private LinearLayout bgParamsEmptyCard;
     private LinearLayout matParamsEmptyCard;
     private TextView bgPreviewSectionHeading;
@@ -1615,14 +1618,14 @@ public final class ControlActivity extends Activity {
                         index -> sendControl(controlIntent().putExtra(ICON_STYLE, index),
                                 "正在保存全局图标样式…")));
         thirdPartyIconRadiusSelector = addSelectorRow(iconGroup, "第三方图标显示比例",
-                "调节内圈图标相对底板的露出比例", true,
+                "调节内圈图标相对底板的露出比例（去底关闭或保留原图时生效）", true,
                 anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_RADIUS_CHOICES,
                         thirdPartyRadiusIndex(ThemePreferences.readThirdPartyIconRadius(this)), null,
                         index -> sendControl(controlIntent().putExtra(
                                 THIRD_PARTY_ICON_RADIUS, THIRD_PARTY_RADIUS_VALUES[index]),
                                 "正在保存第三方图标显示比例…")));
         thirdPartyIconCropSelector = addSelectorRow(iconGroup, "第三方图标裁剪比例",
-                "收缩蒙版裁剪边界，避免图标边缘从半透明或异形外框透出", true,
+                "收缩蒙版裁剪边界，避免图标边缘从外框透出（去底关闭或保留原图时生效）", true,
                 anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_CROP_CHOICES,
                         thirdPartyCropIndex(ThemePreferences.readThirdPartyIconCrop(this)), null,
                         index -> sendControl(controlIntent().putExtra(
@@ -1642,6 +1645,10 @@ public final class ControlActivity extends Activity {
 
         iconRulesSelector = addSelectorRow(iconGroup, "按应用设置去底",
                 "仅在启用去底后生效，已适配的主题图标不受影响", true, anchor -> chooseIconRule());
+        thirdPartyIconTint = switchRow(iconGroup, "启用第三方图标统一配色",
+                "已去底图标使用主题同款渐变，保留图案层次", true,
+                checked -> sendControl(controlIntent().putExtra(THIRD_PARTY_ICON_TINT, checked ? 1 : 0),
+                        "正在保存第三方图标统一配色…"));
 
         LinearLayout colorDarkGroup = ui.group(themePage);
         cardGroups.add(colorDarkGroup);
@@ -4711,6 +4718,7 @@ public final class ControlActivity extends Activity {
         private float crop = 1.0f;
         private float scale = 1.0f;
         private boolean removeBg;
+        private int tintMode;
 
         IconPreview() {
             super(ControlActivity.this);
@@ -4924,7 +4932,8 @@ public final class ControlActivity extends Activity {
             for (int i = 1; i < 3; i++) {
                 Bitmap thirdRendered = GlobalIconStyle.renderPreviewThirdPartyIcon(
                         ControlActivity.this, themeAssets, rawSampleBitmaps[i], rawSampleDrawables[i],
-                        style, radiusDelta, crop, scale, removeBg, IconMatte.mode(iconRules, samplePackages[i]));
+                        style, radiusDelta, crop, scale, removeBg,
+                        IconMatte.mode(iconRules, samplePackages[i]), tintMode);
                 renderedBitmaps[i] = thirdRendered != null ? thirdRendered : rawSampleBitmaps[i];
             }
         }
@@ -4937,12 +4946,14 @@ public final class ControlActivity extends Activity {
             iconRules = pending != null && pending.hasExtra(ICON_RULES)
                     ? pending.getStringExtra(ICON_RULES) : ThemePreferences.iconRules(ControlActivity.this);
             removeBg = ThemePreferences.readThirdPartyIconRemoveBg(ControlActivity.this);
+            tintMode = ThemePreferences.readThirdPartyIconTint(ControlActivity.this);
             if (pending != null) {
                 style = pending.getIntExtra(ICON_STYLE, style);
                 radiusDelta = pending.getIntExtra(THIRD_PARTY_ICON_RADIUS, radiusDelta);
                 crop = pending.getFloatExtra(THIRD_PARTY_ICON_CROP, crop);
                 scale = pending.getFloatExtra(THIRD_PARTY_ICON_SCALE, scale);
                 removeBg = pending.getBooleanExtra(THIRD_PARTY_ICON_REMOVE_BG, removeBg);
+                tintMode = pending.getIntExtra(THIRD_PARTY_ICON_TINT, tintMode);
                 if (pending.hasExtra(ICON_STYLE) && iconStyleSelector != null) {
                     iconStyleSelector.value.setText(ICON_STYLE_CHOICES[Math.max(0,
                             Math.min(ICON_STYLE_CHOICES.length - 1, style))]);
@@ -4965,11 +4976,17 @@ public final class ControlActivity extends Activity {
             String themeName = ThemePreferences.readCurrentThemeName(ControlActivity.this);
             themeBadge.setText(themeName);
             if (GlobalIconStyle.hasThirdPartyMaskAsset()) {
-                summary.setText("样式：" + ICON_STYLE_CHOICES[style]
-                        + " · 露出 " + (int) Math.rint(exposure * 100) + "%"
-                        + " · 裁剪 " + Math.round(crop * 100f) + "%"
-                        + " · 缩放 " + scale
-                        + (removeBg ? " · 去底开" : ""));
+                if (removeBg) {
+                    String tintTag = tintMode != 0 ? " · 主题渐变" : "";
+                    summary.setText("样式：" + ICON_STYLE_CHOICES[style]
+                            + " · 缩放 " + scale
+                            + " · 去底开" + tintTag);
+                } else {
+                    summary.setText("样式：" + ICON_STYLE_CHOICES[style]
+                            + " · 露出 " + (int) Math.rint(exposure * 100) + "%"
+                            + " · 裁剪 " + Math.round(crop * 100f) + "%"
+                            + " · 缩放 " + scale);
+                }
             } else {
                 summary.setText("样式：" + ICON_STYLE_CHOICES[style] + " · 当前图标包无第三方遮罩");
             }
@@ -5089,6 +5106,7 @@ public final class ControlActivity extends Activity {
         thirdPartyIconScaleSelector.value.setText(
                 THIRD_PARTY_SCALE_CHOICES[thirdPartyScaleIndex(ThemePreferences.readThirdPartyIconScale(this))]);
         thirdPartyIconRemoveBg.setChecked(ThemePreferences.readThirdPartyIconRemoveBg(this));
+        thirdPartyIconTint.setChecked(ThemePreferences.readThirdPartyIconTint(this) != 0);
         bannerSync.setChecked(ThemePreferences.readBannerSync(this));
         volumeStyleSelector.value.setText(VOLUME_STYLE_CHOICES[
                 choiceIndex(VOLUME_STYLE_VALUES, ThemePreferences.readVolumeStyle(this))]);
@@ -5461,6 +5479,8 @@ public final class ControlActivity extends Activity {
         setVisible(thirdPartyIconScaleSelector.wrapper, showThirdPartyMask);
         setVisible(wrapperOf(thirdPartyIconRemoveBg), showThirdPartyMask);
         setVisible(iconRulesSelector.wrapper, showThirdPartyMask);
+        setVisible(wrapperOf(thirdPartyIconTint),
+                showThirdPartyMask && ThemePreferences.readThirdPartyIconRemoveBg(this));
         String savedRules = ThemePreferences.iconRules(this);
         iconRulesSelector.value.setText(savedRules.isEmpty() ? "自动" : savedRules.split(",").length + " 项");
         setVisible(colorModeSelector.wrapper, m && (hasPageScopes || hasLauncher || hasDesktopScope));
@@ -6285,6 +6305,9 @@ public final class ControlActivity extends Activity {
                             != intent.getBooleanExtra(THIRD_PARTY_ICON_REMOVE_BG, false);
                 thirdPartyRemoveBgSaveFailed |= intent.hasExtra(ICON_RULES)
                         && !ThemePreferences.iconRules(ControlActivity.this).equals(intent.getStringExtra(ICON_RULES));
+                boolean thirdPartyTintSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_TINT)
+                        && ThemePreferences.readThirdPartyIconTint(ControlActivity.this)
+                            != intent.getIntExtra(THIRD_PARTY_ICON_TINT, ThemePreferences.THIRD_PARTY_ICON_TINT_OFF);
                 boolean wallpaperEffectSaveFailed = intent.hasExtra(WALLPAPER_EFFECT)
                         && ThemePreferences.readWallpaperEffect(ControlActivity.this)
                             != intent.getIntExtra(WALLPAPER_EFFECT, ThemePreferences.WALLPAPER_EFFECT_DEFAULT);
@@ -6308,7 +6331,7 @@ public final class ControlActivity extends Activity {
                             .equals(String.valueOf(intent.getStringExtra(DESKTOP_BG_CUSTOM_ID)));
                 if (isRestart || volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
                         || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
-                        || thirdPartyRemoveBgSaveFailed
+                        || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
                         || wallpaperEffectSaveFailed || wallpaperEffectEnabledSaveFailed
                         || pagePresetSaveFailed || pageCustomSaveFailed
                         || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed

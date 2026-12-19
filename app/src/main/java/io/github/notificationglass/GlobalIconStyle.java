@@ -300,7 +300,11 @@ final class GlobalIconStyle {
                     float scale = ThemePreferences.readThirdPartyIconScale(ctx);
                     if (removeBg) {
                         int mode = IconMatte.mode(ThemePreferences.iconRules(ctx), ICON_PACKAGE.get());
-                        Bitmap stripped = extractThirdPartyForeground(src, CURRENT_MASK_DRAWABLE.get(), mode);
+                        int tintMode = ThemePreferences.readThirdPartyIconTint(ctx);
+                        Bitmap stripped = prepareThirdPartyIcon(
+                                src, CURRENT_MASK_DRAWABLE.get(), mode, tintMode, tintMode != 0
+                                        && ThemePreferences.readIconStyle(ctx) != ThemePreferences.ICON_STYLE_DEFAULT
+                                        ? resolveTileAccent(ctx) : -1);
                         if (stripped != null) {
                             param.setObjectExtra("ng_stripped_fg", stripped);
                             param.setObjectExtra("ng_user_scale", scale);
@@ -480,16 +484,60 @@ final class GlobalIconStyle {
         }
     }
 
+    // The native path zooms first and clips to the theme circle. Even an uncertain
+    // matte must go through the fitted renderer so badges and outer strokes survive.
+    private static Bitmap prepareThirdPartyIcon(
+            Bitmap src, Drawable original, int mode, int tintMode, int accent) {
+        if (mode == IconMatte.KEEP || src == null || src.isRecycled()) return null;
+        int w = src.getWidth(), h = src.getHeight();
+        if (Math.min(w, h) < 8) return null;
+        float ratio = Math.min(1f, 256f / Math.max(w, h));
+        int width = Math.max(1, Math.round(w * ratio));
+        int height = Math.max(1, Math.round(h * ratio));
+        Bitmap sample = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(sample);
+        Rect bounds = new Rect(0, 0, width, height);
+        if (original == null) {
+            canvas.drawBitmap(src, null, bounds, new Paint(Paint.FILTER_BITMAP_FLAG));
+        } else {
+            Rect previous = new Rect(original.getBounds());
+            try {
+                original.setBounds(bounds);
+                original.draw(canvas);
+            } catch (RuntimeException ignored) {
+                sample.eraseColor(Color.TRANSPARENT);
+                canvas.drawBitmap(src, null, bounds, new Paint(Paint.FILTER_BITMAP_FLAG));
+            } finally {
+                original.setBounds(previous);
+            }
+        }
+        Bitmap mark = extractThirdPartyForeground(sample, original, mode);
+        if (mark == null) return sample;
+        sample.recycle();
+        if (tintMode != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
+            int mw = mark.getWidth(), mh = mark.getHeight();
+            int[] px = new int[mw * mh];
+            mark.getPixels(px, 0, mw, 0, 0, mw, mh);
+            int[] palette = IconMatte.themePalette();
+            if (accent >= 0) applyIconInnerPinkGradientTint(palette, palette.length, 1, accent);
+            IconMatte.applyThemeGradient(px, mw, mh, palette);
+            Bitmap tinted = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888);
+            mark.recycle();
+            return tinted;
+        }
+        return mark;
+    }
+
     private static Bitmap extractThirdPartyForeground(Bitmap src, Drawable original, int mode) {
         if (mode == IconMatte.KEEP || src == null || src.isRecycled()) return null;
         int w = src.getWidth(), h = src.getHeight();
         if (w < 8 || h < 8 || w > 512 || h > 512) return null;
         boolean force = mode == IconMatte.FORCE;
-        if (original instanceof AdaptiveIconDrawable adaptive && !force
-                && adaptive.getBackground() != null && !isUniformBackgroundDrawable(adaptive.getBackground())) {
-            return null;
-        }
-        Bitmap layer = tryExtractAdaptiveForeground(original, w, h);
+        // If the background carries artwork, analyse the composite instead of
+        // dropping that layer. Some adaptive icons duplicate the mark in both.
+        boolean composite = original instanceof AdaptiveIconDrawable adaptive && !force
+                && adaptive.getBackground() != null && !isUniformBackgroundDrawable(adaptive.getBackground());
+        Bitmap layer = composite ? null : tryExtractAdaptiveForeground(original, w, h);
         if (layer != null && !force) return layer;
         Bitmap input = layer == null ? src : layer;
         int[] pixels = new int[w * h];
@@ -649,7 +697,7 @@ final class GlobalIconStyle {
     }
 
     private static boolean isUniformBackgroundDrawable(Drawable bg) {
-        final int s = 36;
+        final int s = 64;
         Bitmap sample = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(sample);
         Rect prevBounds = new Rect(bg.getBounds());
@@ -1295,6 +1343,8 @@ final class GlobalIconStyle {
                 : ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT;
         int scalePct = Math.round(scale * 100f);
         boolean removeBg = effective && ThemePreferences.readThirdPartyIconRemoveBg(ctx);
+        int tintMode = removeBg ? ThemePreferences.readThirdPartyIconTint(ctx) : ThemePreferences.THIRD_PARTY_ICON_TINT_OFF;
+
         MaterialParams mp = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? MaterialParams.refresh(ctx)
                 : MaterialParams.STANDARD;
@@ -1304,8 +1354,11 @@ final class GlobalIconStyle {
                 ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
+        String tintSig = tintMode != 0 ? "|tg1:" + (style == ThemePreferences.ICON_STYLE_GLASS
+                ? resolveTileAccent(ctx) : accent) : "";
         return "v14|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
-                + "|" + gOrnament + "|" + gContrast + "|" + gSaturation + (removeBg ? "|rb3:" + ThemePreferences.iconRules(ctx).hashCode() : "");
+                + "|" + gOrnament + "|" + gContrast + "|" + gSaturation
+                + (removeBg ? "|rb6:" + ThemePreferences.iconRules(ctx).hashCode() + tintSig : "");
     }
 
     private static File signatureFile(Context ctx) {
@@ -1393,6 +1446,7 @@ final class GlobalIconStyle {
         observe(resolver, ThemePreferences.thirdPartyIconCropUri(), observer);
         observe(resolver, ThemePreferences.thirdPartyIconScaleUri(), observer);
         observe(resolver, ThemePreferences.thirdPartyIconRemoveBgUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconTintUri(), observer);
         observe(resolver, ThemePreferences.iconRulesUri(), observer);
         observe(resolver, ThemePreferences.moduleUri(), observer);
         observe(resolver, ThemePreferences.scopesUri(), observer);
@@ -3240,7 +3294,8 @@ final class GlobalIconStyle {
     }
 
     static Bitmap renderPreviewThirdPartyIcon(Context ctx, PreviewAssets assets, Bitmap rawAppIcon,
-            Drawable rawAppDrawable, int style, int radiusDelta, float crop, float scale, boolean removeBg, int mode) {
+            Drawable rawAppDrawable, int style, int radiusDelta, float crop, float scale,
+            boolean removeBg, int mode, int tintMode) {
         if (assets == null || assets.rawBackdrop == null || assets.rawBackdrop.isRecycled()
                 || assets.rawMask == null || assets.rawMask.isRecycled()
                 || rawAppIcon == null || rawAppIcon.isRecycled()) {
@@ -3280,10 +3335,8 @@ final class GlobalIconStyle {
         }
         boolean cutoutMask = isCutoutMask(maskBmp);
 
-        // Measure the real inner window span of maskBmp (so stripped preview icons match
-        // Launcher's inner window sizing 1:1) AND harden maskBmp alpha so semi-transparent
-        // theme masks never turn pictorial icons (e.g. Cloud Genshin) into translucent ghosts.
-        int mMinX = mw, mMinY = mh, mMaxX = -1, mMaxY = -1;
+        // Harden maskBmp alpha so semi-transparent theme masks never turn pictorial icons
+        // (e.g. Cloud Genshin) into translucent ghosts on the non-stripped / KEEP path.
         int[] normMaskPx = new int[mw * mh];
         maskBmp.getPixels(normMaskPx, 0, mw, 0, 0, mw, mh);
         for (int y = 0; y < mh; y++) {
@@ -3291,13 +3344,6 @@ final class GlobalIconStyle {
             for (int x = 0; x < mw; x++) {
                 int c = normMaskPx[row + x];
                 int a = (c >>> 24) & 0xff;
-                boolean inside = cutoutMask ? (a < 128) : (a >= 128);
-                if (inside) {
-                    if (x < mMinX) mMinX = x;
-                    if (x > mMaxX) mMaxX = x;
-                    if (y < mMinY) mMinY = y;
-                    if (y > mMaxY) mMaxY = y;
-                }
                 int ha;
                 if (a <= 112) {
                     ha = 0;
@@ -3311,19 +3357,18 @@ final class GlobalIconStyle {
         }
         maskBmp.recycle();
         maskBmp = Bitmap.createBitmap(normMaskPx, mw, mh, Bitmap.Config.ARGB_8888);
-        float windowRatio = 0.65f;
-        if (mMaxX > mMinX && mMaxY > mMinY) {
-            float span = Math.max(mMaxX - mMinX + 1, mMaxY - mMinY + 1);
-            float base = Math.max(1f, Math.min(mw, mh));
-            windowRatio = Math.max(0.50f, Math.min(0.90f, span / base));
-        }
 
         Bitmap sizedSrc = Bitmap.createScaledBitmap(rawAppIcon, w, h, true);
-        Bitmap stripped = removeBg ? extractThirdPartyForeground(sizedSrc, rawAppDrawable, mode) : null;
+        int effTint = removeBg ? tintMode : ThemePreferences.THIRD_PARTY_ICON_TINT_OFF;
+        Bitmap stripped = removeBg ? prepareThirdPartyIcon(sizedSrc, rawAppDrawable, mode, effTint,
+                style == ThemePreferences.ICON_STYLE_DEFAULT ? -1 : accent) : null;
         Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         if (stripped != null) {
-            int winW = Math.max(16, Math.round(w * windowRatio));
-            int winH = Math.max(16, Math.round(h * windowRatio));
+            // Desktop scaleAndMaskBitmap replaces origOut directly with renderNormalizedForeground
+            // (independent of mask radiusDelta/crop); match Launcher's origOut-to-tile ratio (~0.74).
+            final float strippedCanvasRatio = 0.74f;
+            int winW = Math.max(16, Math.round(w * strippedCanvasRatio));
+            int winH = Math.max(16, Math.round(h * strippedCanvasRatio));
             Bitmap normalized = renderNormalizedForeground(stripped, winW, winH, sizedSrc.getDensity(), scale);
             stripped.recycle();
             if (sizedSrc != rawAppIcon) {

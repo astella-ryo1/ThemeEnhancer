@@ -59,5 +59,18 @@ public final class IconMatteTest {
             check(IconMatte.plainLayer(badge, n) == false, "two concentric edges");
             System.out.println(n + "px: 12 cases passed");
         }
+        int[] stops = IconMatte.themePalette();
+        int[] mono = {0x00123456, -1, -1, -1, -1, 0x80ffffff, 0};
+        IconMatte.applyThemeGradient(mono, 1, 7, stops);
+        check(mono[0] == 0x00123456 && mono[6] == 0, "transparent padding");
+        check(mono[1] == stops[0] && mono[3] == stops[1], "gradient follows visible bounds");
+        check(mono[2] != mono[1] && mono[2] != mono[3], "single-color gradient");
+        check((mono[5] >>> 24) == 128, "alpha preserved");
+        int[] layers = {0xff000000, 0xff888888, -1, 0xff000000, 0xff888888, -1};
+        IconMatte.applyThemeGradient(layers, 3, 2, stops);
+        check(layers[3] == stops[1] && layers[5] == stops[3], "body and detail");
+        check((layers[3] & 255) > (layers[4] & 255) && (layers[4] & 255) > (layers[5] & 255),
+                "midtones retained");
+        System.out.println("theme gradient: 6 cases passed");
     }
 }

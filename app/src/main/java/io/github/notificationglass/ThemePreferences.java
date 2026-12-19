@@ -54,6 +54,9 @@ final class ThemePreferences {
     static final float THIRD_PARTY_ICON_SCALE_MAX = 1.3f;
     static final float THIRD_PARTY_ICON_SCALE_DEFAULT = 1.0f;
     private static final String THIRD_PARTY_ICON_REMOVE_BG = "io.github.notificationglass.third_party_icon_remove_bg";
+    private static final String THIRD_PARTY_ICON_TINT = "io.github.notificationglass.third_party_icon_tint";
+    static final int THIRD_PARTY_ICON_TINT_OFF = 0;
+    static final int THIRD_PARTY_ICON_TINT_ON = 1;
     private static final String WALLPAPER_EFFECT = "io.github.notificationglass.wallpaper_effect";
     static final int WALLPAPER_EFFECT_DEFAULT = 0;
     static final int WALLPAPER_EFFECT_FOLLOW = 1;
@@ -540,6 +543,21 @@ final class ThemePreferences {
 
     static boolean writeThirdPartyIconRemoveBg(Context context, boolean value) {
         return write(context, THIRD_PARTY_ICON_REMOVE_BG, value);
+    }
+
+    static Uri thirdPartyIconTintUri() {
+        return Settings.Global.getUriFor(THIRD_PARTY_ICON_TINT);
+    }
+
+    static int readThirdPartyIconTint(Context context) {
+        // Both legacy tint choices represent an enabled switch.
+        return readStyle(context, THIRD_PARTY_ICON_TINT, THIRD_PARTY_ICON_TINT_OFF, 2) > 0
+                ? THIRD_PARTY_ICON_TINT_ON : THIRD_PARTY_ICON_TINT_OFF;
+    }
+
+    static boolean writeThirdPartyIconTint(Context context, int mode) {
+        return writeStyle(context, THIRD_PARTY_ICON_TINT,
+                mode > 0 ? THIRD_PARTY_ICON_TINT_ON : THIRD_PARTY_ICON_TINT_OFF);
     }
 
     static Uri wallpaperEffectUri() {
