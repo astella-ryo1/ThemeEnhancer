@@ -500,6 +500,11 @@ final class AppThemeBackgrounds {
         return null;
     }
 
+    static boolean isBusinessWebPage(View web) {
+        return BUSINESS_HALL_WEB.equals(activityName(web.getContext()))
+                || BUSINESS_HALL_WEB.equals(activityName(web.getRootView().getContext()));
+    }
+
     private static String activityName(Context context) {
         while (context instanceof ContextWrapper wrapper) {
             if (context instanceof Activity) {

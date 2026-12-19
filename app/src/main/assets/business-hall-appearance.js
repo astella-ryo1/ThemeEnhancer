@@ -1,5 +1,5 @@
 (function (cards, background, accent, glassBlur, glassSpecular, glassTint, glassGrain, transparency,
-        wpUri, wpOffX, wpOffY, wpW, wpH) {
+        wpUri, wpOffX, wpOffY, wpW, wpH, detail) {
     const key = "__notificationGlassBusinessHall";
     const previous = window[key];
     const blurPct = typeof glassBlur === "number" ? glassBlur : 100;
@@ -9,7 +9,7 @@
     const transPct = typeof transparency === "number" ? transparency : 30;
     const hasWp = typeof wpUri === "string" && wpUri.length > 0 && wpW > 0 && wpH > 0;
     const wpSig = hasWp ? (wpUri.length + ":" + wpUri.slice(-24) + ":" + wpOffX + "," + wpOffY + "," + wpW + "x" + wpH) : "";
-    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig]);
+    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig, detail]);
     if (previous && previous.signature === signature) {
         previous.refresh();
         return previous.report;
@@ -166,6 +166,10 @@
     const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
     style.textContent = `
         [data-ng-page] { background:transparent !important; }
+        [data-ng-group][data-ng-card="native-flat"] * {
+            background-color:transparent !important;
+            color:rgba(255,255,255,.96) !important;
+        }
         [data-ng-card="native-flat"] { background:transparent !important; box-shadow:none !important; }
         [data-ng-card="color"] { background:rgb(${outer}) !important; }
         [data-ng-card="inner"] { background:rgb(${inner}) !important; }
@@ -416,6 +420,26 @@
         });
     }
 
+    const groups = new Set();
+    function collectDetailGroups(panels) {
+        groups.forEach(el => el.removeAttribute("data-ng-group"));
+        groups.clear();
+        for (const el of document.querySelectorAll("div,section,ul")) {
+            if (el.childElementCount < 2 || el.closest("form,[role=dialog]")) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width < innerWidth * .7 || r.width > innerWidth * .98
+                    || parseFloat(getComputedStyle(el).borderTopLeftRadius) < 6
+                    || !(parseFloat(getComputedStyle(el.firstElementChild).borderTopLeftRadius) > 4)
+                    || !(parseFloat(getComputedStyle(el.lastElementChild).borderBottomLeftRadius) > 4)
+                    || el.querySelector("input,textarea,iframe,button")) continue;
+            const rows = Array.from(el.children);
+            if (!rows.every(row => Math.abs(row.getBoundingClientRect().width - r.width) < 2)) continue;
+            groups.add(el);
+            panels.add(el);
+            el.setAttribute("data-ng-group", "");
+        }
+    }
+
     function update() {
         const panels = new Set();
         let recharge = null;
@@ -431,6 +455,19 @@
                     panels.add(panel);
                     if (name === "话费充值") recharge = panel;
                 }
+            }
+        }
+        if (detail && cards === 3 && background) {
+            collectDetailGroups(panels);
+            for (const el of document.querySelectorAll("div,section,article,ul,ol,li")) {
+                const rect = el.getBoundingClientRect();
+                if (rect.width < innerWidth * .55 || rect.width > innerWidth * .98
+                        || !visibleRounded(el, 100, 54) || !el.textContent.trim()
+                        || el.closest("form,[role=dialog]") || el.querySelector("input,textarea,iframe")
+                        || Array.from(panels).some(p => p.contains(el) || el.contains(p))) continue;
+                const css = getComputedStyle(el);
+                if (css.backgroundImage.includes("url(") || css.position === "fixed") continue;
+                panels.add(el);
             }
         }
         const services = servicePanel(panels, recharge);
@@ -506,7 +543,10 @@
                 if (el.getAttribute("data-ng-card") !== "native-flat") continue;
                 const r = el.getBoundingClientRect();
                 if (r.width <= 0 || r.height <= 0) continue;
-                rows.push([r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY,
+                const bottom = groups.has(el) && el.lastElementChild
+                    ? Math.min(r.bottom, el.lastElementChild.getBoundingClientRect().bottom) : r.bottom;
+                if (bottom <= r.top || r.right <= 0 || r.left >= innerWidth) continue;
+                rows.push([r.left + scrollX, r.top + scrollY, r.right + scrollX, bottom + scrollY,
                     parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0].map(Math.round));
             }
             return [innerWidth, rows];
@@ -518,6 +558,7 @@
             clearTimeout(scrollTimer);
             document.removeEventListener("scroll", onScroll, true);
             window.removeEventListener("resize", scheduleUpdate);
+            groups.forEach(el => el.removeAttribute("data-ng-group"));
             assigned.forEach(clearCard);
             simPills.forEach(el => el.removeAttribute("data-ng-sim-pill"));
             blueFixed.forEach(el => el.removeAttribute("data-ng-blue-fix"));

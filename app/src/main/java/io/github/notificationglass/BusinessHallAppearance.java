@@ -32,6 +32,7 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 final class BusinessHallAppearance {
+    private static final int DETAIL_WEB_CONTAINER = 0x7f0b082e;
     private static final int MAIN_WEB_CONTAINER = 0x7f0b00f3;
     private static final int BUSINESS_HALL_SHELL = 0x7f0b00f5;
     private static final int BUSINESS_SIM_INFO = 0x7f0b00f6;
@@ -134,7 +135,7 @@ final class BusinessHallAppearance {
                         }
                         if (script.isEmpty()) return;
 
-                        if (useNativeBackground) {
+                        if (useNativeBackground && host.getId() != DETAIL_WEB_CONTAINER) {
                             Drawable original = host.getBackground();
                             Drawable wrapped = follow.wrap(original, false, () -> false);
                             if (original != wrapped) host.setBackground(wrapped);
@@ -147,7 +148,7 @@ final class BusinessHallAppearance {
                                 + glassBlur + "," + glassSpecular + "," + glassTint + "," + glassGrain + ","
                                 + transparency + "," + org.json.JSONObject.quote(wpUri) + ","
                                 + Math.round(geo[0]) + "," + wpOffYInt + ","
-                                + Math.round(geo[2]) + "," + Math.round(geo[3]) + ")";
+                                + Math.round(geo[2]) + "," + Math.round(geo[3]) + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER) + ")";
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                     || !page.equals(web.getUrl()) || pageHost(web) != host) return;
@@ -197,8 +198,16 @@ final class BusinessHallAppearance {
     }
 
     // Keep card positions in document coordinates so ordinary WebView scrolls need no JS round trip.
-    private static final class FlatPanels {
-        private static final String QUERY = "window.__notificationGlassBusinessHall?.geometry?.()";
+    static final class FlatPanels {
+        private final String query;
+
+        FlatPanels() {
+            this("window.__notificationGlassBusinessHall?.geometry?.()");
+        }
+
+        FlatPanels(String query) {
+            this.query = query;
+        }
         private record Card(Rect bounds, Path shape) {}
         private final ArrayList<Card> cards = new ArrayList<>();
         private final Path mask = new Path();
@@ -215,7 +224,7 @@ final class BusinessHallAppearance {
                     pending = false;
                     return;
                 }
-                web.evaluateJavascript(QUERY, value -> {
+                web.evaluateJavascript(query, value -> {
                     pending = false;
                     if (value == null || !value.startsWith("[") || value.length() > 8192
                             || (value.equals(last) && width == web.getWidth())) return;
@@ -402,6 +411,9 @@ final class BusinessHallAppearance {
         View coordinator = null;
         for (ViewParent parent = child.getParent(); parent instanceof View view; parent = view.getParent()) {
             int id = view.getId();
+            if (id == DETAIL_WEB_CONTAINER && child instanceof WebView && AppThemeBackgrounds.isBusinessWebPage(child)) {
+                return view;
+            }
             if (id == MAIN_WEB_CONTAINER || id == BUSINESS_HALL_SHELL) inHall = true;
             if (coordinator == null && id == ROOT_VIEW && "CoordinatorLayout".equals(view.getClass().getSimpleName())) {
                 coordinator = view;

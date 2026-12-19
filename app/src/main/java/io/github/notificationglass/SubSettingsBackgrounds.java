@@ -4173,8 +4173,41 @@ final class SubSettingsBackgrounds {
         }
     }
 
+    private static final WeakHashMap<WebView, BusinessHallAppearance.FlatPanels> MANUAL_PANELS = new WeakHashMap<>();
+    private static final String MANUAL_GEOMETRY = """
+            (() => {
+                const rows = [];
+                for (const el of document.querySelectorAll('[data-ng-card="1"]')) {
+                    const r = el.getBoundingClientRect();
+                    if (!r.width || !r.height || r.bottom < -innerHeight || r.top > innerHeight * 2) continue;
+                    const css = getComputedStyle(el);
+                    if (css.visibility === 'hidden' || css.display === 'none') continue;
+                    rows.push([r.left + scrollX, r.top + scrollY, r.right + scrollX, r.bottom + scrollY,
+                        parseFloat(css.borderTopLeftRadius) || 0].map(Math.round));
+                    if (rows.length === 64) break;
+                }
+                return [innerWidth, rows];
+            })()
+            """;
+
     private static void installManualWebViewTheme() {
         try {
+            GlassModule.addHook(new ArrayList<>(), GlassModule.exact(WebView.class, "onDraw", Canvas.class),
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            WebView web = (WebView) param.thisObject;
+                            BusinessHallAppearance.FlatPanels panels = MANUAL_PANELS.get(web);
+                            if (panels == null || !web.isShown()) return;
+                            LockWallpaper follow = ensureWallpaper(web.getContext());
+                            if (!follow.pageWallpaperReady() || follow.cardMode() != SurfaceOptions.FLAT_GLASS) {
+                                MANUAL_PANELS.remove(web);
+                                return;
+                            }
+                            panels.draw((Canvas) param.args[0], web, follow);
+                            panels.measure(web);
+                        }
+                    });
             XC_MethodHook scheduleTheme = new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
@@ -4276,11 +4309,11 @@ final class SubSettingsBackgrounds {
         }
         boolean styleCards = wallpaper.cardMode() != SurfaceOptions.DEFAULT;
         boolean glassMode = wallpaper.cardMode() != SurfaceOptions.COLOR;
-        boolean flatGlassMode = wallpaper.cardMode() == SurfaceOptions.FLAT_GLASS;
+        int wallpaperMode = wallpaper.cardMode();
+        boolean flatGlassMode = wallpaperMode == SurfaceOptions.FLAT_GLASS;
         MaterialParams mp = MaterialParams.current();
         int blurPct = mp.glassBlur();
         int blurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(10f * blurPct / 100f)));
-        int flatBlurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(11f * blurPct / 100f)));
         float specScale = Math.max(0f, Math.min(2.0f, mp.glassSpecular() / 100f));
         float tintScale = Math.max(0f, Math.min(2.0f, mp.glassTint() / 100f));
         int grainPct = glassMode ? mp.glassGrain() : 0;
@@ -4301,26 +4334,9 @@ final class SubSettingsBackgrounds {
             subCardFill = "rgba(" + Math.min(255, r + 18) + "," + Math.min(255, g + 18) + ","
                     + Math.min(255, b + 18) + ",0.72)";
         } else if (flatGlassMode) {
-            String f0 = String.format(java.util.Locale.US, "%.2f", Math.min(0.36f, 0.14f * tintScale));
-            String f1 = String.format(java.util.Locale.US, "%.2f", Math.min(0.24f, 0.06f * tintScale));
-            String f2 = String.format(java.util.Locale.US, "%.2f", Math.min(0.30f, 0.10f * tintScale));
-            String f3 = String.format(java.util.Locale.US, "%.2f", Math.min(0.38f, 0.15f * tintScale));
-            String subA = String.format(java.util.Locale.US, "%.2f", Math.min(0.28f, 0.10f * tintScale));
-            cardFill = "linear-gradient(180deg,rgba(94,99,114," + f0 + ") 0%,rgba(0,0,0," + f1
-                    + ") 26%,rgba(0,0,0," + f2 + ") 72%,rgba(94,99,114," + f3 + ") 100%)";
-            subCardFill = "rgba(255,255,255," + subA + ")";
-            if (specScale > 0.01f) {
-                String rt = String.format(java.util.Locale.US, "%.2f", Math.min(0.95f, 0.69f * specScale));
-                String rb = String.format(java.util.Locale.US, "%.2f", Math.min(0.85f, 0.40f * specScale));
-                String rs = String.format(java.util.Locale.US, "%.2f", Math.min(0.75f, 0.27f * specScale));
-                String srt = String.format(java.util.Locale.US, "%.2f", Math.min(0.75f, 0.44f * specScale));
-                String srb = String.format(java.util.Locale.US, "%.2f", Math.min(0.65f, 0.25f * specScale));
-                String srs = String.format(java.util.Locale.US, "%.2f", Math.min(0.55f, 0.19f * specScale));
-                cardShadow = "inset 0 1px 1px rgba(255,255,255," + rt + "),inset 0 -1px 1px rgba(255,255,255," + rb
-                        + "),inset 1px 0 1px rgba(255,255,255," + rs + "),inset -1px 0 1px rgba(255,255,255," + rs + ")";
-                subCardShadow = "inset 0 1px 1px rgba(255,255,255," + srt + "),inset 0 -1px 1px rgba(255,255,255," + srb
-                        + "),inset 1px 0 1px rgba(255,255,255," + srs + "),inset -1px 0 1px rgba(255,255,255," + srs + ")";
-            }
+            cardFill = "transparent";
+            subCardFill = String.format(java.util.Locale.US, "rgba(255,255,255,%.2f)", 0.10f * tintScale);
+            grainPct = 0;
             cardBlur = "none";
             subCardBlur = "none";
         } else {
@@ -4355,7 +4371,7 @@ final class SubSettingsBackgrounds {
             cardBlur = blurPx > 0 ? "blur(" + blurPx + "px) saturate(1.42) brightness(1.06)" : "none";
             subCardBlur = blurPx > 0 ? "blur(" + Math.max(1, blurPx / 2) + "px) saturate(1.25)" : "none";
         }
-        String wpUri = glassMode && blurPct > 0
+        String wpUri = glassMode && !flatGlassMode && blurPct > 0
                 ? wallpaper.webViewBlurredWallpaperDataUri(webView, false, blurPct) : "";
         float[] wpGeo = LockWallpaper.webViewBackdropGeometry(webView);
         String js = buildManualWebThemeJs(cardFill, subCardFill, cardShadow, subCardShadow, cardBlur,
@@ -4373,7 +4389,15 @@ final class SubSettingsBackgrounds {
             }
             webView.setBackgroundColor(Color.TRANSPARENT);
             try {
-                webView.evaluateJavascript(js, null);
+                if (cur.cardMode() != wallpaperMode) return;
+                if (flatGlassMode) {
+                    BusinessHallAppearance.FlatPanels panels = MANUAL_PANELS.computeIfAbsent(webView,
+                            ignored -> new BusinessHallAppearance.FlatPanels(MANUAL_GEOMETRY));
+                    webView.evaluateJavascript(js, ignored -> panels.measure(webView));
+                } else {
+                    MANUAL_PANELS.remove(webView);
+                    webView.evaluateJavascript(js, null);
+                }
             } catch (RuntimeException ignored) {
             }
         };
@@ -4415,7 +4439,7 @@ final class SubSettingsBackgrounds {
                 + "if(hasWp){var rt=document.documentElement.style;rt.setProperty('--ng-wx',WX+'px');"
                 + "rt.setProperty('--ng-wy',WY+'px');rt.setProperty('--ng-ww',WW+'px');rt.setProperty('--ng-wh',WH+'px');}"
                 + "var bgRule;"
-                + "if(GM){var ls=[],sz=[],rp=[],ps=[],at=[];"
+                + "if(GM&&CF==='transparent'){bgRule='background:transparent!important;';}else if(GM){var ls=[],sz=[],rp=[],ps=[],at=[];"
                 + "if(GU){ls.push(GU);sz.push('16px 16px');rp.push('repeat');ps.push('0 0');at.push('scroll');}"
                 + "ls.push(CF);var gc=CF.indexOf('radial-gradient')!==-1?2:1;"
                 + "for(var gi=0;gi<gc;gi++){sz.push('100% 100%');rp.push('no-repeat');ps.push('0 0');at.push('scroll');}"
@@ -4522,9 +4546,9 @@ final class SubSettingsBackgrounds {
                 + "el.style.setProperty('border-top-color','rgba(255,255,255,0.72)','important');}"
                 + "}}"
                 + "apply();"
-                + "if(!window.__ngObs){var t=0;window.__ngObs=new MutationObserver(function(){"
+                + "if(window.__ngObs)window.__ngObs.disconnect();var t=0;window.__ngObs=new MutationObserver(function(){"
                 + "if(t)return;t=requestAnimationFrame(function(){t=0;apply();});});"
-                + "if(document.body)window.__ngObs.observe(document.body,{childList:true,subtree:true});}"
+                + "if(document.body)window.__ngObs.observe(document.body,{childList:true,subtree:true});"
                 + "})();";
     }
 }
