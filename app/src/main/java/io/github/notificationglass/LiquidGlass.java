@@ -791,11 +791,12 @@ final class LiquidGlass {
         if (bounds == null || bounds.isEmpty() || shape == null || shape.isEmpty() || follow == null) {
             return;
         }
+        int backdropAlpha = Math.round(follow.shadeGlassOpacity(255) * 0.42f);
         if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
             follow.observeView(view);
-            if (follow.pageWallpaperReady()) {
+            if (backdropAlpha > 0 && follow.pageWallpaperReady()) {
                 boolean dim = follow.isWindowDimmed(view);
-                drawFlatGlassBackdrop(canvas, view, bounds, shape, follow.shadeGlassOpacity(255),
+                drawFlatGlassBackdrop(canvas, view, bounds, shape, backdropAlpha,
                         (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
             }
             drawFlatGlassOverlay(canvas, view, bounds, shape, 255, false);
@@ -806,10 +807,10 @@ final class LiquidGlass {
         float corner = radius > 0f ? Math.min(radius, limit) : limit;
         setUniformRadius(CAPSULE_CORNERS, corner);
         boolean dim = follow.isWindowDimmed(view);
-        boolean refracted = drawRefractedBackdrop(canvas, view, bounds, CAPSULE_CORNERS, shape,
-                9f, 20f, 22f, .34f, follow.shadeGlassOpacity(255),
+        boolean refracted = backdropAlpha > 0 && drawRefractedBackdrop(canvas, view, bounds, CAPSULE_CORNERS, shape,
+                9f, 20f, 22f, .34f, backdropAlpha,
                 (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
-        if (!refracted) {
+        if (!refracted && backdropAlpha > 0) {
             int save = canvas.save();
             try {
                 canvas.clipPath(shape);
@@ -818,7 +819,7 @@ final class LiquidGlass {
                 canvas.restoreToCount(save);
             }
         }
-        drawSpecularOverlay(canvas, view, bounds, CAPSULE_CORNERS, shape, true, !refracted, 255, 0x46101826);
+        drawSpecularOverlay(canvas, view, bounds, CAPSULE_CORNERS, shape, true, !refracted && backdropAlpha > 0, 255, 0x46101826);
     }
 
     private static boolean supportsShaders(Canvas canvas) {

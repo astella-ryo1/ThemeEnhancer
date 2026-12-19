@@ -55,6 +55,8 @@
     const simPills = new Set();
     const blueFixed = new Set();
     const changes = new Set();
+    const detailNavs = new Set();
+    const detailNavPseudos = new Set();
     const style = document.createElement("style");
     const staleWp = document.getElementById("__ng_bh_wp");
     if (staleWp) staleWp.remove();
@@ -167,7 +169,25 @@
         : "none";
     const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
     style.textContent = `
-        [data-ng-page] { background:transparent !important; }
+        html[data-ng-page], body[data-ng-page], html body [data-ng-page][data-ng-page] {
+            background:transparent !important;
+            background-color:transparent !important;
+            background-image:none !important;
+            --lightBg:transparent !important;
+            --darkBg:transparent !important;
+        }
+        html body [data-ng-detail-nav][data-ng-detail-nav] {
+            background:transparent !important;
+            background-color:transparent !important;
+            background-image:none !important;
+            box-shadow:none !important;
+            border-bottom-color:transparent !important;
+        }
+        html body [data-ng-detail-nav-pseudo][data-ng-detail-nav-pseudo]::before,
+        html body [data-ng-detail-nav-pseudo][data-ng-detail-nav-pseudo]::after {
+            background-color:transparent !important;
+            background-image:none !important;
+        }
         [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix]) {
             background-color:transparent !important;
             background-image:none !important;
@@ -427,7 +447,8 @@
         }
         // Neutralize any remaining blue-tinted pill/tag/tab/chip background or blue highlight text.
         for (const el of document.querySelectorAll("div,span,button,a,li,label")) {
-            if (nextPills.has(el) || panels.has(el)) continue;
+            if (nextPills.has(el) || panels.has(el)
+                    || el.hasAttribute("data-ng-detail-nav") || el.closest("[data-ng-detail-nav]")) continue;
             const rect = el.getBoundingClientRect();
             if (rect.width < 18 || rect.height < 14 || rect.width > innerWidth * 0.65 || rect.height > 88) continue;
             const css = getComputedStyle(el);
@@ -512,6 +533,75 @@
         }
     }
 
+    function collectDetailNavs(panels) {
+        const nextNavs = new Set();
+        const nextPseudos = new Set();
+        if (detail && background) {
+            const panelList = Array.from(panels);
+            const minPanelTop = panelList.length > 0
+                ? Math.min(...panelList.map(p => p.getBoundingClientRect().top))
+                : Math.min(innerHeight * 0.25, 160);
+            for (const el of document.querySelectorAll("div,section,header,nav,ul,li")) {
+                if (panels.has(el) || el.closest("form,[role=dialog]")) continue;
+                if (panelList.some(p => el.contains(p))) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width < innerWidth * 0.85 || r.height < 24 || r.height > 120
+                        || r.top < -4 || r.bottom > minPanelTop + 12) continue;
+                nextNavs.add(el);
+                for (let anc = el.parentElement; anc && anc !== document.body; anc = anc.parentElement) {
+                    if (panels.has(anc) || panelList.some(p => anc.contains(p))) break;
+                    const ar = anc.getBoundingClientRect();
+                    if (ar.width >= innerWidth * 0.85 && ar.height <= 120 && ar.bottom <= minPanelTop + 12) {
+                        nextNavs.add(anc);
+                    }
+                }
+                for (const child of el.querySelectorAll("div,section,nav,ul,li,a,span,button")) {
+                    const cr = child.getBoundingClientRect();
+                    if (cr.height >= 20 && cr.width >= 36) {
+                        nextNavs.add(child);
+                    }
+                }
+            }
+            for (const node of nextNavs) {
+                for (const pseudo of ["::before", "::after"]) {
+                    const pcs = getComputedStyle(node, pseudo);
+                    if (pcs.content === "none") continue;
+                    const hasBg = pcs.backgroundImage !== "none"
+                            || (pcs.backgroundColor !== "rgba(0, 0, 0, 0)" && pcs.backgroundColor !== "transparent");
+                    if (!hasBg) continue;
+                    const ph = parseFloat(pcs.height);
+                    if (!(ph > 0 && ph <= 10)) {
+                        nextPseudos.add(node);
+                    }
+                }
+            }
+        }
+        detailNavs.forEach(el => {
+            if (!nextNavs.has(el)) {
+                el.removeAttribute("data-ng-detail-nav");
+                el.style.removeProperty("background");
+                el.style.removeProperty("background-color");
+                el.style.removeProperty("background-image");
+            }
+        });
+        detailNavs.clear();
+        nextNavs.forEach(el => {
+            el.setAttribute("data-ng-detail-nav", "");
+            el.style.setProperty("background", "transparent", "important");
+            el.style.setProperty("background-color", "transparent", "important");
+            el.style.setProperty("background-image", "none", "important");
+            detailNavs.add(el);
+        });
+        detailNavPseudos.forEach(el => {
+            if (!nextPseudos.has(el)) el.removeAttribute("data-ng-detail-nav-pseudo");
+        });
+        detailNavPseudos.clear();
+        nextPseudos.forEach(el => {
+            el.setAttribute("data-ng-detail-nav-pseudo", "");
+            detailNavPseudos.add(el);
+        });
+    }
+
     function update() {
         const panels = new Set();
         let recharge = null;
@@ -548,19 +638,41 @@
         const services = servicePanel(panels, recharge);
         if (services) panels.add(services);
         collectExtraCards(panels, recharge);
+        collectDetailNavs(panels);
         styleSimPillsAndBlueTags(panels);
-        window[key].report = [panels.size, services !== null];
-        if (background && panels.size > 0) {
-            changes.add(document.documentElement);
-            changes.add(document.body);
+        const detailPage = Boolean(detail && background);
+        window[key].report = [panels.size, services !== null, detailPage];
+        if (background && (panels.size > 0 || detail)) {
+            const nextChanges = new Set();
+            nextChanges.add(document.documentElement);
+            nextChanges.add(document.body);
             for (const element of panels) {
                 for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
                     if (!panels.has(parent) && parent.getBoundingClientRect().width >= innerWidth * .92) {
-                        changes.add(parent);
+                        nextChanges.add(parent);
                     }
                 }
             }
-            changes.forEach(node => node.setAttribute("data-ng-page", ""));
+            if (detail) {
+                const panelList = Array.from(panels);
+                for (const el of document.querySelectorAll("div,section,main,article,ul")) {
+                    if (panels.has(el) || el.closest("form,[role=dialog]")) continue;
+                    if (panelList.some(p => p.contains(el))) continue;
+                    const r = el.getBoundingClientRect();
+                    if (r.width < innerWidth * .92 || r.height < 40) continue;
+                    const css = getComputedStyle(el);
+                    if (css.position === "fixed" || parseFloat(css.borderTopLeftRadius) > 4) continue;
+                    nextChanges.add(el);
+                }
+            }
+            changes.forEach(node => {
+                if (!nextChanges.has(node)) node.removeAttribute("data-ng-page");
+            });
+            changes.clear();
+            nextChanges.forEach(node => {
+                node.setAttribute("data-ng-page", "");
+                changes.add(node);
+            });
         }
         if (!cards) return;
         const current = new Set();
@@ -674,6 +786,13 @@
             assigned.forEach(clearCard);
             simPills.forEach(el => el.removeAttribute("data-ng-sim-pill"));
             blueFixed.forEach(el => el.removeAttribute("data-ng-blue-fix"));
+            detailNavs.forEach(el => {
+                el.removeAttribute("data-ng-detail-nav");
+                el.style.removeProperty("background");
+                el.style.removeProperty("background-color");
+                el.style.removeProperty("background-image");
+            });
+            detailNavPseudos.forEach(el => el.removeAttribute("data-ng-detail-nav-pseudo"));
             changes.forEach(node => node.removeAttribute("data-ng-page"));
             if (wpLayer) wpLayer.remove();
             style.remove();

@@ -169,10 +169,11 @@ final class BusinessHallAppearance {
                                 try {
                                     JSONArray report = new JSONArray(result);
                                     int count = report.getInt(0);
+                                    boolean detailPage = report.length() > 2 && report.optBoolean(2);
                                     FlatPanels layout = panels.get(web);
                                     if (layout != null) layout.measure(web);
                                     boolean wallpaperReady = useNativeBackground && follow.pageWallpaperReady();
-                                    if (wallpaperReady && count > 0) {
+                                    if (wallpaperReady && (count > 0 || detailPage)) {
                                         if (!backgrounds.containsKey(web)) {
                                             backgrounds.put(web, web.getBackground());
                                             web.setBackgroundColor(Color.TRANSPARENT);
