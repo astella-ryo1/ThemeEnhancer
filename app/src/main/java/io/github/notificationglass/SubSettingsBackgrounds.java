@@ -219,6 +219,7 @@ final class SubSettingsBackgrounds {
     private static final WeakHashMap<ImageView, Drawable> TINTED_ICON_DRAWABLES = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> STYLED_INDICATORS = new WeakHashMap<>();
     private static final WeakHashMap<WebView, Long> MANUAL_WEB_INJECTED = new WeakHashMap<>();
+    private static final WeakHashMap<WebView, int[]> MANUAL_WEB_GEO = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> FEEDBACK_WEB_BACKDROPS = new WeakHashMap<>();
     private static final Set<Class<?>> HOOKED_WEB_CLIENTS = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private static final Paint CHEVRON_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -4372,8 +4373,44 @@ final class SubSettingsBackgrounds {
             subCardBlur = blurPx > 0 ? "blur(" + Math.max(1, blurPx / 2) + "px) saturate(1.25)" : "none";
         }
         String wpUri = glassMode && !flatGlassMode && blurPct > 0
-                ? wallpaper.webViewBlurredWallpaperDataUri(webView, false, blurPct) : "";
+                ? wallpaper.webViewBlurredWallpaperDataUri(webView, wallpaper.isWindowDimmed(webView), blurPct) : "";
         float[] wpGeo = LockWallpaper.webViewBackdropGeometry(webView);
+        View rootView = webView.getRootView();
+        int rootW = rootView != null ? rootView.getWidth() : 0;
+        int rootH = rootView != null ? rootView.getHeight() : 0;
+        int[] snapshot = new int[]{rootW, rootH, Math.round(wpGeo[0]), Math.round(wpGeo[1])};
+        boolean firstGeo;
+        synchronized (MANUAL_WEB_GEO) {
+            firstGeo = MANUAL_WEB_GEO.put(webView, snapshot) == null;
+        }
+        if (firstGeo) {
+            webView.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (!(v instanceof WebView wv) || !wv.isAttachedToWindow()) return;
+                View r = wv.getRootView();
+                int cw = r != null ? r.getWidth() : 0;
+                int ch = r != null ? r.getHeight() : 0;
+                if (cw <= 0 || ch <= 0) return;
+                float[] curGeo = LockWallpaper.webViewBackdropGeometry(wv);
+                int[] curSnap = new int[]{cw, ch, Math.round(curGeo[0]), Math.round(curGeo[1])};
+                boolean changed;
+                synchronized (MANUAL_WEB_GEO) {
+                    int[] prev = MANUAL_WEB_GEO.get(wv);
+                    changed = prev == null || prev[0] != curSnap[0] || prev[1] != curSnap[1]
+                            || prev[2] != curSnap[2] || prev[3] != curSnap[3];
+                    if (changed) {
+                        MANUAL_WEB_GEO.put(wv, curSnap);
+                    }
+                }
+                if (changed) {
+                    wv.post(() -> {
+                        LockWallpaper cur = ensureWallpaper(wv.getContext());
+                        if (wv.isAttachedToWindow() && cur.pageWallpaperReady()) {
+                            applyManualWebViewTheme(wv, cur, true);
+                        }
+                    });
+                }
+            });
+        }
         String js = buildManualWebThemeJs(cardFill, subCardFill, cardShadow, subCardShadow, cardBlur,
                 subCardBlur, grainPct, glassMode, feedback, styleCards, wpUri, wpGeo);
         Runnable inject = () -> {
@@ -4548,6 +4585,9 @@ final class SubSettingsBackgrounds {
                 + "apply();"
                 + "if(window.__ngObs)window.__ngObs.disconnect();var t=0;window.__ngObs=new MutationObserver(function(){"
                 + "if(t)return;t=requestAnimationFrame(function(){t=0;apply();});});"
+                + "if(window.__ngResize)window.removeEventListener('resize',window.__ngResize);"
+                + "window.__ngResize=function(){if(t)return;t=requestAnimationFrame(function(){t=0;apply();});};"
+                + "window.addEventListener('resize',window.__ngResize);"
                 + "if(document.body)window.__ngObs.observe(document.body,{childList:true,subtree:true});"
                 + "})();";
     }

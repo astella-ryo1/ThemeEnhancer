@@ -938,16 +938,16 @@ final class GlassDynamicLight {
         float screenPitch;
         switch (currentRotation) {
             case Surface.ROTATION_90 -> {
-                screenRoll = -pitchRad;
-                screenPitch = rollRad;
+                screenRoll = pitchRad;
+                screenPitch = -rollRad;
             }
             case Surface.ROTATION_180 -> {
                 screenRoll = -rollRad;
                 screenPitch = -pitchRad;
             }
             case Surface.ROTATION_270 -> {
-                screenRoll = pitchRad;
-                screenPitch = -rollRad;
+                screenRoll = -pitchRad;
+                screenPitch = rollRad;
             }
             default -> {
                 screenRoll = rollRad;

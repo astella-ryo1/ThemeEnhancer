@@ -71,7 +71,7 @@ final class LiquidGlass {
                 float2 centeredCoord = (coord + offset) - halfSize;
                 float radius = radiusAt(centeredCoord, cornerRadii);
                 float sd = sdRoundedRect(centeredCoord, halfSize, radius);
-                if (-sd >= refractionHeight) {
+                if (refractionHeight <= 0.001 || -sd >= refractionHeight) {
                     return content.eval(coord);
                 }
                 sd = min(sd, 0.0);
@@ -441,10 +441,18 @@ final class LiquidGlass {
             state.blurPx = geometry.blurPx();
             state.backdropEffect = state.blurPx > .5f
                     ? RenderEffect.createBlurEffect(state.blurPx, state.blurPx, state.vibrancy, Shader.TileMode.CLAMP)
-                    : state.vibrancy;
+                    : null;
         }
-        RenderEffect optical = RenderEffect.createRuntimeShaderEffect(lens, "content");
-        state.node.setRenderEffect(RenderEffect.createChainEffect(optical, state.backdropEffect));
+        RenderEffect optical = (geometry.heightPx() > 0.001f && geometry.amountPx() > 0.001f)
+                ? RenderEffect.createRuntimeShaderEffect(lens, "content")
+                : null;
+        RenderEffect finalEffect;
+        if (optical != null && state.backdropEffect != null) {
+            finalEffect = RenderEffect.createChainEffect(optical, state.backdropEffect);
+        } else {
+            finalEffect = optical != null ? optical : state.backdropEffect;
+        }
+        state.node.setRenderEffect(finalEffect);
         state.lensGeometry = geometry;
     }
 
@@ -593,11 +601,27 @@ final class LiquidGlass {
     static boolean drawFlatGlassBackdrop(Canvas canvas, View host, Rect bounds, Path shape,
             int alpha, BackdropSource source) {
         if (host == null || bounds == null || bounds.isEmpty() || shape == null || shape.isEmpty()
-                || alpha <= 0 || source == null || !supportsShaders(canvas)) {
+                || alpha <= 0 || source == null) {
             return false;
         }
         int blurPct = MaterialParams.current().glassBlur();
         if (blurPct <= 0) {
+            int save = alpha < 255
+                    ? canvas.saveLayerAlpha(bounds.left, bounds.top, bounds.right, bounds.bottom, alpha)
+                    : canvas.save();
+            boolean drawn = false;
+            try {
+                canvas.clipPath(shape);
+                drawn = source.draw(canvas, bounds);
+            } finally {
+                canvas.restoreToCount(save);
+            }
+            if (drawn) {
+                trackPosition(host);
+            }
+            return drawn;
+        }
+        if (!supportsShaders(canvas)) {
             return false;
         }
         NodeState state = STATES.computeIfAbsent(host, ignored -> new NodeState());
@@ -747,7 +771,7 @@ final class LiquidGlass {
         }
         if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
             follow.observeView(view);
-            if (MaterialParams.current().glassBlur() > 0 && follow.pageWallpaperReady()) {
+            if (follow.pageWallpaperReady()) {
                 boolean dim = follow.isWindowDimmed(view);
                 drawFlatGlassBackdrop(canvas, view, bounds, shape, follow.shadeGlassOpacity(255),
                         (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));

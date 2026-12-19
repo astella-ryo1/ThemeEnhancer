@@ -556,7 +556,7 @@ final class CardAppearance {
                 float r = view.getHeight() * 0.5f;
                 chipPath.addRoundRect(0f, 0f, view.getWidth(), view.getHeight(), r, r, Path.Direction.CW);
                 follow.observeView(view);
-                if (MaterialParams.current().glassBlur() > 0 && follow.pageWallpaperReady()) {
+                if (follow.pageWallpaperReady()) {
                     boolean dim = follow.isWindowDimmed(view);
                     LiquidGlass.drawFlatGlassBackdrop(canvas, view, chipBounds, chipPath,
                             follow.shadeGlassOpacity(255),
@@ -684,7 +684,7 @@ final class CardAppearance {
                 effectivePath = SURFACE_PATH;
             }
             follow.observeView(view);
-            if (MaterialParams.current().glassBlur() > 0 && follow.pageWallpaperReady()) {
+            if (follow.pageWallpaperReady()) {
                 boolean dim = follow.isWindowDimmed(view);
                 LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, effectivePath,
                         follow.shadeGlassOpacity(255),
@@ -1273,12 +1273,10 @@ final class CardAppearance {
                 return;
             }
             if (follow.cardMode() == SurfaceOptions.FLAT_GLASS && follow.pageWallpaperReady()) {
-                if (MaterialParams.current().glassBlur() > 0) {
-                    boolean dim = follow.isWindowDimmed(view);
-                    LiquidGlass.drawFlatGlassBackdrop(canvas, view, BOUNDS, shape,
-                            follow.shadeGlassOpacity(255),
-                            (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
-                }
+                boolean dim = follow.isWindowDimmed(view);
+                LiquidGlass.drawFlatGlassBackdrop(canvas, view, BOUNDS, shape,
+                        follow.shadeGlassOpacity(255),
+                        (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
                 LiquidGlass.drawFlatGlassOverlay(canvas, view, BOUNDS, shape, 255, view.isPressed());
                 return;
             }

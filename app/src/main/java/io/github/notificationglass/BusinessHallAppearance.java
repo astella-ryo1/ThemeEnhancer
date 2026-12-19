@@ -92,19 +92,26 @@ final class BusinessHallAppearance {
                         } else {
                             panels.remove(web);
                         }
+                        boolean dim = follow.isWindowDimmed(web);
                         String wpUri = useNativeBackground && cards == SurfaceOptions.GLASS && glassBlur > 0
-                                ? follow.webViewBlurredWallpaperDataUri(web, false, glassBlur) : "";
+                                ? follow.webViewBlurredWallpaperDataUri(web, dim, glassBlur) : "";
                         float[] geo = useNativeBackground
                                 ? LockWallpaper.webViewBackdropGeometry(web)
                                 : new float[]{0f, 0f, 0f, 0f};
                         int wpHash = wpUri.hashCode();
+                        int wpOffXInt = Math.round(geo[0]);
                         int wpOffYInt = Math.round(geo[1]);
+                        int wpWInt = Math.round(geo[2]);
+                        int wpHInt = Math.round(geo[3]);
                         if (before != null && page.equals(before.page()) && cards == before.cards()
                                 && background == before.background() && accent == before.accent()
                                 && glassBlur == before.glassBlur() && glassSpecular == before.glassSpecular()
                                 && glassTint == before.glassTint() && glassGrain == before.glassGrain()
                                 && transparency == before.transparency()
-                                && wpHash == before.wpHash()) {
+                                && wpHash == before.wpHash()
+                                && wpOffXInt == before.wpOffX()
+                                && wpWInt == before.wpW()
+                                && wpHInt == before.wpH()) {
                             Integer prevY = lastOffYs.get(web);
                             if (prevY == null || prevY != wpOffYInt) {
                                 lastOffYs.put(web, wpOffYInt);
@@ -137,18 +144,18 @@ final class BusinessHallAppearance {
 
                         if (useNativeBackground && host.getId() != DETAIL_WEB_CONTAINER) {
                             Drawable original = host.getBackground();
-                            Drawable wrapped = follow.wrap(original, false, () -> false);
+                            Drawable wrapped = follow.wrap(original, false, () -> ThemeBackgrounds.systemNight(host.getResources()));
                             if (original != wrapped) host.setBackground(wrapped);
                         }
                         State request = new State(page, cards, background, accent, glassBlur, glassSpecular,
-                                glassTint, glassGrain, transparency, wpHash, wpOffYInt, now);
+                                glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt, now);
                         states.put(web, request);
                         int pageBackground = useNativeBackground ? background : SurfaceOptions.DEFAULT;
                         String command = script + "(" + cards + "," + pageBackground + "," + accent + ","
                                 + glassBlur + "," + glassSpecular + "," + glassTint + "," + glassGrain + ","
                                 + transparency + "," + org.json.JSONObject.quote(wpUri) + ","
-                                + Math.round(geo[0]) + "," + wpOffYInt + ","
-                                + Math.round(geo[2]) + "," + Math.round(geo[3]) + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER) + ")";
+                                + wpOffXInt + "," + wpOffYInt + ","
+                                + wpWInt + "," + wpHInt + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER) + ")";
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                     || !page.equals(web.getUrl()) || pageHost(web) != host) return;
@@ -403,7 +410,7 @@ final class BusinessHallAppearance {
         } else if (!cover.bounds.isEmpty()) {
             return true;
         }
-        return wallpaper.drawInWindow(canvas, bar, false);
+        return wallpaper.drawInWindow(canvas, bar, wallpaper.isWindowDimmed(bar));
     }
 
     private static View pageHost(View child) {
@@ -425,7 +432,7 @@ final class BusinessHallAppearance {
 
     private record State(String page, int cards, int background, int accent,
             int glassBlur, int glassSpecular, int glassTint, int glassGrain, int transparency,
-            int wpHash, int wpOffY, long at) {}
+            int wpHash, int wpOffX, int wpOffY, int wpW, int wpH, long at) {}
 
     private static final class HeaderBackdrop extends View implements ViewTreeObserver.OnPreDrawListener {
         private final View host;

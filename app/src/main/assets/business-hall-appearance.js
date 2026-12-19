@@ -166,7 +166,7 @@
     const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
     style.textContent = `
         [data-ng-page] { background:transparent !important; }
-        [data-ng-group][data-ng-card="native-flat"] * {
+        [data-ng-group][data-ng-card] * {
             background-color:transparent !important;
             color:rgba(255,255,255,.96) !important;
         }
@@ -457,7 +457,7 @@
                 }
             }
         }
-        if (detail && cards === 3 && background) {
+        if (detail && (cards || background)) {
             collectDetailGroups(panels);
             for (const el of document.querySelectorAll("div,section,article,ul,ol,li")) {
                 const rect = el.getBoundingClientRect();

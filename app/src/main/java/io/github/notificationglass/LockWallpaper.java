@@ -887,7 +887,7 @@ final class LockWallpaper {
     }
 
     synchronized void drawHallHeader(Canvas canvas, Rect bounds, View view, Drawable pageBackground) {
-        boolean dim = pageBackground instanceof FollowingDrawable backdrop && backdrop.dim.getAsBoolean();
+        boolean dim = pageBackground instanceof FollowingDrawable backdrop ? backdrop.dim.getAsBoolean() : isWindowDimmed(view);
         if (draw(canvas, bounds, view, false, dim, 255, false, null, 0f)) {
             return;
         }
