@@ -832,8 +832,9 @@ final class NativePageBackgrounds {
                 panelShape.addRoundRect(panelArea, panelRadii, Path.Direction.CW);
 
                 boolean glass = SurfaceOptions.isGlass(follow.cardMode());
+                boolean night = ThemeBackgrounds.systemNight(view.getResources());
                 int color = follow.surfaceColor();
-                float strength = glass ? .52f : .38f;
+                float strength = night ? (glass ? .42f : .30f) : (glass ? .52f : .38f);
                 panelPaint.setStyle(Paint.Style.FILL);
                 panelPaint.setColor(Color.rgb(Math.round(Color.red(color) * strength),
                         Math.round(Color.green(color) * strength), Math.round(Color.blue(color) * strength)));

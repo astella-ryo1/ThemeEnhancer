@@ -751,8 +751,7 @@ final class PhoneSettingsBackgrounds {
     }
 
     private static boolean isNight(android.content.res.Resources resources) {
-        return (resources.getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return ThemeBackgrounds.systemNight(resources);
     }
 
     private static View coordinator(View view) {

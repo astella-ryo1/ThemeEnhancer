@@ -246,6 +246,8 @@ final class LiquidGlass {
         int lastRelX = Integer.MIN_VALUE;
         int lastRelY = Integer.MIN_VALUE;
         boolean trackingAttached;
+        boolean recordingLens;
+        boolean recordingFlat;
         ViewTreeObserver.OnPreDrawListener preDrawListener;
         View.OnAttachStateChangeListener attachListener;
     }
@@ -293,8 +295,8 @@ final class LiquidGlass {
         float amountPx = Math.min(effectiveAmountDp * density, shortSide * .42f);
         int pad = (int) Math.ceil(amountPx * (1f + effectiveDispersion) + blurPx + 2f);
         float limit = shortSide * .5f;
-        float tiltX = amountPx > 0.001f ? state.lightSample.tiltOffsetX : 0f;
-        float tiltY = amountPx > 0.001f ? state.lightSample.tiltOffsetY : 0f;
+        float tiltX = amountPx > 0.001f ? Math.round(state.lightSample.tiltOffsetX * 200f) / 200f : 0f;
+        float tiltY = amountPx > 0.001f ? Math.round(state.lightSample.tiltOffsetY * 200f) / 200f : 0f;
         LensGeometry geometry = new LensGeometry(w, h, pad,
                 Math.min(corners[0], limit), Math.min(corners[1], limit),
                 Math.min(corners[2], limit), Math.min(corners[3], limit),
@@ -314,15 +316,25 @@ final class LiquidGlass {
             state.lensUnavailable = true;
             return false;
         }
+        if (state.recordingLens) {
+            return false;
+        }
         state.paddedBounds.set(bounds);
         state.paddedBounds.inset(-pad, -pad);
-        Canvas recording = state.node.beginRecording(w + 2 * pad, h + 2 * pad);
-        boolean drawn;
+        state.recordingLens = true;
+        Canvas recording = null;
+        boolean drawn = false;
         try {
+            recording = state.node.beginRecording(w + 2 * pad, h + 2 * pad);
             recording.translate(-state.paddedBounds.left, -state.paddedBounds.top);
             drawn = backdropDrawer.draw(recording, state.paddedBounds);
+        } catch (IllegalStateException error) {
+            return false;
         } finally {
-            state.node.endRecording();
+            if (recording != null) {
+                state.node.endRecording();
+            }
+            state.recordingLens = false;
         }
         if (!drawn) {
             return false;
@@ -652,15 +664,25 @@ final class LiquidGlass {
             state.flatUnavailable = true;
             return false;
         }
+        if (state.recordingFlat) {
+            return false;
+        }
         state.paddedBounds.set(bounds);
         state.paddedBounds.inset(-pad, -pad);
-        Canvas recording = state.flatNode.beginRecording(w + 2 * pad, h + 2 * pad);
-        boolean drawn;
+        state.recordingFlat = true;
+        Canvas recording = null;
+        boolean drawn = false;
         try {
+            recording = state.flatNode.beginRecording(w + 2 * pad, h + 2 * pad);
             recording.translate(-state.paddedBounds.left, -state.paddedBounds.top);
             drawn = source.draw(recording, state.paddedBounds);
+        } catch (IllegalStateException error) {
+            return false;
         } finally {
-            state.flatNode.endRecording();
+            if (recording != null) {
+                state.flatNode.endRecording();
+            }
+            state.recordingFlat = false;
         }
         if (!drawn) {
             return false;

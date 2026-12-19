@@ -3791,7 +3791,7 @@ public final class ControlActivity extends Activity {
                 cardPath.rewind();
                 cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
                 int sampleBase = appearance != null && appearance.colorEnabled()
-                        ? appearance.color() : RenderOptions.DEFAULT_COLOR;
+                        ? resolveThemeColor() : RenderOptions.DEFAULT_COLOR;
                 int solidColor = mp.applySolidArgb(sampleBase, 255);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
@@ -3829,7 +3829,7 @@ public final class ControlActivity extends Activity {
                 cardPath.rewind();
                 cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
                 int sampleBase = appearance != null && appearance.colorEnabled()
-                        ? appearance.color() : RenderOptions.DEFAULT_COLOR;
+                        ? resolveThemeColor() : RenderOptions.DEFAULT_COLOR;
                 float[] hsl = new float[3];
                 Color.colorToHSV(0xff000000 | (sampleBase & 0x00ffffff), hsl);
                 int c0 = Color.HSVToColor(new float[]{
@@ -4484,11 +4484,16 @@ public final class ControlActivity extends Activity {
                 ? RenderEffect.createBlurEffect(layerRadius, layerRadius, Shader.TileMode.CLAMP) : null;
 
         boolean colorMode = surfaces != null && surfaces.background() == SurfaceOptions.COLOR;
+        boolean defaultMode = surfaces != null && surfaces.background() == SurfaceOptions.DEFAULT;
         if (colorMode) {
             int base = resolveThemeColor();
             int solid = LockWallpaper.resolvePageColor(base, ui.dark);
             applyColorPreview(generalPreviewLayer, solid, filter);
             applyColorPreview(shadePreviewLayer, solid, filter);
+        } else if (defaultMode) {
+            int solid = ui.dark ? 0xff16181f : 0xfff3f5f8;
+            applyColorPreview(generalPreviewLayer, solid, null);
+            applyColorPreview(shadePreviewLayer, solid, null);
         } else {
             Bitmap wallpaper = loadPreviewWallpaper();
             applyBitmapPreview(generalPreviewLayer, wallpaper, filter, layerEffect);

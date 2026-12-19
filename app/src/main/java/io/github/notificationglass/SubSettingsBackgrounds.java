@@ -45,6 +45,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
@@ -218,7 +219,8 @@ final class SubSettingsBackgrounds {
     private static final ConcurrentHashMap<Class<?>, List<Field>> PAINT_FIELDS = new ConcurrentHashMap<>();
     private static final WeakHashMap<ImageView, Drawable> TINTED_ICON_DRAWABLES = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> STYLED_INDICATORS = new WeakHashMap<>();
-    private static final WeakHashMap<WebView, Long> MANUAL_WEB_INJECTED = new WeakHashMap<>();
+    private record ManualWebState(String url, int cardMode, boolean night, long at) {}
+    private static final WeakHashMap<WebView, ManualWebState> MANUAL_WEB_INJECTED = new WeakHashMap<>();
     private static final WeakHashMap<WebView, int[]> MANUAL_WEB_GEO = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> FEEDBACK_WEB_BACKDROPS = new WeakHashMap<>();
     private static final Set<Class<?>> HOOKED_WEB_CLIENTS = Collections.newSetFromMap(new ConcurrentHashMap<>());
@@ -2983,14 +2985,18 @@ final class SubSettingsBackgrounds {
         if (current == null) {
             Context app = context.getApplicationContext();
             current = new LockWallpaper(app != null ? app : context, false);
+            current.onAccentChanged(() -> {
+                synchronized (MANUAL_WEB_INJECTED) {
+                    MANUAL_WEB_INJECTED.clear();
+                }
+            });
             lockWallpaper = current;
         }
         return current;
     }
 
     private static boolean isNight(Resources resources) {
-        return (resources.getConfiguration().uiMode
-                & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        return ThemeBackgrounds.systemNight(resources);
     }
 
     private static boolean isActivityContext(Context context) {
@@ -4206,7 +4212,7 @@ final class SubSettingsBackgrounds {
                                 return;
                             }
                             panels.draw((Canvas) param.args[0], web, follow);
-                            panels.measure(web);
+                            panels.measureIfDue(web, 450L);
                         }
                     });
             XC_MethodHook scheduleTheme = new XC_MethodHook() {
@@ -4301,16 +4307,20 @@ final class SubSettingsBackgrounds {
         }
         webView.setBackgroundColor(Color.TRANSPARENT);
         long now = android.os.SystemClock.uptimeMillis();
+        String curUrl = webView.getUrl();
+        int wallpaperMode = wallpaper.cardMode();
+        boolean curNight = isNight(webView.getResources());
         synchronized (MANUAL_WEB_INJECTED) {
-            Long last = MANUAL_WEB_INJECTED.get(webView);
-            if (!force && last != null && now - last < 800L) {
+            ManualWebState prev = MANUAL_WEB_INJECTED.get(webView);
+            if (!force && prev != null && Objects.equals(prev.url(), curUrl)
+                    && prev.cardMode() == wallpaperMode && prev.night() == curNight
+                    && now - prev.at() < 800L) {
                 return;
             }
-            MANUAL_WEB_INJECTED.put(webView, now);
+            MANUAL_WEB_INJECTED.put(webView, new ManualWebState(curUrl, wallpaperMode, curNight, now));
         }
-        boolean styleCards = wallpaper.cardMode() != SurfaceOptions.DEFAULT;
-        boolean glassMode = wallpaper.cardMode() != SurfaceOptions.COLOR;
-        int wallpaperMode = wallpaper.cardMode();
+        boolean styleCards = wallpaperMode != SurfaceOptions.DEFAULT;
+        boolean glassMode = wallpaperMode != SurfaceOptions.COLOR;
         boolean flatGlassMode = wallpaperMode == SurfaceOptions.FLAT_GLASS;
         MaterialParams mp = MaterialParams.current();
         int blurPct = mp.glassBlur();
@@ -4327,7 +4337,7 @@ final class SubSettingsBackgrounds {
         String cardBlur = "";
         String subCardBlur = "";
         if (!glassMode) {
-            int c = wallpaper.surfaceColor();
+            int c = LockWallpaper.resolvePageColor(wallpaper.surfaceColor(), curNight);
             int r = Color.red(c);
             int g = Color.green(c);
             int b = Color.blue(c);
@@ -4411,8 +4421,15 @@ final class SubSettingsBackgrounds {
                 }
             });
         }
+        int accentColor = wallpaper.surfaceColor();
+        int ar = Color.red(accentColor);
+        int ag = Color.green(accentColor);
+        int ab = Color.blue(accentColor);
+        String badgeBg = "rgba(" + ar + "," + ag + "," + ab + ",0.42)";
+        String badgeBorder = "rgba(" + Math.min(255, ar + 90) + "," + Math.min(255, ag + 90) + ","
+                + Math.min(255, ab + 90) + ",0.45)";
         String js = buildManualWebThemeJs(cardFill, subCardFill, cardShadow, subCardShadow, cardBlur,
-                subCardBlur, grainPct, glassMode, feedback, styleCards, wpUri, wpGeo);
+                subCardBlur, grainPct, glassMode, feedback, styleCards, wpUri, wpGeo, badgeBg, badgeBorder);
         Runnable inject = () -> {
             if (!webView.isAttachedToWindow()) {
                 return;
@@ -4448,7 +4465,7 @@ final class SubSettingsBackgrounds {
     private static String buildManualWebThemeJs(String cardFill, String subCardFill,
             String cardShadow, String subCardShadow, String cardBlur, String subCardBlur,
             int grainPct, boolean glassMode, boolean feedback, boolean styleCards,
-            String wpUri, float[] wpGeo) {
+            String wpUri, float[] wpGeo, String badgeBg, String badgeBorder) {
         String wpQuoted = org.json.JSONObject.quote(wpUri != null ? wpUri : "");
         int wpOffX = wpGeo != null && wpGeo.length >= 4 ? Math.round(wpGeo[0]) : 0;
         int wpOffY = wpGeo != null && wpGeo.length >= 4 ? Math.round(wpGeo[1]) : 0;
@@ -4457,6 +4474,7 @@ final class SubSettingsBackgrounds {
         return "(function(){"
                 + "var CF='" + cardFill + "',SF='" + subCardFill + "',CS='" + cardShadow
                 + "',SS='" + subCardShadow + "',CB='" + cardBlur + "',SB='" + subCardBlur
+                + "',BB='" + badgeBg + "',BBD='" + badgeBorder
                 + "',GP=" + grainPct + ",GM=" + glassMode + ",feedback=" + feedback
                 + ",SC=" + styleCards + ",WP=" + wpQuoted + ",WX=" + wpOffX + ",WY=" + wpOffY
                 + ",WW=" + wpW + ",WH=" + wpH + ";"
@@ -4494,9 +4512,10 @@ final class SubSettingsBackgrounds {
                 + "var subBlurRule=SB?('-webkit-backdrop-filter:'+SB+'!important;backdrop-filter:'+SB+'!important;'):'';"
                 + "var bdRule=GM?'border:none!important;':'border:1px solid rgba(255,255,255,0.22)!important;';"
                 + "var subBdRule=GM?'border:none!important;':'border:1px solid rgba(255,255,255,0.14)!important;';"
-                + "st.textContent='html,body,#app{background:transparent!important;background-image:none!important;}'"
+                + "if(!SC){st.textContent='html,body,#app{background:transparent!important;background-image:none!important;}';}"
+                + "else{st.textContent='html,body,#app{background:transparent!important;background-image:none!important;}'"
                 + "+'[data-ng-card=\"1\"]{'+bgRule+blurRule+bdRule+'box-shadow:'+CS+'!important;}'"
-                + "+'[data-ng-card=\"sub\"]{'+subRule+subBlurRule+subBdRule+'box-shadow:'+SS+'!important;}';"
+                + "+'[data-ng-card=\"sub\"]{'+subRule+subBlurRule+subBdRule+'box-shadow:'+SS+'!important;}';}"
                 + "}"
                 + "function pRgb(s){if(!s)return null;var m=s.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)(?:,\\s*([\\d.]+))?\\)/);"
                 + "if(!m)return null;return[+m[1],+m[2],+m[3],m[4]===undefined?1:+m[4]];}"
@@ -4513,6 +4532,7 @@ final class SubSettingsBackgrounds {
                 + "return false;}"
                 + "function apply(){"
                 + "syncThemeCss();"
+                + "if(!SC){var oldCards=document.querySelectorAll('[data-ng-card]');for(var k=0;k<oldCards.length;k++)oldCards[k].removeAttribute('data-ng-card');}"
                 + "var vw=window.innerWidth||360;"
                 + "var nodes=document.querySelectorAll('body *');"
                 + "for(var i=0;i<nodes.length;i++){var el=nodes[i];var tag=el.tagName;"
@@ -4546,8 +4566,8 @@ final class SubSettingsBackgrounds {
                 + "else if(SC&&!feedback&&!hasUrlBg&&rect.height<=32&&rect.width<=140&&isDeepBlue(fg)"
                 + "&&((rad>=6&&el.textContent.trim())||el.textContent.trim()==='本机设备'||el.closest('[data-ng-blue-badge]'))){"
                 + "if(!el.closest('[data-ng-blue-badge]')){"
-                + "el.style.setProperty('background','rgba(37,99,235,0.42)','important');"
-                + "el.style.setProperty('border','1px solid rgba(147,197,253,0.45)','important');"
+                + "el.style.setProperty('background',BB,'important');"
+                + "el.style.setProperty('border','1px solid '+BBD,'important');"
                 + "el.style.setProperty('border-radius','999px','important');"
                 + "el.setAttribute('data-ng-blue-badge','1');}"
                 + "el.style.setProperty('color','#E0F2FE','important');}"
@@ -4555,7 +4575,7 @@ final class SubSettingsBackgrounds {
                 + "if(rad<6&&rect.width>=vw*0.90&&!isFixed){"
                 + "el.style.setProperty('background','transparent','important');"
                 + "el.style.setProperty('background-image','none','important');}"
-                + "else if(!SC){el.setAttribute('data-ng-native-card','1');}"
+                + "else if(!SC){el.removeAttribute('data-ng-card');el.setAttribute('data-ng-native-card','1');}"
                 + "else if(isFixed){el.style.setProperty('background','rgba(34,38,52,0.78)','important');"
                 + "el.style.setProperty('border','1px solid rgba(255,255,255,0.28)','important');"
                 + "el.style.setProperty('box-shadow','none','important');el.setAttribute('data-ng-card','fixed');}"
@@ -4572,7 +4592,7 @@ final class SubSettingsBackgrounds {
                 + "var lum=(0.299*fg[0]+0.587*fg[1]+0.114*fg[2])/255;"
                 + "el.style.setProperty('color',lum<0.32?'rgba(255,255,255,0.96)':'rgba(255,255,255,0.72)','important');"
                 + "}"
-                + "if(!inNativeCard&&tag==='SVG'&&rect.width<=28&&rect.height<=28){"
+                + "if(!inNativeCard&&(tag==='svg'||tag==='SVG')&&rect.width<=28&&rect.height<=28){"
                 + "var paths=el.querySelectorAll('path,polyline,line,circle');"
                 + "for(var j=0;j<paths.length;j++){var p=paths[j],pcs=getComputedStyle(p);"
                 + "if(isDarkGray(pRgb(pcs.fill)))p.style.setProperty('fill','rgba(255,255,255,0.78)','important');"

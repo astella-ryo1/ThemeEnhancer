@@ -66,8 +66,10 @@
         document.documentElement.style.setProperty("--ng-wh", wpH + "px");
     }
     const rgb = [(accent >>> 16) & 255, (accent >>> 8) & 255, accent & 255];
-    const outer = rgb.join(",");
-    const inner = rgb.map(value => Math.round(value * .79)).join(",");
+    const rgbLum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+    const colorScale = rgbLum > 0.58 ? 0.68 : 1.0;
+    const outer = rgb.map(value => Math.round(value * colorScale)).join(",");
+    const inner = rgb.map(value => Math.round(value * colorScale * .79)).join(",");
     const pillActive = rgb.map(value => Math.min(255, Math.round(value * 1.12 + 24))).join(",");
     const blurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(10 * blurPct / 100)));
     const specScale = Math.max(0, Math.min(2.0, specPct / 100));

@@ -43,7 +43,7 @@ final class GlassDynamicLight {
     private static final float INVALIDATE_EPS = 0.0025f;
     private static final long DIURNAL_CACHE_MS = 10_000L;
     private static final long STALE_DRAW_MS = 1_500L;
-    private static final long VISIBILITY_SWEEP_MS = 250L;
+    private static final long VISIBILITY_SWEEP_MS = 750L;
     private static final long PANEL_COLLAPSE_RECHECK_MS = 400L;
     private static final double TWILIGHT_HALF_HOURS = 25.0 / 60.0;
 
@@ -678,9 +678,14 @@ final class GlassDynamicLight {
     private static void reconcileOnMain() {
         long now = SystemClock.uptimeMillis();
         List<View> active = collectActiveViews(now);
-        boolean interactive = isInteractive();
-        if (!receiverRegistered && powerManager != null) {
-            screenOff = !interactive;
+        boolean interactive;
+        if (receiverRegistered) {
+            interactive = !screenOff;
+        } else {
+            interactive = isInteractive();
+            if (powerManager != null) {
+                screenOff = !interactive;
+            }
         }
         boolean shouldRun = gyroEnabled
                 && !paused
@@ -706,7 +711,7 @@ final class GlassDynamicLight {
         }
 
         registerScreenReceiver();
-        if (!sensorRegistered) {
+        if (!sensorRegistered && !sensorUnavailable) {
             startSensor();
         }
     }

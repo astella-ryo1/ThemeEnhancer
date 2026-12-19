@@ -71,6 +71,7 @@ final class ThemeBackgrounds {
     private volatile boolean tileLiquidGlass;
     private volatile boolean sliderLiquidEffect;
     private final Shader[] sliderGradients = new Shader[2];
+    private int sliderParamsKey = Integer.MIN_VALUE;
     private final Bitmap[] inactiveSliders = new Bitmap[2];
     private final Bitmap[] dimmedSliders = new Bitmap[2];
     private final Bitmap[] ongoingGradients = new Bitmap[2];
@@ -693,11 +694,20 @@ final class ThemeBackgrounds {
     }
 
     synchronized Shader sliderTrackGradient(boolean night) {
+        MaterialParams mp = MaterialParams.current();
+        int key = 31 * (31 * accentColor + mp.gradientContrast()) + mp.gradientSaturation();
+        if (key != sliderParamsKey) {
+            sliderParamsKey = key;
+            sliderGradients[0] = null;
+            sliderGradients[1] = null;
+        }
         int preset = night ? 1 : 0;
         Shader gradient = sliderGradients[preset];
         if (gradient == null) {
             long colors = sliderColors(night, accentColor);
-            gradient = new LinearGradient(0, 0, 0, 1, (int) (colors >>> 32), (int) colors, Shader.TileMode.CLAMP);
+            int top = 0xff000000 | mp.adjustGradientRgb((int) (colors >>> 32));
+            int bottom = 0xff000000 | mp.adjustGradientRgb((int) colors);
+            gradient = new LinearGradient(0, 0, 0, 1, top, bottom, Shader.TileMode.CLAMP);
             sliderGradients[preset] = gradient;
         }
         return gradient;

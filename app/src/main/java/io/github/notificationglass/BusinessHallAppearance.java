@@ -222,10 +222,20 @@ final class BusinessHallAppearance {
         private boolean pending;
         private String last;
         private int width;
+        private long lastMeasuredAt;
+
+        void measureIfDue(WebView web, long intervalMs) {
+            long now = SystemClock.uptimeMillis();
+            if (pending || (!cards.isEmpty() && width == web.getWidth() && now - lastMeasuredAt < intervalMs)) {
+                return;
+            }
+            measure(web);
+        }
 
         void measure(WebView web) {
             if (pending) return;
             pending = true;
+            lastMeasuredAt = SystemClock.uptimeMillis();
             web.post(() -> {
                 if (!web.isAttachedToWindow() || !web.isShown()) {
                     pending = false;
