@@ -61,16 +61,25 @@ public final class IconMatteTest {
         }
         int[] stops = IconMatte.themePalette();
         int[] mono = {0x00123456, -1, -1, -1, -1, 0x80ffffff, 0};
-        IconMatte.applyThemeGradient(mono, 1, 7, stops);
+        IconMatte.applyThemeGradient(mono, 1, 7, stops, false);
         check(mono[0] == 0x00123456 && mono[6] == 0, "transparent padding");
         check(mono[1] == stops[0] && mono[3] == stops[1], "gradient follows visible bounds");
         check(mono[2] != mono[1] && mono[2] != mono[3], "single-color gradient");
         check((mono[5] >>> 24) == 128, "alpha preserved");
         int[] layers = {0xff000000, 0xff888888, -1, 0xff000000, 0xff888888, -1};
-        IconMatte.applyThemeGradient(layers, 3, 2, stops);
+        IconMatte.applyThemeGradient(layers, 3, 2, stops, false);
         check(layers[3] == stops[1] && layers[5] == stops[3], "body and detail");
         check((layers[3] & 255) > (layers[4] & 255) && (layers[4] & 255) > (layers[5] & 255),
                 "midtones retained");
         System.out.println("theme gradient: 6 cases passed");
+        int[] glass = {0, -1, -1, -1, 0x80ffffff, -1, -1, -1, 0};
+        IconMatte.applyThemeGradient(glass, 3, 3, stops, true);
+        check(glass[0] == 0 && glass[8] == 0 && glass[4] >>> 24 == 128, "glass alpha");
+        check((glass[3] & 255) > (glass[5] & 255), "glass reflection");
+        check(glass[7] != stops[1], "glass lower shading");
+        int[] detail = {0xff000000, -1};
+        IconMatte.applyThemeGradient(detail, 2, 1, stops, true);
+        check(detail[0] != detail[1], "glass detail");
+        System.out.println("glass: 4 cases passed");
     }
 }

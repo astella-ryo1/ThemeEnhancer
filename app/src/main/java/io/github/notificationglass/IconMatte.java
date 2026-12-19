@@ -346,13 +346,15 @@ final class IconMatte {
         return new int[]{0xfffdddff, 0xfff7f9fc, 0xfffbcaff, 0xffad80da};
     }
 
-    static void applyThemeGradient(int[] px, int w, int h, int[] palette) {
-        int top = h, bottom = -1, count = 0;
+    static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass) {
+        int top = h, bottom = -1, left = w, right = -1, count = 0;
         int[] hist = new int[256];
         for (int i = 0; i < px.length; i++) {
             if ((px[i] >>> 24) < 128) continue;
             top = Math.min(top, i / w);
             bottom = i / w;
+            left = Math.min(left, i % w);
+            right = Math.max(right, i % w);
             hist[luma(px[i])]++;
             count++;
         }
@@ -362,6 +364,7 @@ final class IconMatte {
         for (int n = 0; lo < 255 && (n += hist[lo]) <= trim; lo++) {}
         for (int n = 0; hi > 0 && (n += hist[hi]) <= trim; hi--) {}
         float strength = Math.min(1f, Math.max(0f, (hi - lo - 18) / 105f));
+        float invWidth = 1f / Math.max(1, right - left);
         for (int y = 0; y < h; y++) {
             float pos = Math.max(0f, Math.min(1f, (y - top) / (float) Math.max(1, bottom - top)));
             int base = blend(palette[0], palette[1], Math.min(1f, pos * 2.1f));
@@ -370,7 +373,18 @@ final class IconMatte {
                 int p = px[i];
                 if ((p >>> 24) == 0) continue;
                 float tone = Math.max(0f, Math.min(1f, (luma(p) - lo) / (float) Math.max(1, hi - lo)));
-                px[i] = (p & 0xff000000) | blend(base, detail, strength * tone);
+                int color = blend(base, detail, strength * tone);
+                if (glass) {
+                    // Match the glass tile's upper-left reflection without applying
+                    // its translucent shell to thin lettering or the inner mark.
+                    float x = Math.max(0f, Math.min(1f, (i % w - left) * invWidth));
+                    float light = Math.max(0f, 1f - Math.abs(pos + .45f * x - .45f) * 4f);
+                    float shade = Math.max(0f, pos + .25f * x - .55f);
+                    color = blend(color, palette[3], shade * .32f);
+                    color = blend(color, 0xecf6ff, .12f);
+                    color = blend(color, 0xffffff, light * (.65f - .35f * strength * tone));
+                }
+                px[i] = (p & 0xff000000) | color;
             }
         }
     }

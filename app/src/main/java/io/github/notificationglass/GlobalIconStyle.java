@@ -301,10 +301,10 @@ final class GlobalIconStyle {
                     if (removeBg) {
                         int mode = IconMatte.mode(ThemePreferences.iconRules(ctx), ICON_PACKAGE.get());
                         int tintMode = ThemePreferences.readThirdPartyIconTint(ctx);
-                        Bitmap stripped = prepareThirdPartyIcon(
-                                src, CURRENT_MASK_DRAWABLE.get(), mode, tintMode, tintMode != 0
-                                        && ThemePreferences.readIconStyle(ctx) != ThemePreferences.ICON_STYLE_DEFAULT
-                                        ? resolveTileAccent(ctx) : -1);
+                        int style = tintMode != 0 ? ThemePreferences.readIconStyle(ctx)
+                                : ThemePreferences.ICON_STYLE_DEFAULT;
+                        Bitmap stripped = prepareThirdPartyIcon(src, CURRENT_MASK_DRAWABLE.get(), mode,
+                                tintMode, style, style == ThemePreferences.ICON_STYLE_DEFAULT ? -1 : resolveTileAccent(ctx));
                         if (stripped != null) {
                             param.setObjectExtra("ng_stripped_fg", stripped);
                             param.setObjectExtra("ng_user_scale", scale);
@@ -487,7 +487,7 @@ final class GlobalIconStyle {
     // The native path zooms first and clips to the theme circle. Even an uncertain
     // matte must go through the fitted renderer so badges and outer strokes survive.
     private static Bitmap prepareThirdPartyIcon(
-            Bitmap src, Drawable original, int mode, int tintMode, int accent) {
+            Bitmap src, Drawable original, int mode, int tintMode, int style, int accent) {
         if (mode == IconMatte.KEEP || src == null || src.isRecycled()) return null;
         int w = src.getWidth(), h = src.getHeight();
         if (Math.min(w, h) < 8) return null;
@@ -519,8 +519,14 @@ final class GlobalIconStyle {
             int[] px = new int[mw * mh];
             mark.getPixels(px, 0, mw, 0, 0, mw, mh);
             int[] palette = IconMatte.themePalette();
-            if (accent >= 0) applyIconInnerPinkGradientTint(palette, palette.length, 1, accent);
-            IconMatte.applyThemeGradient(px, mw, mh, palette);
+            boolean glass = style == ThemePreferences.ICON_STYLE_GLASS;
+            if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
+                // These stops are foreground only. The app-icon mask expects a complete tile.
+                applyTileTint(palette, palette.length, 1, accent, false);
+            } else if (glass && accent >= 0) {
+                applyIconInnerPinkGradientTint(palette, palette.length, 1, accent);
+            }
+            IconMatte.applyThemeGradient(px, mw, mh, palette, glass);
             Bitmap tinted = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888);
             mark.recycle();
             return tinted;
@@ -1354,8 +1360,8 @@ final class GlobalIconStyle {
                 ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
-        String tintSig = tintMode != 0 ? "|tg1:" + (style == ThemePreferences.ICON_STYLE_GLASS
-                ? resolveTileAccent(ctx) : accent) : "";
+        String tintSig = tintMode == 0 ? "" : style == ThemePreferences.ICON_STYLE_DEFAULT
+                ? "|tg1:-1" : "|tg2:" + (style == ThemePreferences.ICON_STYLE_GLASS ? resolveTileAccent(ctx) : accent);
         return "v14|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
                 + "|" + gOrnament + "|" + gContrast + "|" + gSaturation
                 + (removeBg ? "|rb6:" + ThemePreferences.iconRules(ctx).hashCode() + tintSig : "");
@@ -3361,7 +3367,7 @@ final class GlobalIconStyle {
         Bitmap sizedSrc = Bitmap.createScaledBitmap(rawAppIcon, w, h, true);
         int effTint = removeBg ? tintMode : ThemePreferences.THIRD_PARTY_ICON_TINT_OFF;
         Bitmap stripped = removeBg ? prepareThirdPartyIcon(sizedSrc, rawAppDrawable, mode, effTint,
-                style == ThemePreferences.ICON_STYLE_DEFAULT ? -1 : accent) : null;
+                style, accent) : null;
         Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         if (stripped != null) {
             // Desktop scaleAndMaskBitmap replaces origOut directly with renderNormalizedForeground
