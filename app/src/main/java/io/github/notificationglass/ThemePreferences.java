@@ -32,6 +32,7 @@ final class ThemePreferences {
     static final int VOLUME_STYLE_GLASS = 3;
     static final int VOLUME_STYLE_LIQUID_GLASS = 4;
     static final int VOLUME_STYLE_FLAT_GLASS = 5;
+    static final int VOLUME_STYLE_FLAT_LIQUID_GLASS = 6;
     private static final String POWER_SLIDER_STYLE = "io.github.notificationglass.power_slider_style";
     static final int POWER_SLIDER_DEFAULT = 0;
     static final int POWER_SLIDER_COLOR = 1;
@@ -400,12 +401,12 @@ final class ThemePreferences {
     }
 
     static int readVolumeStyle(Context context) {
-        return readStyle(context, VOLUME_STYLE, VOLUME_STYLE_GRADIENT, VOLUME_STYLE_FLAT_GLASS);
+        return readStyle(context, VOLUME_STYLE, VOLUME_STYLE_GRADIENT, VOLUME_STYLE_FLAT_LIQUID_GLASS);
     }
 
     static boolean writeVolumeStyle(Context context, int style) {
         return writeStyle(context, VOLUME_STYLE,
-                Math.max(VOLUME_STYLE_DEFAULT, Math.min(VOLUME_STYLE_FLAT_GLASS, style)));
+                Math.max(VOLUME_STYLE_DEFAULT, Math.min(VOLUME_STYLE_FLAT_LIQUID_GLASS, style)));
     }
 
     static int readPowerSliderStyle(Context context) {

@@ -168,9 +168,15 @@
     const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
     style.textContent = `
         [data-ng-page] { background:transparent !important; }
-        [data-ng-group][data-ng-card] * {
+        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix]) {
             background-color:transparent !important;
+            background-image:none !important;
             color:rgba(255,255,255,.96) !important;
+        }
+        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix])::before,
+        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix])::after {
+            background-color:transparent !important;
+            background-image:none !important;
         }
         [data-ng-card="native-flat"] { background:transparent !important; box-shadow:none !important; }
         [data-ng-card="color"] { background:rgb(${outer}) !important; }
@@ -199,6 +205,52 @@
             box-shadow:${flatShadow} !important;
         }
         [data-ng-card="flat-glass-inner"] { background:rgba(255,255,255,${subGlassAlpha}) !important; }
+        [data-ng-group-clip][data-ng-card] {
+            position:relative !important;
+            background:transparent !important;
+            background-image:none !important;
+            -webkit-backdrop-filter:none !important;
+            backdrop-filter:none !important;
+            box-shadow:none !important;
+        }
+        [data-ng-group-clip][data-ng-card] > * {
+            position:relative !important;
+            z-index:1 !important;
+        }
+        [data-ng-group-clip][data-ng-card]::before {
+            content:"" !important;
+            position:absolute !important;
+            left:0 !important;
+            top:0 !important;
+            right:0 !important;
+            height:var(--ng-group-h, 100%) !important;
+            border-radius:var(--ng-group-rad, inherit) !important;
+            pointer-events:none !important;
+            z-index:0 !important;
+        }
+        [data-ng-group-clip][data-ng-card="color"]::before { background:rgb(${outer}) !important; }
+        [data-ng-group-clip][data-ng-card="glass"]::before {
+            background-color:transparent !important;
+            background-image:${glassBgImg} !important;
+            background-size:${glassBgSize} !important;
+            background-repeat:${glassBgRepeat} !important;
+            background-position:${glassBgPos} !important;
+            background-attachment:${glassBgAttach} !important;
+            -webkit-backdrop-filter:${glassBackdrop} !important;
+            backdrop-filter:${glassBackdrop} !important;
+            box-shadow:${glassShadow} !important;
+        }
+        [data-ng-group-clip][data-ng-card="flat-glass"]::before {
+            background-color:transparent !important;
+            background-image:${flatBgImg} !important;
+            background-size:${flatBgSize} !important;
+            background-repeat:${flatBgRepeat} !important;
+            background-position:${flatBgPos} !important;
+            background-attachment:${flatBgAttach} !important;
+            -webkit-backdrop-filter:${flatBackdrop} !important;
+            backdrop-filter:${flatBackdrop} !important;
+            box-shadow:${flatShadow} !important;
+        }
         [data-ng-service-row] { border-radius:22px !important; }
         [data-ng-sim-pill="active"] {
             background:rgba(${pillActive},.62) !important;
@@ -406,7 +458,10 @@
     function clearCard(element) {
         element.style.removeProperty("--ng-left");
         element.style.removeProperty("--ng-top");
+        element.style.removeProperty("--ng-group-h");
+        element.style.removeProperty("--ng-group-rad");
         element.removeAttribute("data-ng-card");
+        element.removeAttribute("data-ng-group-clip");
         element.removeAttribute("data-ng-service-row");
     }
 
@@ -423,18 +478,33 @@
     }
 
     const groups = new Set();
+    function visibleGroupRows(el) {
+        return Array.from(el.children).filter(row => {
+            const rr = row.getBoundingClientRect();
+            return rr.width > 0 && rr.height > 0;
+        });
+    }
     function collectDetailGroups(panels) {
-        groups.forEach(el => el.removeAttribute("data-ng-group"));
+        groups.forEach(el => {
+            el.removeAttribute("data-ng-group");
+            el.removeAttribute("data-ng-group-clip");
+            el.style.removeProperty("--ng-group-h");
+            el.style.removeProperty("--ng-group-rad");
+        });
         groups.clear();
         for (const el of document.querySelectorAll("div,section,ul")) {
             if (el.childElementCount < 2 || el.closest("form,[role=dialog]")) continue;
+            const rows = visibleGroupRows(el);
+            if (rows.length < 2) continue;
             const r = el.getBoundingClientRect();
+            const selfRad = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+            const firstRad = parseFloat(getComputedStyle(rows[0]).borderTopLeftRadius) || 0;
+            const lastRad = parseFloat(getComputedStyle(rows[rows.length - 1]).borderBottomLeftRadius) || 0;
             if (r.width < innerWidth * .7 || r.width > innerWidth * .98
-                    || parseFloat(getComputedStyle(el).borderTopLeftRadius) < 6
-                    || !(parseFloat(getComputedStyle(el.firstElementChild).borderTopLeftRadius) > 4)
-                    || !(parseFloat(getComputedStyle(el.lastElementChild).borderBottomLeftRadius) > 4)
+                    || (selfRad < 6 && firstRad < 6)
+                    || !(firstRad > 4)
+                    || !(lastRad > 4)
                     || el.querySelector("input,textarea,iframe,button")) continue;
-            const rows = Array.from(el.children);
             if (!rows.every(row => Math.abs(row.getBoundingClientRect().width - r.width) < 2)) continue;
             groups.add(el);
             panels.add(el);
@@ -469,6 +539,9 @@
                         || Array.from(panels).some(p => p.contains(el) || el.contains(p))) continue;
                 const css = getComputedStyle(el);
                 if (css.backgroundImage.includes("url(") || css.position === "fixed") continue;
+                if (Array.from(el.querySelectorAll("div,section,article,ul")).some(child =>
+                        child !== el && child.getBoundingClientRect().width >= innerWidth * .55
+                        && visibleRounded(child, 100, 54))) continue;
                 panels.add(el);
             }
         }
@@ -496,6 +569,25 @@
         for (const element of panels) {
             element.setAttribute("data-ng-card", cardAttr);
             current.add(element);
+            if (groups.has(element)) {
+                const rows = visibleGroupRows(element);
+                if (rows.length > 0) {
+                    const lastRect = rows[rows.length - 1].getBoundingClientRect();
+                    const r = element.getBoundingClientRect();
+                    const contentH = Math.max(0, Math.round(lastRect.bottom - r.top));
+                    if (cardAttr !== "native-flat" && contentH > 0 && r.bottom > lastRect.bottom + 8) {
+                        const rad = Math.round(parseFloat(getComputedStyle(rows[0]).borderTopLeftRadius)
+                                || parseFloat(getComputedStyle(element).borderTopLeftRadius) || 16);
+                        element.setAttribute("data-ng-group-clip", "");
+                        element.style.setProperty("--ng-group-h", contentH + "px");
+                        element.style.setProperty("--ng-group-rad", rad + "px");
+                    } else {
+                        element.removeAttribute("data-ng-group-clip");
+                        element.style.removeProperty("--ng-group-h");
+                        element.style.removeProperty("--ng-group-rad");
+                    }
+                }
+            }
             for (const child of element.querySelectorAll("div,section,li,button")) {
                 if (child !== element && !panels.has(child) && child.childElementCount > 0
                         && visibleRounded(child, 54, 35)
@@ -516,6 +608,7 @@
 
     let pending = false;
     let scrollTimer = 0;
+    let clickTimers = [];
     function scheduleUpdate() {
         if (pending) return;
         pending = true;
@@ -523,6 +616,11 @@
             pending = false;
             if (window[key] && window[key].signature === signature) update();
         });
+    }
+    function onClick() {
+        scheduleUpdate();
+        clickTimers.forEach(clearTimeout);
+        clickTimers = [setTimeout(scheduleUpdate, 120), setTimeout(scheduleUpdate, 320)];
     }
     let alignmentFrame = 0;
     function onScroll() {
@@ -545,11 +643,15 @@
                 if (el.getAttribute("data-ng-card") !== "native-flat") continue;
                 const r = el.getBoundingClientRect();
                 if (r.width <= 0 || r.height <= 0) continue;
-                const bottom = groups.has(el) && el.lastElementChild
-                    ? Math.min(r.bottom, el.lastElementChild.getBoundingClientRect().bottom) : r.bottom;
+                const groupRows = groups.has(el) ? visibleGroupRows(el) : [];
+                const bottom = groupRows.length > 0
+                    ? Math.min(r.bottom, groupRows[groupRows.length - 1].getBoundingClientRect().bottom) : r.bottom;
                 if (bottom <= r.top || r.right <= 0 || r.left >= innerWidth) continue;
-                rows.push([r.left + scrollX, r.top + scrollY, r.right + scrollX, bottom + scrollY,
-                    parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0].map(Math.round));
+                const radius = groupRows.length > 0
+                    ? (parseFloat(getComputedStyle(groupRows[0]).borderTopLeftRadius)
+                        || parseFloat(getComputedStyle(el).borderTopLeftRadius) || 16)
+                    : (parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0);
+                rows.push([r.left + scrollX, r.top + scrollY, r.right + scrollX, bottom + scrollY, radius].map(Math.round));
             }
             return [innerWidth, rows];
         },
@@ -558,9 +660,17 @@
             observer.disconnect();
             cancelAnimationFrame(alignmentFrame);
             clearTimeout(scrollTimer);
+            clickTimers.forEach(clearTimeout);
+            clickTimers = [];
+            document.removeEventListener("click", onClick, true);
             document.removeEventListener("scroll", onScroll, true);
             window.removeEventListener("resize", scheduleUpdate);
-            groups.forEach(el => el.removeAttribute("data-ng-group"));
+            groups.forEach(el => {
+                el.removeAttribute("data-ng-group");
+                el.removeAttribute("data-ng-group-clip");
+                el.style.removeProperty("--ng-group-h");
+                el.style.removeProperty("--ng-group-rad");
+            });
             assigned.forEach(clearCard);
             simPills.forEach(el => el.removeAttribute("data-ng-sim-pill"));
             blueFixed.forEach(el => el.removeAttribute("data-ng-blue-fix"));
@@ -570,6 +680,7 @@
             delete window[key];
         },
     };
+    document.addEventListener("click", onClick, true);
     document.addEventListener("scroll", onScroll, {capture:true, passive:true});
     window.addEventListener("resize", scheduleUpdate);
     observer.observe(document.body, {childList:true,subtree:true,characterData:true});

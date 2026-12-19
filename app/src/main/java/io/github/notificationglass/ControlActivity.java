@@ -207,9 +207,10 @@ public final class ControlActivity extends Activity {
             ThemePreferences.VOLUME_STYLE_GRADIENT,
             ThemePreferences.VOLUME_STYLE_COLOR,
             ThemePreferences.VOLUME_STYLE_FLAT_GLASS,
+            ThemePreferences.VOLUME_STYLE_FLAT_LIQUID_GLASS,
             ThemePreferences.VOLUME_STYLE_GLASS,
             ThemePreferences.VOLUME_STYLE_LIQUID_GLASS};
-    private static final String[] VOLUME_STYLE_CHOICES = {"保持原样", "主题色渐变", "纯色", "玻璃", "液态玻璃", "液态玻璃(液体)"};
+    private static final String[] VOLUME_STYLE_CHOICES = {"保持原样", "主题色渐变", "纯色", "玻璃", "玻璃(液体)", "液态玻璃", "液态玻璃(液体)"};
     private static final int[] POWER_SLIDER_VALUES = {
             ThemePreferences.POWER_SLIDER_DEFAULT,
             ThemePreferences.POWER_SLIDER_COLOR,

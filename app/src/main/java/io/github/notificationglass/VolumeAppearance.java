@@ -48,6 +48,7 @@ import de.robv.android.xposed.XposedBridge;
 import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_COLOR;
 import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_DEFAULT;
 import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_FLAT_GLASS;
+import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_FLAT_LIQUID_GLASS;
 import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_GLASS;
 import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_GRADIENT;
 import static io.github.notificationglass.ThemePreferences.VOLUME_STYLE_LIQUID_GLASS;
@@ -209,12 +210,15 @@ final class VolumeAppearance {
     }
 
     private static boolean isGlassMode(int mode) {
-        return mode == VOLUME_STYLE_GLASS || mode == VOLUME_STYLE_LIQUID_GLASS
-                || mode == VOLUME_STYLE_FLAT_GLASS;
+        return mode == VOLUME_STYLE_GLASS || mode == VOLUME_STYLE_LIQUID_GLASS || isFlatGlass(mode);
     }
 
     private static boolean isFlatGlass(int mode) {
-        return mode == VOLUME_STYLE_FLAT_GLASS;
+        return mode == VOLUME_STYLE_FLAT_GLASS || mode == VOLUME_STYLE_FLAT_LIQUID_GLASS;
+    }
+
+    private static boolean isLiquidMode(int mode) {
+        return mode == VOLUME_STYLE_LIQUID_GLASS || mode == VOLUME_STYLE_FLAT_LIQUID_GLASS;
     }
 
     private void drawSlider(ProgressBar view, Canvas canvas, float radius, boolean sideThin,
@@ -227,7 +231,7 @@ final class VolumeAppearance {
         int surfaceColor = follow == null ? RenderOptions.DEFAULT_COLOR : follow.surfaceColor();
         boolean glass = isGlassMode(mode);
         boolean flatGlass = isFlatGlass(mode);
-        boolean liquid = mode == VOLUME_STYLE_LIQUID_GLASS;
+        boolean liquid = isLiquidMode(mode);
         float limit = Math.min(track.width(), track.height()) * .5f;
         float corner = !Float.isFinite(radius) || radius <= 0 ? limit : Math.min(radius, limit);
         shapeGlassTrack(track, corner);
@@ -262,11 +266,9 @@ final class VolumeAppearance {
                     }
                 }
             } else if (flatGlass) {
-                if (MaterialParams.current().glassBlur() > 0) {
-                    liveBlur.drawHardwareBlur(view, canvas, track, corner, 14, night, 255);
-                } else {
-                    liveBlur.removeBlur(view);
-                }
+                View panel = findPanel(view);
+                expandedGlass = expanded || isPanelExpanded(panel);
+                drawFlatGlassBackdrop(view, canvas, track, corner, panel, expandedGlass, false, night, follow);
                 if (dimMuted) {
                     paint.setColor(0x36101826);
                     canvas.drawRect(track, paint);
@@ -464,11 +466,9 @@ final class VolumeAppearance {
         boolean night = backgrounds.currentNight(view.getResources());
         if (isFlatGlass(mode)) {
             shapeGlassTrack(buttonBounds, radius);
-            if (MaterialParams.current().glassBlur() > 0) {
-                liveBlur.drawHardwareBlur(view, canvas, buttonBounds, radius, 12, night, 255);
-            } else {
-                liveBlur.removeBlur(view);
-            }
+            View panel = findPanel(view);
+            boolean expanded = settings || isPanelExpanded(panel);
+            drawFlatGlassBackdrop(view, canvas, buttonBounds, radius, panel, expanded, settings, night, follow);
             LiquidGlass.drawFlatGlassOverlay(canvas, view, buttonBounds, trackPath, 255, view.isPressed());
             return;
         }
@@ -541,6 +541,55 @@ final class VolumeAppearance {
         trackPath.rewind();
         trackPath.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
                 radius, radius, Path.Direction.CW);
+    }
+
+    private void drawFlatGlassBackdrop(View view, Canvas canvas, Rect bounds, float corner, View panel,
+            boolean expanded, boolean settings, boolean night, LockWallpaper follow) {
+        int offsetX = !settings && bounds.left == 0 ? view.getPaddingLeft() : 0;
+        int offsetY = !settings && bounds.top == 0 ? view.getPaddingTop() : 0;
+        if (!expanded && !settings) {
+            liveBlur.removeBlur(view);
+            LiquidGlass.trackPosition(view);
+            if (LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, 255,
+                    (recording, padded) -> liveScreen.drawLensBackdrop(recording, padded, view, offsetX, offsetY))) {
+                return;
+            }
+        }
+        if ((expanded || settings) && follow != null && follow.enabled()) {
+            liveBlur.removeBlur(view);
+            liveScreen.releaseTarget(view);
+            boolean dim = ThemeBackgrounds.systemNight(view.getResources());
+            Panel state = panels.get(panel);
+            int alpha = expanded
+                    ? (state == null || Float.isNaN(state.amount) ? 255 : Math.round(255 * state.amount))
+                    : 255;
+            LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, alpha,
+                    (recording, padded) -> {
+                        if (offsetX != 0 || offsetY != 0) {
+                            int s = recording.save();
+                            try {
+                                recording.translate(-offsetX, -offsetY);
+                                shiftedPadded.set(padded);
+                                shiftedPadded.offset(offsetX, offsetY);
+                                return follow.drawPanelLensBackdrop(recording, shiftedPadded, view, panel, dim, 255);
+                            } finally {
+                                recording.restoreToCount(s);
+                            }
+                        }
+                        return follow.drawPanelLensBackdrop(recording, padded, view, panel, dim, 255);
+                    });
+            return;
+        }
+        if ((expanded || settings) && LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, 255,
+                (recording, padded) -> liveScreen.drawLensBackdrop(recording, padded, view, offsetX, offsetY))) {
+            liveBlur.removeBlur(view);
+            return;
+        }
+        if (MaterialParams.current().glassBlur() > 0) {
+            liveBlur.drawHardwareBlur(view, canvas, bounds, corner, settings ? 12 : 14, night, 255);
+        } else {
+            liveBlur.removeBlur(view);
+        }
     }
 
     private boolean drawGlassBackdrop(View view, Canvas canvas, Rect bounds, float corner, View panel,
@@ -747,7 +796,7 @@ final class VolumeAppearance {
             liveBlur.clear();
             liveScreen.clear();
         }
-        if (mode != VOLUME_STYLE_LIQUID_GLASS) {
+        if (!isLiquidMode(mode)) {
             liquidEngine.clear();
         }
         if (resources != null && (mode == VOLUME_STYLE_GRADIENT || mode == VOLUME_STYLE_COLOR)) {
@@ -879,7 +928,7 @@ final class VolumeAppearance {
 
         private void update() {
             try {
-                boolean enabled = volumeStyle.getAsInt() == VOLUME_STYLE_LIQUID_GLASS
+                boolean enabled = isLiquidMode(volumeStyle.getAsInt())
                         && !screenOff && app != null && (power == null || power.isInteractive());
                 View first = null;
                 if (enabled) {

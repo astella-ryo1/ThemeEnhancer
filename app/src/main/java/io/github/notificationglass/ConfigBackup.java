@@ -385,7 +385,7 @@ final class ConfigBackup {
         }
 
         int volumeStyle = clamp(s.optInt("volume_style", base.volumeStyle()),
-                ThemePreferences.VOLUME_STYLE_DEFAULT, ThemePreferences.VOLUME_STYLE_FLAT_GLASS);
+                ThemePreferences.VOLUME_STYLE_DEFAULT, ThemePreferences.VOLUME_STYLE_FLAT_LIQUID_GLASS);
         int powerStyle = clamp(s.optInt("power_slider_style", base.powerSliderStyle()),
                 ThemePreferences.POWER_SLIDER_DEFAULT, ThemePreferences.POWER_SLIDER_FLAT_GLASS);
         int qsCornerRadius = clamp(s.optInt("qs_corner_radius", base.qsCornerRadius()),
