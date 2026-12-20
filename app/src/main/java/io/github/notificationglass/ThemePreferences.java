@@ -44,7 +44,7 @@ final class ThemePreferences {
     static final int ICON_STYLE_GLASS = 2;
     private static final String THIRD_PARTY_ICON_RADIUS = "io.github.notificationglass.third_party_icon_radius";
     static final int THIRD_PARTY_ICON_RADIUS_DEFAULT = 0;
-    static final int THIRD_PARTY_ICON_RADIUS_MAX = 13;
+    static final int THIRD_PARTY_ICON_RADIUS_MAX = 25;
     private static final String THIRD_PARTY_ICON_CROP = "io.github.notificationglass.third_party_icon_crop";
     static final float THIRD_PARTY_ICON_CROP_MIN = 0.5f;
     static final float THIRD_PARTY_ICON_CROP_MAX = 1.0f;
@@ -56,7 +56,25 @@ final class ThemePreferences {
     private static final String THIRD_PARTY_ICON_REMOVE_BG = "io.github.notificationglass.third_party_icon_remove_bg";
     private static final String THIRD_PARTY_ICON_TINT = "io.github.notificationglass.third_party_icon_tint";
     static final int THIRD_PARTY_ICON_TINT_OFF = 0;
-    static final int THIRD_PARTY_ICON_TINT_ON = 1;
+    static final int THIRD_PARTY_ICON_TINT_GLOSS = 1;
+    static final int THIRD_PARTY_ICON_TINT_GRADIENT = 2;
+    static final int THIRD_PARTY_ICON_TINT_BOTH = THIRD_PARTY_ICON_TINT_GLOSS | THIRD_PARTY_ICON_TINT_GRADIENT;
+    static final int THIRD_PARTY_ICON_TINT_ON = THIRD_PARTY_ICON_TINT_GLOSS;
+    private static final String THIRD_PARTY_ICON_GLOSS_STRENGTH =
+            "io.github.notificationglass.third_party_icon_gloss_strength";
+    static final int THIRD_PARTY_ICON_GLOSS_STRENGTH_MIN = 0;
+    static final int THIRD_PARTY_ICON_GLOSS_STRENGTH_MAX = 150;
+    static final int THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT = 100;
+    private static final String THIRD_PARTY_ICON_GRADIENT_STRENGTH =
+            "io.github.notificationglass.third_party_icon_gradient_strength";
+    static final int THIRD_PARTY_ICON_GRADIENT_STRENGTH_MIN = 0;
+    static final int THIRD_PARTY_ICON_GRADIENT_STRENGTH_MAX = 150;
+    static final int THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT = 100;
+    private static final String THIRD_PARTY_ICON_GRADIENT_HUE =
+            "io.github.notificationglass.third_party_icon_gradient_hue";
+    static final int THIRD_PARTY_ICON_GRADIENT_HUE_MIN = 0;
+    static final int THIRD_PARTY_ICON_GRADIENT_HUE_MAX = 360;
+    static final int THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT = 0;
     private static final String WALLPAPER_EFFECT = "io.github.notificationglass.wallpaper_effect";
     static final int WALLPAPER_EFFECT_DEFAULT = 0;
     static final int WALLPAPER_EFFECT_FOLLOW = 1;
@@ -527,7 +545,7 @@ final class ThemePreferences {
         if (rules == null || rules.length() > 16000) return false;
         if (!rules.isEmpty()) {
             for (String entry : rules.split(",", -1)) {
-                if (!entry.matches("[A-Za-z0-9_.]+=[12]")) return false;
+                if (!entry.matches("[A-Za-z0-9_.]+=[012](\\.[0-3])?")) return false;
             }
         }
         return writeString(context, ICON_RULES, rules);
@@ -550,14 +568,100 @@ final class ThemePreferences {
     }
 
     static int readThirdPartyIconTint(Context context) {
-        // Both legacy tint choices represent an enabled switch.
-        return readStyle(context, THIRD_PARTY_ICON_TINT, THIRD_PARTY_ICON_TINT_OFF, 2) > 0
-                ? THIRD_PARTY_ICON_TINT_ON : THIRD_PARTY_ICON_TINT_OFF;
+        return readStyle(context, THIRD_PARTY_ICON_TINT,
+                THIRD_PARTY_ICON_TINT_OFF, THIRD_PARTY_ICON_TINT_BOTH);
     }
 
     static boolean writeThirdPartyIconTint(Context context, int mode) {
-        return writeStyle(context, THIRD_PARTY_ICON_TINT,
-                mode > 0 ? THIRD_PARTY_ICON_TINT_ON : THIRD_PARTY_ICON_TINT_OFF);
+        int clamped = Math.max(THIRD_PARTY_ICON_TINT_OFF, Math.min(THIRD_PARTY_ICON_TINT_BOTH, mode));
+        return writeStyle(context, THIRD_PARTY_ICON_TINT, clamped);
+    }
+
+    static Uri thirdPartyIconGlossStrengthUri() {
+        return Settings.Global.getUriFor(THIRD_PARTY_ICON_GLOSS_STRENGTH);
+    }
+
+    static int readThirdPartyIconGlossStrength(Context context) {
+        if (context == null) {
+            return THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT;
+        }
+        try {
+            int val = Settings.Global.getInt(context.getContentResolver(),
+                    THIRD_PARTY_ICON_GLOSS_STRENGTH, THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT);
+            return Math.max(THIRD_PARTY_ICON_GLOSS_STRENGTH_MIN,
+                    Math.min(THIRD_PARTY_ICON_GLOSS_STRENGTH_MAX, val));
+        } catch (RuntimeException unavailable) {
+            return THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT;
+        }
+    }
+
+    static boolean writeThirdPartyIconGlossStrength(Context context, int strength) {
+        int clamped = Math.max(THIRD_PARTY_ICON_GLOSS_STRENGTH_MIN,
+                Math.min(THIRD_PARTY_ICON_GLOSS_STRENGTH_MAX, strength));
+        try {
+            return context != null && Settings.Global.putInt(
+                    context.getContentResolver(), THIRD_PARTY_ICON_GLOSS_STRENGTH, clamped);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    static Uri thirdPartyIconGradientStrengthUri() {
+        return Settings.Global.getUriFor(THIRD_PARTY_ICON_GRADIENT_STRENGTH);
+    }
+
+    static int readThirdPartyIconGradientStrength(Context context) {
+        if (context == null) {
+            return THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT;
+        }
+        try {
+            int val = Settings.Global.getInt(context.getContentResolver(),
+                    THIRD_PARTY_ICON_GRADIENT_STRENGTH, THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT);
+            return Math.max(THIRD_PARTY_ICON_GRADIENT_STRENGTH_MIN,
+                    Math.min(THIRD_PARTY_ICON_GRADIENT_STRENGTH_MAX, val));
+        } catch (RuntimeException unavailable) {
+            return THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT;
+        }
+    }
+
+    static boolean writeThirdPartyIconGradientStrength(Context context, int strength) {
+        int clamped = Math.max(THIRD_PARTY_ICON_GRADIENT_STRENGTH_MIN,
+                Math.min(THIRD_PARTY_ICON_GRADIENT_STRENGTH_MAX, strength));
+        try {
+            return context != null && Settings.Global.putInt(
+                    context.getContentResolver(), THIRD_PARTY_ICON_GRADIENT_STRENGTH, clamped);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
+    }
+
+    static Uri thirdPartyIconGradientHueUri() {
+        return Settings.Global.getUriFor(THIRD_PARTY_ICON_GRADIENT_HUE);
+    }
+
+    static int readThirdPartyIconGradientHue(Context context) {
+        if (context == null) {
+            return THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT;
+        }
+        try {
+            int val = Settings.Global.getInt(context.getContentResolver(),
+                    THIRD_PARTY_ICON_GRADIENT_HUE, THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT);
+            return Math.max(THIRD_PARTY_ICON_GRADIENT_HUE_MIN,
+                    Math.min(THIRD_PARTY_ICON_GRADIENT_HUE_MAX, val));
+        } catch (RuntimeException unavailable) {
+            return THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT;
+        }
+    }
+
+    static boolean writeThirdPartyIconGradientHue(Context context, int hue) {
+        int clamped = Math.max(THIRD_PARTY_ICON_GRADIENT_HUE_MIN,
+                Math.min(THIRD_PARTY_ICON_GRADIENT_HUE_MAX, hue));
+        try {
+            return context != null && Settings.Global.putInt(
+                    context.getContentResolver(), THIRD_PARTY_ICON_GRADIENT_HUE, clamped);
+        } catch (RuntimeException unavailable) {
+            return false;
+        }
     }
 
     static Uri wallpaperEffectUri() {

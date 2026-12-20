@@ -54,12 +54,14 @@ import android.view.WindowInsets;
 import android.view.animation.DecelerateInterpolator;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.BaseAdapter;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ListView;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.Switch;
@@ -162,6 +164,9 @@ public final class ControlActivity extends Activity {
     static final String ICON_RULES = "icon_rules";
     static final String THIRD_PARTY_ICON_REMOVE_BG = "third_party_icon_remove_bg";
     static final String THIRD_PARTY_ICON_TINT = "third_party_icon_tint";
+    static final String THIRD_PARTY_ICON_GLOSS_STRENGTH = "third_party_icon_gloss_strength";
+    static final String THIRD_PARTY_ICON_GRADIENT_STRENGTH = "third_party_icon_gradient_strength";
+    static final String THIRD_PARTY_ICON_GRADIENT_HUE = "third_party_icon_gradient_hue";
 
     static final String WALLPAPER_EFFECT = "wallpaper_effect";
     static final String WALLPAPER_EFFECT_ENABLED = "wallpaper_effect_enabled";
@@ -188,6 +193,7 @@ public final class ControlActivity extends Activity {
     private static final int MATERIAL_GLASS_PAGE = 12;
     private static final int MATERIAL_SOLID_PAGE = 13;
     private static final int MATERIAL_GRADIENT_PAGE = 14;
+    private static final int ICON_CUSTOM_STYLE_PAGE = 15;
     private static final int MATERIAL_PREVIEW_ALL = 0;
     private static final int MATERIAL_PREVIEW_GLASS = 1;
     private static final int MATERIAL_PREVIEW_SOLID = 2;
@@ -203,7 +209,7 @@ public final class ControlActivity extends Activity {
             & ~((1 << LockWallpaper.scopeIndex(SYSTEM_UI)) | (1 << LockWallpaper.scopeIndex("com.android.incallui")));
     private static final String[] PAGE_TITLES = {"主题增强测试", "功能", "更多", "通知与控制中心", "锁屏",
             "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标",
-            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数"};
+            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数", "自定义图标样式"};
     private static final Style[] NOTIFICATION_STYLES = new Style[]{
             Style.OFF, Style.GLASS, Style.COLOR, Style.FLAT_GLASS, Style.LIQUID_GLASS};
     private static final int[] VOLUME_STYLE_VALUES = {
@@ -222,8 +228,8 @@ public final class ControlActivity extends Activity {
             ThemePreferences.POWER_SLIDER_GLASS};
     private static final String[] POWER_SLIDER_CHOICES = {"保持原样", "纯色", "玻璃", "液态玻璃"};
     private static final String[] ICON_STYLE_CHOICES = {"保持原样", "主题色渐变", "玻璃"};
-    private static final int[] THIRD_PARTY_RADIUS_VALUES = {0, 3, 7, 10, 13};
-    private static final String[] THIRD_PARTY_RADIUS_CHOICES = {"默认 (54%)", "57%", "60%", "62%", "65%"};
+    private static final int[] THIRD_PARTY_RADIUS_VALUES = {0, 7, 13, 19, 25};
+    private static final String[] THIRD_PARTY_RADIUS_CHOICES = {"默认 (54%)", "60%", "65%", "70%", "75%"};
     private static final float[] THIRD_PARTY_CROP_VALUES = {1.0f, 0.95f, 0.9f, 0.85f, 0.8f, 0.75f, 0.7f, 0.6f, 0.5f};
     private static final String[] THIRD_PARTY_CROP_CHOICES = {
             "100% (默认)", "95%", "90%", "85%", "80%", "75%", "70%", "60%", "50%"};
@@ -357,9 +363,28 @@ public final class ControlActivity extends Activity {
     private LinearLayout iconEmptyCard;
     private LinearLayout iconGroup;
     private IconPreview iconPreview;
-    private Switch thirdPartyIconRemoveBg;
-    private SelectorHolder iconRulesSelector;
-    private Switch thirdPartyIconTint;
+    private SelectorHolder customIconStyleSelector;
+    private LinearLayout iconCustomStylePageRoot;
+    private Switch customIconMasterSwitch;
+    private EditText customIconSearchInput;
+    private View customIconSearchClear;
+    private LinearLayout customIconListCard;
+    private TextView customIconScanStatus;
+    private TriStateCheckBox selectAllBgBox;
+    private TriStateCheckBox selectAllGlossBox;
+    private TriStateCheckBox selectAllGradientBox;
+    private ListView customIconListView;
+    private CustomIconStyleAdapter customIconAdapter;
+    private final List<CustomIconAppEntry> customIconAllApps = new ArrayList<>();
+    private final List<CustomIconAppEntry> customIconFilteredApps = new ArrayList<>();
+    private volatile boolean customIconAppsLoaded;
+    private volatile boolean customIconAppsLoading;
+    private int customIconLoadGen;
+    private final Handler customIconSaveHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingCustomIconSave;
+    private boolean customIconDirty;
+    private int customGlobalTint;
+    private final android.util.LruCache<String, Bitmap> rowIcons = new android.util.LruCache<>(32);
     private LinearLayout bgParamsEmptyCard;
     private LinearLayout matParamsEmptyCard;
     private TextView bgPreviewSectionHeading;
@@ -426,9 +451,18 @@ public final class ControlActivity extends Activity {
     private Switch browserHideSearchCard;
     private Switch cardClockThemeGradient;
     private SelectorHolder iconStyleSelector;
-    private SelectorHolder thirdPartyIconRadiusSelector;
-    private SelectorHolder thirdPartyIconCropSelector;
-    private SelectorHolder thirdPartyIconScaleSelector;
+    private View iconParamsContainer;
+    private SeekBar thirdPartyIconRadiusSlider;
+    private SeekBar thirdPartyIconCropSlider;
+    private SeekBar thirdPartyIconScaleSlider;
+    private SeekBar thirdPartyIconGlossSlider;
+    private SeekBar thirdPartyIconGradientSlider;
+    private SeekBar thirdPartyIconHueSlider;
+    private final Runnable iconSliderPreviewTask = () -> {
+        if (!isDestroyed() && iconPreview != null) {
+            iconPreview.updateFromSliders();
+        }
+    };
     private SelectorHolder colorModeSelector;
     private SelectorHolder scopeColorsSelector;
     private SelectorHolder cardModeSelector;
@@ -659,6 +693,9 @@ public final class ControlActivity extends Activity {
             screens.add(subScroll);
             pages.addView(subScroll, new FrameLayout.LayoutParams(-1, -1));
         }
+        iconCustomStylePageRoot = buildIconCustomStylePage();
+        screens.add(iconCustomStylePageRoot);
+        pages.addView(iconCustomStylePageRoot, new FrameLayout.LayoutParams(-1, -1));
         buildFeatureSearchIndex();
 
         buildNavigationDock(pageHost);
@@ -1617,38 +1654,44 @@ public final class ControlActivity extends Activity {
                         ThemePreferences.readIconStyle(this), null,
                         index -> sendControl(controlIntent().putExtra(ICON_STYLE, index),
                                 "正在保存全局图标样式…")));
-        thirdPartyIconRadiusSelector = addSelectorRow(iconGroup, "第三方图标显示比例",
-                "调节内圈图标相对底板的露出比例（去底关闭或保留原图时生效）", true,
-                anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_RADIUS_CHOICES,
-                        thirdPartyRadiusIndex(ThemePreferences.readThirdPartyIconRadius(this)), null,
-                        index -> sendControl(controlIntent().putExtra(
-                                THIRD_PARTY_ICON_RADIUS, THIRD_PARTY_RADIUS_VALUES[index]),
-                                "正在保存第三方图标显示比例…")));
-        thirdPartyIconCropSelector = addSelectorRow(iconGroup, "第三方图标裁剪比例",
-                "收缩蒙版裁剪边界，避免图标边缘从外框透出（去底关闭或保留原图时生效）", true,
-                anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_CROP_CHOICES,
-                        thirdPartyCropIndex(ThemePreferences.readThirdPartyIconCrop(this)), null,
-                        index -> sendControl(controlIntent().putExtra(
-                                THIRD_PARTY_ICON_CROP, THIRD_PARTY_CROP_VALUES[index]),
-                                "正在保存第三方图标裁剪比例…")));
-        thirdPartyIconScaleSelector = addSelectorRow(iconGroup, "第三方图标缩放比例",
-                "仅缩放内层第三方应用图标，底板与雪花保持原大小", true,
-                anchor -> ui.showChoicePopup(anchor, THIRD_PARTY_SCALE_CHOICES,
-                        thirdPartyScaleIndex(ThemePreferences.readThirdPartyIconScale(this)), null,
-                        index -> sendControl(controlIntent().putExtra(
-                                THIRD_PARTY_ICON_SCALE, THIRD_PARTY_SCALE_VALUES[index]),
-                                "正在保存第三方图标缩放比例…")));
-        thirdPartyIconRemoveBg = switchRow(iconGroup, "启用第三方图标去底",
-                "自动去除第三方图标的纯白与单色背景底，露出主题底板", true,
-                checked -> sendControl(controlIntent().putExtra(THIRD_PARTY_ICON_REMOVE_BG, checked),
-                        "正在保存第三方图标去底设置…"));
+        customIconStyleSelector = addSelectorRow(iconGroup, "自定义图标样式",
+                "统一配置第三方图标去底、高光、渐变与逐应用勾选（全选防误伤）", true,
+                anchor -> navigate(ICON_CUSTOM_STYLE_PAGE));
 
-        iconRulesSelector = addSelectorRow(iconGroup, "按应用设置去底",
-                "仅在启用去底后生效，已适配的主题图标不受影响", true, anchor -> chooseIconRule());
-        thirdPartyIconTint = switchRow(iconGroup, "启用第三方图标统一配色",
-                "已去底图标使用主题同款渐变，保留图案层次", true,
-                checked -> sendControl(controlIntent().putExtra(THIRD_PARTY_ICON_TINT, checked ? 1 : 0),
-                        "正在保存第三方图标统一配色…"));
+        LinearLayout iconParamsWrapper = ui.column();
+        iconParamsWrapper.addView(ui.divider(4));
+        LinearLayout iconSlidersBody = ui.column();
+        iconSlidersBody.setPadding(dp(12), dp(10), dp(12), dp(4));
+        LinearLayout iconRow1 = sliderRow(iconSlidersBody);
+        thirdPartyIconRadiusSlider = iconParamSlider(iconRow1, "显示比例",
+                ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT, ThemePreferences.THIRD_PARTY_ICON_RADIUS_MAX,
+                false, v -> Math.round(IconMatte.fillRatio(v, 1f) * 100f) + "%");
+        thirdPartyIconCropSlider = iconParamSlider(iconRow1, "裁剪比例",
+                Math.round(ThemePreferences.THIRD_PARTY_ICON_CROP_MIN * 100f),
+                Math.round(ThemePreferences.THIRD_PARTY_ICON_CROP_MAX * 100f),
+                true, v -> v + "%");
+        LinearLayout iconRow2 = sliderRow(iconSlidersBody);
+        thirdPartyIconScaleSlider = iconParamSlider(iconRow2, "缩放比例",
+                Math.round(ThemePreferences.THIRD_PARTY_ICON_SCALE_MIN * 100f),
+                Math.round(ThemePreferences.THIRD_PARTY_ICON_SCALE_MAX * 100f),
+                false, v -> v + "%");
+        thirdPartyIconGlossSlider = iconParamSlider(iconRow2, "高光强度",
+                ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_MIN,
+                ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_MAX,
+                true, v -> v + "%");
+        LinearLayout iconRow3 = sliderRow(iconSlidersBody);
+        thirdPartyIconGradientSlider = iconParamSlider(iconRow3, "渐变强度",
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_MIN,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_MAX,
+                false, v -> v + "%");
+        thirdPartyIconHueSlider = iconParamSlider(iconRow3, "渐变色相",
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_MIN,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_MAX,
+                true, v -> v == 0 ? "默认" : v + "°");
+        iconParamsWrapper.addView(iconSlidersBody, new LinearLayout.LayoutParams(-1, -2));
+        addMaterialResetFooter(iconParamsWrapper, this::resetIconSlidersToDefault);
+        iconGroup.addView(iconParamsWrapper, new LinearLayout.LayoutParams(-1, -2));
+        iconParamsContainer = iconParamsWrapper;
 
         LinearLayout colorDarkGroup = ui.group(themePage);
         cardGroups.add(colorDarkGroup);
@@ -2182,6 +2225,9 @@ public final class ControlActivity extends Activity {
         if (screen == RUNTIME_LOGS_PAGE && currentLogText.isEmpty() && !loadingLogs) {
             refreshRuntimeLogs();
         }
+        if (screen == ICON_CUSTOM_STYLE_PAGE) {
+            onEnterIconCustomStylePage();
+        }
         title.setMaxLines(screen == SYSTEM_LOCK_STYLES_PAGE ? 1 : Integer.MAX_VALUE);
         title.setEllipsize(screen == SYSTEM_LOCK_STYLES_PAGE ? TextUtils.TruncateAt.END : null);
         if (screen == SYSTEM_LOCK_STYLES_PAGE) {
@@ -2346,6 +2392,9 @@ public final class ControlActivity extends Activity {
         }
         if (systemLockStylesPageRoot != null) {
             systemLockStylesPageRoot.setPadding(0, 0, 0, navBarInset);
+        }
+        if (iconCustomStylePageRoot != null) {
+            iconCustomStylePageRoot.setPadding(dp(16), dp(4), dp(16), dp(12) + navBarInset);
         }
     }
 
@@ -2901,6 +2950,10 @@ public final class ControlActivity extends Activity {
         } else if (screen == MATERIAL_GLASS_PAGE || screen == MATERIAL_SOLID_PAGE
                 || screen == MATERIAL_GRADIENT_PAGE) {
             navigate(MATERIAL_PARAMS_PAGE);
+        } else if (screen == ICON_CUSTOM_STYLE_PAGE) {
+            hideSoftKeyboard(customIconSearchInput);
+            flushCustomIconStyleSave();
+            navigate(ICON_PAGE);
         } else if (screen == SYSTEM_LOCK_STYLES_PAGE) {
             if (applyingSystemLockStyle) {
                 Toast.makeText(this, "正在应用，请稍候", Toast.LENGTH_SHORT).show();
@@ -2927,6 +2980,7 @@ public final class ControlActivity extends Activity {
 
     @Override
     protected void onStop() {
+        flushCustomIconStyleSave();
         if (lockArtworkPackages != null) {
             unregisterReceiver(lockArtworkPackages);
             lockArtworkPackages = null;
@@ -4042,6 +4096,142 @@ public final class ControlActivity extends Activity {
         return slider;
     }
 
+    private SeekBar iconParamSlider(LinearLayout row, String name, int min, int max, boolean endColumn,
+            java.util.function.IntFunction<String> formatter) {
+        LinearLayout column = ui.column();
+        LinearLayout.LayoutParams colParams = new LinearLayout.LayoutParams(0, -2, 1f);
+        if (endColumn) {
+            colParams.leftMargin = dp(12);
+        }
+        row.addView(column, colParams);
+
+        LinearLayout header = ui.horizontal();
+        TextView label = ui.text(name, 13, ui.primary);
+        label.setSingleLine(true);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        header.addView(label, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text(formatter.apply(min), 13, ui.secondary);
+        header.addView(value, new LinearLayout.LayoutParams(-2, -2));
+        column.addView(header, new LinearLayout.LayoutParams(-1, -2));
+
+        SeekBar slider = new SeekBar(this);
+        slider.setMax(max - min);
+        slider.setTag(min);
+        slider.setContentDescription(name);
+        ui.styleSliderColors(slider);
+        int pad = dp(8);
+        slider.setPadding(pad, dp(2), pad, dp(2));
+        slider.setThumbOffset(pad);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                value.setText(formatter.apply(progress + min));
+                if (fromUser && !syncing) {
+                    bar.removeCallbacks(iconSliderPreviewTask);
+                    bar.postDelayed(iconSliderPreviewTask, 24L);
+                }
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) {
+                if (bar == thirdPartyIconGlossSlider) iconPreview.showEffect(1);
+                if (bar == thirdPartyIconGradientSlider || bar == thirdPartyIconHueSlider) iconPreview.showEffect(2);
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                bar.removeCallbacks(iconSliderPreviewTask);
+                if (iconPreview != null) {
+                    iconPreview.updateFromSliders();
+                }
+                saveIconSliders();
+            }
+        });
+        column.addView(slider, new LinearLayout.LayoutParams(-1, dp(34)));
+        controls.add(slider);
+        styledSliders.add(slider);
+        return slider;
+    }
+
+    private void enableIconSlider(SeekBar slider, boolean enabled) {
+        slider.setEnabled(enabled && !waiting);
+        ((View) slider.getParent()).setAlpha(enabled ? 1f : .42f);
+    }
+
+    private void updateIconSliderStates() {
+        boolean active = iconPreview.removeBg;
+        int fx = iconPreview.tintMode;
+        for (String rule : iconPreview.iconRules.split(",")) {
+            int sep = rule.indexOf('=');
+            if (sep > 0) fx |= IconMatte.effectMask(rule, rule.substring(0, sep), 0);
+        }
+        enableIconSlider(thirdPartyIconRadiusSlider, active);
+        enableIconSlider(thirdPartyIconCropSlider, active);
+        enableIconSlider(thirdPartyIconScaleSlider, active);
+        enableIconSlider(thirdPartyIconGlossSlider, active && (fx & 1) != 0);
+        enableIconSlider(thirdPartyIconGradientSlider, active && (fx & 2) != 0);
+        enableIconSlider(thirdPartyIconHueSlider, active && (fx & 2) != 0 && iconPreview.gradientStrength > 0);
+    }
+
+    private void loadIconSliders() {
+        setSliderValue(thirdPartyIconRadiusSlider, ThemePreferences.readThirdPartyIconRadius(this));
+        setSliderValue(thirdPartyIconCropSlider, Math.round(ThemePreferences.readThirdPartyIconCrop(this) * 100f));
+        setSliderValue(thirdPartyIconScaleSlider, Math.round(ThemePreferences.readThirdPartyIconScale(this) * 100f));
+        setSliderValue(thirdPartyIconGlossSlider, ThemePreferences.readThirdPartyIconGlossStrength(this));
+        setSliderValue(thirdPartyIconGradientSlider, ThemePreferences.readThirdPartyIconGradientStrength(this));
+        setSliderValue(thirdPartyIconHueSlider, ThemePreferences.readThirdPartyIconGradientHue(this));
+    }
+
+    private void saveIconSliders() {
+        if (syncing || waiting || thirdPartyIconRadiusSlider == null) {
+            return;
+        }
+        int radius = sliderValue(thirdPartyIconRadiusSlider, ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT);
+        float crop = sliderValue(thirdPartyIconCropSlider,
+                Math.round(ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT * 100f)) / 100f;
+        float scale = sliderValue(thirdPartyIconScaleSlider,
+                Math.round(ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT * 100f)) / 100f;
+        int gloss = sliderValue(thirdPartyIconGlossSlider,
+                ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT);
+        int gradient = sliderValue(thirdPartyIconGradientSlider,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT);
+        int hue = sliderValue(thirdPartyIconHueSlider,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT);
+        sendControl(controlIntent()
+                        .putExtra(THIRD_PARTY_ICON_RADIUS, radius)
+                        .putExtra(THIRD_PARTY_ICON_CROP, crop)
+                        .putExtra(THIRD_PARTY_ICON_SCALE, scale)
+                        .putExtra(THIRD_PARTY_ICON_GLOSS_STRENGTH, gloss)
+                        .putExtra(THIRD_PARTY_ICON_GRADIENT_STRENGTH, gradient)
+                        .putExtra(THIRD_PARTY_ICON_GRADIENT_HUE, hue),
+                "正在保存第三方图标参数…");
+    }
+
+    private void resetIconSlidersToDefault() {
+        if (waiting || thirdPartyIconRadiusSlider == null) {
+            return;
+        }
+        boolean wasSyncing = syncing;
+        syncing = true;
+        try {
+            setSliderValue(thirdPartyIconRadiusSlider, ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT);
+            setSliderValue(thirdPartyIconCropSlider,
+                    Math.round(ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT * 100f));
+            setSliderValue(thirdPartyIconScaleSlider,
+                    Math.round(ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT * 100f));
+            setSliderValue(thirdPartyIconGlossSlider, ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT);
+            setSliderValue(thirdPartyIconGradientSlider, ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT);
+            setSliderValue(thirdPartyIconHueSlider, ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT);
+        } finally {
+            syncing = wasSyncing;
+        }
+        if (iconPreview != null) {
+            iconPreview.updateFromSliders();
+        }
+        saveIconSliders();
+    }
+
     private static int sliderValue(SeekBar slider, int fallback) {
         if (slider == null) {
             return fallback;
@@ -4719,6 +4909,9 @@ public final class ControlActivity extends Activity {
         private float scale = 1.0f;
         private boolean removeBg;
         private int tintMode;
+        private int glossStrength = ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT;
+        private int gradientStrength = ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT;
+        private int gradientHue = ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT;
 
         IconPreview() {
             super(ControlActivity.this);
@@ -4785,7 +4978,6 @@ public final class ControlActivity extends Activity {
                 withBgPool.clear();
                 pictorialPool.clear();
                 List<ResolveInfo> unadaptedThirdParty = new ArrayList<>();
-                List<ResolveInfo> fallbackThirdParty = new ArrayList<>();
                 for (ResolveInfo info : resolved) {
                     if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
                     ApplicationInfo ai = info.activityInfo.applicationInfo;
@@ -4794,12 +4986,11 @@ public final class ControlActivity extends Activity {
                     if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
                     if (!adaptedNames.contains(pkg.toLowerCase(Locale.ROOT))) {
                         unadaptedThirdParty.add(info);
-                    } else {
-                        fallbackThirdParty.add(info);
+
                     }
                 }
                 List<ResolveInfo> scanOrder = new ArrayList<>(unadaptedThirdParty);
-                scanOrder.addAll(fallbackThirdParty);
+
                 List<ResolveInfo> scoredPicInfos = new ArrayList<>();
                 List<Float> scoredPicVals = new ArrayList<>();
                 List<ResolveInfo> lowScoreNonRemovable = new ArrayList<>();
@@ -4875,6 +5066,47 @@ public final class ControlActivity extends Activity {
             sampleLabels[slot] = shortLabel(info.loadLabel(pm), slot == 1 ? "带底图标" : "无底画作");
         }
 
+        private boolean matchesEffect(String pkg, Drawable raw, int bit) {
+            if ((IconMatte.effectMask(iconRules, pkg, tintMode) & bit) == 0) return false;
+            return IconMatte.hasExplicitEffect(iconRules, pkg)
+                    || GlobalIconStyle.canExtract(raw, IconMatte.mode(iconRules, pkg));
+        }
+
+        private void showEffect(int bit) {
+            for (int i = 1; i <= 2; i++) {
+                if (matchesEffect(samplePackages[i], rawSampleDrawables[i], bit)) return;
+            }
+            PackageManager pm = getPackageManager();
+            for (String rule : iconRules.split(",")) {
+                int sep = rule.indexOf('=');
+                if (sep < 1) continue;
+                String pkg = rule.substring(0, sep);
+                if ((IconMatte.effectMask(iconRules, pkg, 0) & bit) == 0) continue;
+                Intent launch = pm.getLaunchIntentForPackage(pkg);
+                ResolveInfo info = launch == null ? null : pm.resolveActivity(launch, 0);
+                if (info != null && info.activityInfo != null) {
+                    pinSample(pkg, info.loadLabel(pm), loadRawAppIcon(pm, info));
+                    return;
+                }
+            }
+            for (ResolveInfo info : withBgPool) {
+                String pkg = info.activityInfo.packageName;
+                Drawable raw = loadRawAppIcon(pm, info);
+                if (matchesEffect(pkg, raw, bit)) {
+                    pinSample(pkg, info.loadLabel(pm), raw);
+                    return;
+                }
+            }
+        }
+
+        private void pinSample(String pkg, CharSequence label, Drawable raw) {
+            samplePackages[1] = pkg;
+            rawSampleDrawables[1] = raw;
+            rawSampleBitmaps[1] = drawableToBitmap(raw, dp(72));
+            sampleLabels[1] = shortLabel(label, pkg);
+            renderAndRefreshSummary();
+        }
+
         private void cycleThirdPartySample(int slot) {
             List<ResolveInfo> pool = poolForSlot(slot);
             if (pool.size() <= 1 || slot < 1 || slot > 2) return;
@@ -4930,12 +5162,27 @@ public final class ControlActivity extends Activity {
             Bitmap sysRendered = GlobalIconStyle.renderPreviewSystemIcon(ControlActivity.this, themeAssets, style);
             renderedBitmaps[0] = sysRendered != null ? sysRendered : rawSampleBitmaps[0];
             for (int i = 1; i < 3; i++) {
+                String pkg = samplePackages[i];
                 Bitmap thirdRendered = GlobalIconStyle.renderPreviewThirdPartyIcon(
                         ControlActivity.this, themeAssets, rawSampleBitmaps[i], rawSampleDrawables[i],
                         style, radiusDelta, crop, scale, removeBg,
-                        IconMatte.mode(iconRules, samplePackages[i]), tintMode);
+                        IconMatte.mode(iconRules, pkg),
+                        IconMatte.effectMask(iconRules, pkg, tintMode),
+                        IconMatte.hasExplicitEffect(iconRules, pkg),
+                        glossStrength, gradientStrength, gradientHue);
                 renderedBitmaps[i] = thirdRendered != null ? thirdRendered : rawSampleBitmaps[i];
             }
+        }
+
+        void updateFromSliders() {
+            if (thirdPartyIconRadiusSlider == null) return;
+            radiusDelta = sliderValue(thirdPartyIconRadiusSlider, radiusDelta);
+            crop = sliderValue(thirdPartyIconCropSlider, Math.round(crop * 100f)) / 100f;
+            scale = sliderValue(thirdPartyIconScaleSlider, Math.round(scale * 100f)) / 100f;
+            glossStrength = sliderValue(thirdPartyIconGlossSlider, glossStrength);
+            gradientStrength = sliderValue(thirdPartyIconGradientSlider, gradientStrength);
+            gradientHue = sliderValue(thirdPartyIconHueSlider, gradientHue);
+            renderAndRefreshSummary();
         }
 
         void update(Intent pending) {
@@ -4947,6 +5194,9 @@ public final class ControlActivity extends Activity {
                     ? pending.getStringExtra(ICON_RULES) : ThemePreferences.iconRules(ControlActivity.this);
             removeBg = ThemePreferences.readThirdPartyIconRemoveBg(ControlActivity.this);
             tintMode = ThemePreferences.readThirdPartyIconTint(ControlActivity.this);
+            glossStrength = ThemePreferences.readThirdPartyIconGlossStrength(ControlActivity.this);
+            gradientStrength = ThemePreferences.readThirdPartyIconGradientStrength(ControlActivity.this);
+            gradientHue = ThemePreferences.readThirdPartyIconGradientHue(ControlActivity.this);
             if (pending != null) {
                 style = pending.getIntExtra(ICON_STYLE, style);
                 radiusDelta = pending.getIntExtra(THIRD_PARTY_ICON_RADIUS, radiusDelta);
@@ -4954,38 +5204,28 @@ public final class ControlActivity extends Activity {
                 scale = pending.getFloatExtra(THIRD_PARTY_ICON_SCALE, scale);
                 removeBg = pending.getBooleanExtra(THIRD_PARTY_ICON_REMOVE_BG, removeBg);
                 tintMode = pending.getIntExtra(THIRD_PARTY_ICON_TINT, tintMode);
+                glossStrength = pending.getIntExtra(THIRD_PARTY_ICON_GLOSS_STRENGTH, glossStrength);
+                gradientStrength = pending.getIntExtra(THIRD_PARTY_ICON_GRADIENT_STRENGTH, gradientStrength);
+                gradientHue = pending.getIntExtra(THIRD_PARTY_ICON_GRADIENT_HUE, gradientHue);
                 if (pending.hasExtra(ICON_STYLE) && iconStyleSelector != null) {
                     iconStyleSelector.value.setText(ICON_STYLE_CHOICES[Math.max(0,
                             Math.min(ICON_STYLE_CHOICES.length - 1, style))]);
                 }
-                if (pending.hasExtra(THIRD_PARTY_ICON_RADIUS) && thirdPartyIconRadiusSelector != null) {
-                    thirdPartyIconRadiusSelector.value.setText(
-                            THIRD_PARTY_RADIUS_CHOICES[thirdPartyRadiusIndex(radiusDelta)]);
-                }
-                if (pending.hasExtra(THIRD_PARTY_ICON_CROP) && thirdPartyIconCropSelector != null) {
-                    thirdPartyIconCropSelector.value.setText(
-                            THIRD_PARTY_CROP_CHOICES[thirdPartyCropIndex(crop)]);
-                }
-                if (pending.hasExtra(THIRD_PARTY_ICON_SCALE) && thirdPartyIconScaleSelector != null) {
-                    thirdPartyIconScaleSelector.value.setText(
-                            THIRD_PARTY_SCALE_CHOICES[thirdPartyScaleIndex(scale)]);
-                }
             }
-            exposure = (65f + radiusDelta) / 120f;
+            renderAndRefreshSummary();
+        }
+
+        private void renderAndRefreshSummary() {
+            exposure = IconMatte.fillRatio(radiusDelta, 1f);
             rebuildRenderedBitmaps();
             String themeName = ThemePreferences.readCurrentThemeName(ControlActivity.this);
             themeBadge.setText(themeName);
             if (GlobalIconStyle.hasThirdPartyMaskAsset()) {
                 if (removeBg) {
-                    String tintTag = tintMode != 0 ? " · 主题渐变" : "";
-                    summary.setText("样式：" + ICON_STYLE_CHOICES[style]
-                            + " · 缩放 " + scale
-                            + " · 去底开" + tintTag);
+                    summary.setText(ICON_STYLE_CHOICES[style] + " · 显示 " + Math.round(exposure * 100) + "%"
+                            + " · 裁剪 " + Math.round(crop * 100f) + "% · 缩放 " + Math.round(scale * 100f) + "%");
                 } else {
-                    summary.setText("样式：" + ICON_STYLE_CHOICES[style]
-                            + " · 露出 " + (int) Math.rint(exposure * 100) + "%"
-                            + " · 裁剪 " + Math.round(crop * 100f) + "%"
-                            + " · 缩放 " + scale);
+                    summary.setText(ICON_STYLE_CHOICES[style] + " · 第三方图标使用原始样式");
                 }
             } else {
                 summary.setText("样式：" + ICON_STYLE_CHOICES[style] + " · 当前图标包无第三方遮罩");
@@ -5099,14 +5339,14 @@ public final class ControlActivity extends Activity {
         cardClockThemeGradient.setChecked(ThemePreferences.readCardClockThemeGradient(this));
         iconPreview.update(null);
         iconStyleSelector.value.setText(ICON_STYLE_CHOICES[ThemePreferences.readIconStyle(this)]);
-        thirdPartyIconRadiusSelector.value.setText(
-                THIRD_PARTY_RADIUS_CHOICES[thirdPartyRadiusIndex(ThemePreferences.readThirdPartyIconRadius(this))]);
-        thirdPartyIconCropSelector.value.setText(
-                THIRD_PARTY_CROP_CHOICES[thirdPartyCropIndex(ThemePreferences.readThirdPartyIconCrop(this))]);
-        thirdPartyIconScaleSelector.value.setText(
-                THIRD_PARTY_SCALE_CHOICES[thirdPartyScaleIndex(ThemePreferences.readThirdPartyIconScale(this))]);
-        thirdPartyIconRemoveBg.setChecked(ThemePreferences.readThirdPartyIconRemoveBg(this));
-        thirdPartyIconTint.setChecked(ThemePreferences.readThirdPartyIconTint(this) != 0);
+        loadIconSliders();
+        if (customIconMasterSwitch != null) {
+            customIconMasterSwitch.setChecked(ThemePreferences.readThirdPartyIconRemoveBg(this));
+            updateCustomIconListCardState();
+        }
+        if (customIconStyleSelector != null) {
+            customIconStyleSelector.value.setText(customIconStyleSummary());
+        }
         bannerSync.setChecked(ThemePreferences.readBannerSync(this));
         volumeStyleSelector.value.setText(VOLUME_STYLE_CHOICES[
                 choiceIndex(VOLUME_STYLE_VALUES, ThemePreferences.readVolumeStyle(this))]);
@@ -5474,15 +5714,11 @@ public final class ControlActivity extends Activity {
         setVisible(iconEmptyCard, !showIcons);
         setVisible(iconStyleSelector.wrapper, showIcons);
         boolean showThirdPartyMask = m && hasLauncher && GlobalIconStyle.hasThirdPartyMaskAsset();
-        setVisible(thirdPartyIconRadiusSelector.wrapper, showThirdPartyMask);
-        setVisible(thirdPartyIconCropSelector.wrapper, showThirdPartyMask);
-        setVisible(thirdPartyIconScaleSelector.wrapper, showThirdPartyMask);
-        setVisible(wrapperOf(thirdPartyIconRemoveBg), showThirdPartyMask);
-        setVisible(iconRulesSelector.wrapper, showThirdPartyMask);
-        setVisible(wrapperOf(thirdPartyIconTint),
-                showThirdPartyMask && ThemePreferences.readThirdPartyIconRemoveBg(this));
-        String savedRules = ThemePreferences.iconRules(this);
-        iconRulesSelector.value.setText(savedRules.isEmpty() ? "自动" : savedRules.split(",").length + " 项");
+        setVisible(customIconStyleSelector.wrapper, showThirdPartyMask);
+        setVisible(iconParamsContainer, showThirdPartyMask);
+        if (showThirdPartyMask) updateIconSliderStates();
+        updateCustomIconListCardState();
+        customIconStyleSelector.value.setText(customIconStyleSummary());
         setVisible(colorModeSelector.wrapper, m && (hasPageScopes || hasLauncher || hasDesktopScope));
         setVisible(scopeColorsSelector.wrapper, m && perScope && hasPageScopes);
         setVisible(wrapperOf(darkTheme), m);
@@ -6262,7 +6498,12 @@ public final class ControlActivity extends Activity {
         if (intent.hasExtra(ICON_STYLE) || intent.hasExtra(THIRD_PARTY_ICON_RADIUS)
                 || intent.hasExtra(THIRD_PARTY_ICON_CROP)
                 || intent.hasExtra(THIRD_PARTY_ICON_SCALE)
-                || intent.hasExtra(THIRD_PARTY_ICON_REMOVE_BG) || intent.hasExtra(ICON_RULES)) {
+                || intent.hasExtra(THIRD_PARTY_ICON_REMOVE_BG)
+                || intent.hasExtra(THIRD_PARTY_ICON_TINT)
+                || intent.hasExtra(THIRD_PARTY_ICON_GLOSS_STRENGTH)
+                || intent.hasExtra(THIRD_PARTY_ICON_GRADIENT_STRENGTH)
+                || intent.hasExtra(THIRD_PARTY_ICON_GRADIENT_HUE)
+                || intent.hasExtra(ICON_RULES)) {
             iconPreview.update(intent);
         }
         waiting = true;
@@ -6308,6 +6549,18 @@ public final class ControlActivity extends Activity {
                 boolean thirdPartyTintSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_TINT)
                         && ThemePreferences.readThirdPartyIconTint(ControlActivity.this)
                             != intent.getIntExtra(THIRD_PARTY_ICON_TINT, ThemePreferences.THIRD_PARTY_ICON_TINT_OFF);
+                boolean thirdPartyGlossSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_GLOSS_STRENGTH)
+                        && ThemePreferences.readThirdPartyIconGlossStrength(ControlActivity.this)
+                            != intent.getIntExtra(THIRD_PARTY_ICON_GLOSS_STRENGTH,
+                                    ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT);
+                boolean thirdPartyGradientSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_GRADIENT_STRENGTH)
+                        && ThemePreferences.readThirdPartyIconGradientStrength(ControlActivity.this)
+                            != intent.getIntExtra(THIRD_PARTY_ICON_GRADIENT_STRENGTH,
+                                    ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT);
+                boolean thirdPartyHueSaveFailed = intent.hasExtra(THIRD_PARTY_ICON_GRADIENT_HUE)
+                        && ThemePreferences.readThirdPartyIconGradientHue(ControlActivity.this)
+                            != intent.getIntExtra(THIRD_PARTY_ICON_GRADIENT_HUE,
+                                    ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT);
                 boolean wallpaperEffectSaveFailed = intent.hasExtra(WALLPAPER_EFFECT)
                         && ThemePreferences.readWallpaperEffect(ControlActivity.this)
                             != intent.getIntExtra(WALLPAPER_EFFECT, ThemePreferences.WALLPAPER_EFFECT_DEFAULT);
@@ -6332,6 +6585,7 @@ public final class ControlActivity extends Activity {
                 if (isRestart || volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
                         || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
                         || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
+                        || thirdPartyGlossSaveFailed || thirdPartyGradientSaveFailed || thirdPartyHueSaveFailed
                         || wallpaperEffectSaveFailed || wallpaperEffectEnabledSaveFailed
                         || pagePresetSaveFailed || pageCustomSaveFailed
                         || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed
@@ -6502,51 +6756,640 @@ public final class ControlActivity extends Activity {
                 .show();
     }
 
-    private void chooseIconRule() {
-        PackageManager pm = getPackageManager();
-        Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        java.util.Map<String, String> apps = new java.util.LinkedHashMap<>();
-        java.util.Map<String, String> rules = new java.util.TreeMap<>();
+    private String customIconStyleSummary() {
+        if (!ThemePreferences.readThirdPartyIconRemoveBg(this)) {
+            return "已关闭";
+        }
+        int tint = ThemePreferences.readThirdPartyIconTint(this);
+        StringBuilder sb = new StringBuilder("去底");
+        if ((tint & ThemePreferences.THIRD_PARTY_ICON_TINT_GLOSS) != 0) {
+            sb.append(" · 高光");
+        }
+        if ((tint & ThemePreferences.THIRD_PARTY_ICON_TINT_GRADIENT) != 0) {
+            sb.append(" · 渐变");
+        }
+        String rules = ThemePreferences.iconRules(this);
+        if (!rules.isEmpty()) {
+            sb.append(" · ").append(rules.split(",").length).append(" 项微调");
+        }
+        return sb.toString();
+    }
+
+    private LinearLayout buildIconCustomStylePage() {
+        LinearLayout page = ui.column();
+        page.setPadding(dp(16), dp(4), dp(16), dp(12) + navBarInset);
+
+        LinearLayout masterCard = ui.group(page);
+        cardGroups.add(masterCard);
+        customIconMasterSwitch = switchRow(masterCard, "启用自定义图标样式",
+                "总开关关闭后恢复第三方图标原始样式，已适配主题图标不受影响", false,
+                this::onCustomIconMasterToggled);
+
+        LinearLayout searchCard = ui.group(page);
+        cardGroups.add(searchCard);
+        LinearLayout searchRow = ui.horizontal();
+        searchRow.setPadding(dp(8), dp(2), dp(4), dp(2));
+        searchRow.setMinimumHeight(dp(42));
+
+        TextView searchIcon = ui.text("⌕", 18, ui.secondary);
+        searchIcon.setPadding(0, 0, dp(8), 0);
+        searchRow.addView(searchIcon);
+
+        customIconSearchInput = new EditText(this);
+        customIconSearchInput.setHint("搜索应用名 / 包名");
+        customIconSearchInput.setSingleLine(true);
+        customIconSearchInput.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        customIconSearchInput.setBackground(null);
+        customIconSearchInput.setTextSize(14.5f);
+        customIconSearchInput.setTextColor(ui.primary);
+        customIconSearchInput.setHintTextColor(ui.secondary);
+        customIconSearchInput.setPadding(0, dp(6), dp(4), dp(6));
+        customIconSearchInput.addTextChangedListener(new TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override
+            public void afterTextChanged(Editable s) {
+                if (customIconSearchClear != null) {
+                    customIconSearchClear.setVisibility(s != null && s.length() > 0 ? View.VISIBLE : View.GONE);
+                }
+                filterCustomIconApps();
+            }
+        });
+        searchRow.addView(customIconSearchInput, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView clearBtn = ui.text("✕", 14, ui.secondary);
+        clearBtn.setGravity(Gravity.CENTER);
+        clearBtn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        clearBtn.setVisibility(View.GONE);
+        clearBtn.setOnClickListener(v -> customIconSearchInput.setText(""));
+        customIconSearchClear = clearBtn;
+        searchRow.addView(clearBtn);
+        searchCard.addView(searchRow);
+
+        customIconListCard = ui.group(page);
+        cardGroups.add(customIconListCard);
+        LinearLayout.LayoutParams listCardLp = new LinearLayout.LayoutParams(-1, 0, 1f);
+        listCardLp.topMargin = dp(2);
+        listCardLp.bottomMargin = dp(4);
+        customIconListCard.setLayoutParams(listCardLp);
+        customIconListCard.setPadding(dp(12), dp(8), dp(12), dp(8));
+
+        LinearLayout headerRow = ui.horizontal();
+        headerRow.setPadding(dp(4), dp(4), dp(2), dp(8));
+        LinearLayout headerLeft = ui.column();
+        TextView selectAllTitle = ui.text("全选", 15, ui.primary);
+        selectAllTitle.setTypeface(null, Typeface.BOLD);
+        headerLeft.addView(selectAllTitle);
+        customIconScanStatus = ui.text("防误伤 · 自动跳过原画图标", 11.5f, ui.secondary);
+        customIconScanStatus.setPadding(0, dp(2), 0, 0);
+        customIconScanStatus.setSingleLine(true);
+        customIconScanStatus.setEllipsize(TextUtils.TruncateAt.END);
+        headerLeft.addView(customIconScanStatus);
+        headerRow.addView(headerLeft, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        selectAllBgBox = new TriStateCheckBox(this);
+        selectAllGlossBox = new TriStateCheckBox(this);
+        selectAllGradientBox = new TriStateCheckBox(this);
+        headerRow.addView(buildHeaderCheckColumn("去底", selectAllBgBox, () -> toggleSelectAllColumn(0)));
+        headerRow.addView(buildHeaderCheckColumn("高光", selectAllGlossBox, () -> toggleSelectAllColumn(1)));
+        headerRow.addView(buildHeaderCheckColumn("渐变", selectAllGradientBox, () -> toggleSelectAllColumn(2)));
+        customIconListCard.addView(headerRow);
+        customIconListCard.addView(ui.divider(0));
+
+        customIconListView = new ListView(this);
+        customIconListView.setDivider(new ColorDrawable(ui.divider));
+        customIconListView.setDividerHeight(Math.max(1, Math.round(ui.dpF(0.6f))));
+        customIconListView.setSelector(new ColorDrawable(Color.TRANSPARENT));
+        customIconListView.setClipToPadding(false);
+        customIconListView.setPadding(0, dp(2), 0, dp(6));
+        customIconListView.setVerticalScrollBarEnabled(false);
+        customIconAdapter = new CustomIconStyleAdapter();
+        customIconListView.setAdapter(customIconAdapter);
+        customIconListCard.addView(customIconListView, new LinearLayout.LayoutParams(-1, 0, 1f));
+
+        return page;
+    }
+
+    private LinearLayout buildHeaderCheckColumn(String label, TriStateCheckBox box, Runnable onTap) {
+        LinearLayout col = ui.column();
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setLayoutParams(new LinearLayout.LayoutParams(dp(48), -2));
+        col.setBackground(ui.ripple(10));
+        col.setPadding(0, dp(2), 0, dp(2));
+        TextView titleView = ui.text(label, 11.5f, ui.secondary);
+        titleView.setGravity(Gravity.CENTER);
+        col.addView(titleView);
+        LinearLayout.LayoutParams boxLp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        boxLp.topMargin = dp(4);
+        col.addView(box, boxLp);
+        col.setOnClickListener(v -> onTap.run());
+        return col;
+    }
+
+    private void onEnterIconCustomStylePage() {
+        rowIcons.evictAll();
+        syncing = true;
+        if (customIconMasterSwitch != null) {
+            customIconMasterSwitch.setChecked(ThemePreferences.readThirdPartyIconRemoveBg(this));
+        }
+        syncing = false;
+        updateCustomIconListCardState();
+        if (!customIconAppsLoaded && !customIconAppsLoading) {
+            loadCustomIconAppsAsync();
+        } else if (customIconAppsLoaded) {
+            applySavedRulesToCustomIconEntries();
+            filterCustomIconApps();
+        }
+    }
+
+    private void updateCustomIconListCardState() {
+        if (customIconListCard != null && customIconMasterSwitch != null) {
+            customIconMasterSwitch.setEnabled(!waiting);
+            customIconListCard.setAlpha(customIconMasterSwitch.isChecked() ? 1f : 0.55f);
+            if (customIconAdapter != null) customIconAdapter.notifyDataSetChanged();
+        }
+    }
+
+    private boolean canEditIcons() {
+        return !waiting && customIconMasterSwitch.isChecked();
+    }
+
+    private void onCustomIconMasterToggled(boolean checked) {
+        updateCustomIconListCardState();
+        if (customIconDirty) {
+            flushCustomIconStyleSave();
+            return;
+        }
+        sendControl(controlIntent().putExtra(THIRD_PARTY_ICON_REMOVE_BG, checked),
+                "正在保存自定义图标样式总开关…");
+    }
+
+    private void loadCustomIconAppsAsync() {
+        customIconAppsLoading = true;
+        final int gen = ++customIconLoadGen;
+        if (customIconScanStatus != null) {
+            customIconScanStatus.setText("正在扫描第三方应用与防误伤列表…");
+        }
+        new Thread(() -> {
+            PackageManager pm = getPackageManager();
+            Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+            java.util.Map<String, ResolveInfo> unique = new java.util.LinkedHashMap<>();
+            for (ResolveInfo info : pm.queryIntentActivities(query, 0)) {
+                if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
+                ApplicationInfo ai = info.activityInfo.applicationInfo;
+                if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
+                        || getPackageName().equals(ai.packageName)) {
+                    continue;
+                }
+                unique.putIfAbsent(ai.packageName, info);
+            }
+            java.util.Set<String> adapted = GlobalIconStyle.loadAdaptedThemeIconNames();
+            List<CustomIconAppEntry> loaded = new ArrayList<>(unique.size());
+            for (var item : unique.entrySet()) {
+                String pkg = item.getKey();
+                ResolveInfo info = item.getValue();
+                CharSequence cs = info.loadLabel(pm);
+                String label = cs == null ? pkg : cs.toString().trim();
+                Drawable icon = null;
+                if (adapted.contains(pkg.toLowerCase(Locale.ROOT))) continue;
+                boolean safeAuto = false, canForce = false;
+                try {
+                    icon = iconPreview.loadRawAppIcon(pm, info);
+                    canForce = GlobalIconStyle.canExtract(icon, IconMatte.FORCE);
+                    safeAuto = GlobalIconStyle.canAutoRemoveBackground(icon);
+                } catch (RuntimeException ignored) {
+                }
+                loaded.add(new CustomIconAppEntry(pkg, label.isEmpty() ? pkg : label, icon, safeAuto, canForce));
+            }
+            java.text.Collator collator = java.text.Collator.getInstance();
+            loaded.sort((a, b) -> {
+                int cmp = collator.compare(a.label, b.label);
+                return cmp != 0 ? cmp : a.pkg.compareTo(b.pkg);
+            });
+            runOnUiThread(() -> {
+                if (isDestroyed() || gen != customIconLoadGen) return;
+                customIconAllApps.clear();
+                customIconAllApps.addAll(loaded);
+                customIconAppsLoaded = true;
+                customIconAppsLoading = false;
+                applySavedRulesToCustomIconEntries();
+                filterCustomIconApps();
+            });
+        }, "ng-icon-style-scan").start();
+    }
+
+    private void applySavedRulesToCustomIconEntries() {
+        String savedRules = ThemePreferences.iconRules(this);
+        int globalTint = ThemePreferences.readThirdPartyIconTint(this);
+        customGlobalTint = globalTint;
+        int safeCount = 0;
+        for (CustomIconAppEntry e : customIconAllApps) {
+            if (e.safeAutoBg) safeCount++;
+            int mode = IconMatte.mode(savedRules, e.pkg);
+            e.edited = false;
+            e.bgOn = (mode == IconMatte.FORCE && e.canForce) || (mode == IconMatte.AUTO && e.safeAutoBg);
+            boolean explicitFx = IconMatte.hasExplicitEffect(savedRules, e.pkg);
+            int fx = IconMatte.effectMask(savedRules, e.pkg, globalTint);
+            if (e.bgOn || explicitFx) {
+                e.glossOn = (fx & ThemePreferences.THIRD_PARTY_ICON_TINT_GLOSS) != 0;
+                e.gradientOn = (fx & ThemePreferences.THIRD_PARTY_ICON_TINT_GRADIENT) != 0;
+            } else {
+                e.glossOn = false;
+                e.gradientOn = false;
+            }
+        }
+        if (customIconScanStatus != null) {
+            customIconScanStatus.setText("自动去底 " + safeCount + "/" + customIconAllApps.size() + " · 全选限筛选内安全项，点图标预览");
+        }
+    }
+
+    private void filterCustomIconApps() {
+        String kw = customIconSearchInput == null ? ""
+                : customIconSearchInput.getText().toString().trim().toLowerCase(java.util.Locale.ROOT);
+        customIconFilteredApps.clear();
+        for (CustomIconAppEntry e : customIconAllApps) {
+            if (kw.isEmpty()
+                    || e.label.toLowerCase(java.util.Locale.ROOT).contains(kw)
+                    || e.pkg.toLowerCase(java.util.Locale.ROOT).contains(kw)) {
+                customIconFilteredApps.add(e);
+            }
+        }
+        if (customIconAdapter != null) {
+            customIconAdapter.notifyDataSetChanged();
+        }
+        refreshSelectAllTriStates();
+    }
+
+    private void refreshSelectAllTriStates() {
+        if (selectAllBgBox == null) return;
+        int safeTotal = 0, safeBgOn = 0;
+        int fxPoolTotal = 0, poolGlossOn = 0;
+        int poolGradOn = 0;
+        for (CustomIconAppEntry e : customIconFilteredApps) {
+            if (e.safeAutoBg) {
+                safeTotal++;
+                if (e.bgOn) safeBgOn++;
+            }
+            if (e.safeAutoBg || e.bgOn) {
+                fxPoolTotal++;
+                if (e.glossOn) poolGlossOn++;
+                if (e.gradientOn) poolGradOn++;
+            }
+        }
+        selectAllBgBox.setTriState(computeTriState(safeBgOn, safeTotal));
+        selectAllGlossBox.setTriState(computeTriState(poolGlossOn, fxPoolTotal));
+        selectAllGradientBox.setTriState(computeTriState(poolGradOn, fxPoolTotal));
+    }
+
+    private static int computeTriState(int eligibleChecked, int eligibleTotal) {
+        if (eligibleChecked == 0) return TriStateCheckBox.STATE_UNCHECKED;
+        if (eligibleTotal > 0 && eligibleChecked >= eligibleTotal) return TriStateCheckBox.STATE_CHECKED;
+        return TriStateCheckBox.STATE_INDETERMINATE;
+    }
+
+    private void toggleSelectAllColumn(int col) {
+        if (!canEditIcons() || !customIconAppsLoaded || customIconFilteredApps.isEmpty()) return;
+        TriStateCheckBox headerBox = col == 0 ? selectAllBgBox
+                : col == 1 ? selectAllGlossBox : selectAllGradientBox;
+        boolean targetOn = headerBox.getTriState() != TriStateCheckBox.STATE_CHECKED;
+        if (col != 0 && customIconSearchInput.getText().toString().trim().isEmpty()) {
+            customGlobalTint = targetOn ? customGlobalTint | col : customGlobalTint & ~col;
+        }
+        for (CustomIconAppEntry e : customIconFilteredApps) {
+            if (!e.safeAutoBg && (col == 0 || !e.bgOn)) continue;
+            if (col == 0) e.bgOn = targetOn;
+            else if (col == 1) e.glossOn = targetOn;
+            else e.gradientOn = targetOn;
+            e.edited = true;
+        }
+        customIconAdapter.notifyDataSetChanged();
+        refreshSelectAllTriStates();
+        scheduleCustomIconStyleSave();
+    }
+
+    private void scheduleCustomIconStyleSave() {
+        customIconDirty = true;
+        if (pendingCustomIconSave != null) {
+            customIconSaveHandler.removeCallbacks(pendingCustomIconSave);
+        }
+        pendingCustomIconSave = () -> {
+            pendingCustomIconSave = null;
+            if (!isDestroyed() && customIconDirty) {
+                boolean masterOn = customIconMasterSwitch != null
+                        ? customIconMasterSwitch.isChecked()
+                        : ThemePreferences.readThirdPartyIconRemoveBg(this);
+                saveCustomIconStyleNow(masterOn);
+            }
+        };
+        customIconSaveHandler.postDelayed(pendingCustomIconSave, 450L);
+    }
+
+    private void flushCustomIconStyleSave() {
+        if (pendingCustomIconSave != null) {
+            customIconSaveHandler.removeCallbacks(pendingCustomIconSave);
+            pendingCustomIconSave = null;
+        }
+        if (customIconDirty && customIconAppsLoaded) {
+            boolean masterOn = customIconMasterSwitch != null
+                    ? customIconMasterSwitch.isChecked()
+                    : ThemePreferences.readThirdPartyIconRemoveBg(this);
+            saveCustomIconStyleNow(masterOn);
+        }
+    }
+
+    private void saveCustomIconStyleNow(boolean masterOn) {
+        if (waiting) {
+            scheduleCustomIconStyleSave();
+            return;
+        }
+        customIconDirty = false;
+        int globalTint = customGlobalTint;
+        java.util.Map<String, String> rules = new java.util.LinkedHashMap<>();
         for (String rule : ThemePreferences.iconRules(this).split(",")) {
             int sep = rule.indexOf('=');
-            if (sep > 0) rules.put(rule.substring(0, sep), rule.substring(sep + 1));
+            if (sep > 0) rules.put(rule.substring(0, sep), rule);
         }
-        for (ResolveInfo info : pm.queryIntentActivities(query, 0)) {
-            if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
-            ApplicationInfo ai = info.activityInfo.applicationInfo;
-            if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0 || getPackageName().equals(ai.packageName)) continue;
-            apps.putIfAbsent(ai.packageName, info.loadLabel(pm).toString());
+        for (CustomIconAppEntry e : customIconAllApps) {
+            if (!e.edited) continue;
+            rules.remove(e.pkg);
+            if (e.safeAutoBg && e.bgOn && e.fx() == globalTint) continue;
+            if (!e.safeAutoBg && !e.bgOn && e.fx() == 0) continue;
+            rules.put(e.pkg, e.pkg + "=" + e.mode() + "." + e.fx());
         }
-        for (String pkg : rules.keySet()) apps.putIfAbsent(pkg, pkg);
-        String[] options = {"自动识别", "保留原图", "强制去底"};
-        List<String> packages = new ArrayList<>(apps.keySet());
-        java.text.Collator order = java.text.Collator.getInstance();
-        packages.sort((a, b) -> {
-            int priority = Boolean.compare(rules.containsKey(b), rules.containsKey(a));
-            return priority != 0 ? priority : order.compare(apps.get(a), apps.get(b));
-        });
-        String[] labels = new String[packages.size()];
-        String saved = ThemePreferences.iconRules(this);
-        for (int i = 0; i < labels.length; i++) {
-            String pkg = packages.get(i);
-            labels[i] = apps.get(pkg) + "  ·  " + options[IconMatte.mode(saved, pkg)];
+        Intent intent = controlIntent()
+                .putExtra(THIRD_PARTY_ICON_REMOVE_BG, masterOn)
+                .putExtra(THIRD_PARTY_ICON_TINT, globalTint)
+                .putExtra(ICON_RULES, String.join(",", rules.values()));
+        sendControl(intent, "正在保存自定义图标样式…");
+    }
+
+    private void hideSoftKeyboard(View target) {
+        if (target == null) return;
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        if (imm != null) {
+            imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
         }
-        new AlertDialog.Builder(this).setTitle("按应用设置去底")
-                .setItems(labels, (dialog, which) -> {
-                    String pkg = packages.get(which);
-                    new AlertDialog.Builder(this).setTitle(apps.get(pkg))
-                            .setSingleChoiceItems(options, IconMatte.mode(saved, pkg), (choice, mode) -> {
-                                choice.dismiss();
-                                if (mode == IconMatte.AUTO) rules.remove(pkg);
-                                else rules.put(pkg, Integer.toString(mode));
-                                StringBuilder value = new StringBuilder();
-                                for (var entry : rules.entrySet()) {
-                                    if (value.length() > 0) value.append(',');
-                                    value.append(entry.getKey()).append('=').append(entry.getValue());
-                                }
-                                sendControl(controlIntent().putExtra(ICON_RULES, value.toString()), "正在保存去底规则…");
-                            }).setNegativeButton("取消", null).show();
-                }).setNegativeButton("取消", null).show();
+    }
+
+    private static final class CustomIconAppEntry {
+        final String pkg;
+        final String label;
+        final Drawable icon;
+        final boolean safeAutoBg, canForce;
+        boolean edited;
+
+        int mode() { return bgOn ? (safeAutoBg ? IconMatte.AUTO : IconMatte.FORCE) : IconMatte.KEEP; }
+        int fx() { return (glossOn ? 1 : 0) | (gradientOn ? 2 : 0); }
+        boolean bgOn;
+        boolean glossOn;
+        boolean gradientOn;
+
+        CustomIconAppEntry(String pkg, String label, Drawable icon, boolean safeAutoBg, boolean canForce) {
+            this.pkg = pkg;
+            this.label = label;
+            this.icon = icon;
+            this.safeAutoBg = safeAutoBg;
+            this.canForce = safeAutoBg || canForce;
+        }
+    }
+
+    private final class TriStateCheckBox extends View {
+        static final int STATE_UNCHECKED = 0;
+        static final int STATE_INDETERMINATE = 1;
+        static final int STATE_CHECKED = 2;
+
+        private int state = STATE_UNCHECKED;
+        private final Paint fillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint markPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF boxRect = new RectF();
+        private final Path checkPath = new Path();
+
+        TriStateCheckBox(Context ctx) {
+            super(ctx);
+            fillPaint.setStyle(Paint.Style.FILL);
+            strokePaint.setStyle(Paint.Style.STROKE);
+            strokePaint.setStrokeWidth(ui.dpF(1.7f));
+            markPaint.setStyle(Paint.Style.STROKE);
+            markPaint.setStrokeCap(Paint.Cap.ROUND);
+            markPaint.setStrokeJoin(Paint.Join.ROUND);
+            markPaint.setStrokeWidth(ui.dpF(2.1f));
+            markPaint.setColor(Color.WHITE);
+        }
+
+        int getTriState() {
+            return state;
+        }
+
+        void setTriState(int next) {
+            if (state != next) {
+                state = next;
+                invalidate();
+            }
+        }
+
+        void setCheckedState(boolean checked) {
+            setTriState(checked ? STATE_CHECKED : STATE_UNCHECKED);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float size = Math.min(w, h) - ui.dpF(2f);
+            if (size <= 2f) return;
+            float left = (w - size) * 0.5f;
+            float top = (h - size) * 0.5f;
+            float r = ui.dpF(5.5f);
+            boxRect.set(left, top, left + size, top + size);
+            if (state == STATE_UNCHECKED) {
+                int border = (ui.secondary & 0x00ffffff) | (ui.dark ? 0x88000000 : 0x77000000);
+                strokePaint.setColor(border);
+                canvas.drawRoundRect(boxRect, r, r, strokePaint);
+            } else {
+                fillPaint.setColor(ui.accent);
+                canvas.drawRoundRect(boxRect, r, r, fillPaint);
+                if (state == STATE_INDETERMINATE) {
+                    float y = top + size * 0.5f;
+                    canvas.drawLine(left + size * 0.27f, y, left + size * 0.73f, y, markPaint);
+                } else {
+                    checkPath.reset();
+                    checkPath.moveTo(left + size * 0.24f, top + size * 0.52f);
+                    checkPath.lineTo(left + size * 0.43f, top + size * 0.71f);
+                    checkPath.lineTo(left + size * 0.76f, top + size * 0.32f);
+                    canvas.drawPath(checkPath, markPaint);
+                }
+            }
+        }
+    }
+
+    private final class CustomIconStyleAdapter extends BaseAdapter {
+        private final class RowHolder {
+            final ImageView icon;
+            final TextView name;
+            final TextView safeTag;
+            final TextView pkg;
+            final TriStateCheckBox bgBox;
+            final TriStateCheckBox glossBox;
+            final TriStateCheckBox gradBox;
+            final FrameLayout bgHit;
+            final FrameLayout glossHit;
+            final FrameLayout gradHit;
+
+            RowHolder(ImageView icon, TextView name, TextView safeTag, TextView pkg,
+                    TriStateCheckBox bgBox, TriStateCheckBox glossBox, TriStateCheckBox gradBox,
+                    FrameLayout bgHit, FrameLayout glossHit, FrameLayout gradHit) {
+                this.icon = icon;
+                this.name = name;
+                this.safeTag = safeTag;
+                this.pkg = pkg;
+                this.bgBox = bgBox;
+                this.glossBox = glossBox;
+                this.gradBox = gradBox;
+                this.bgHit = bgHit;
+                this.glossHit = glossHit;
+                this.gradHit = gradHit;
+            }
+        }
+
+        @Override public int getCount() { return customIconFilteredApps.size(); }
+        @Override public Object getItem(int position) { return customIconFilteredApps.get(position); }
+        @Override public long getItemId(int position) { return position; }
+
+        @Override
+        public View getView(int position, View convertView, ViewGroup parent) {
+            RowHolder h;
+            if (convertView == null) {
+                LinearLayout row = ui.horizontal();
+                row.setPadding(dp(4), dp(8), dp(2), dp(8));
+                row.setMinimumHeight(dp(58));
+
+                ImageView iconView = new ImageView(ControlActivity.this);
+                iconView.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                float iconRadius = ui.dpF(9f);
+                iconView.setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), iconRadius);
+                    }
+                });
+                iconView.setClipToOutline(true);
+                LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(dp(38), dp(38));
+                iconLp.setMarginEnd(dp(11));
+                row.addView(iconView, iconLp);
+
+                LinearLayout texts = ui.column();
+                LinearLayout titleLine = ui.horizontal();
+                TextView nameView = ui.text("", 14.5f, ui.primary);
+                nameView.setSingleLine(true);
+                nameView.setEllipsize(TextUtils.TruncateAt.END);
+                titleLine.addView(nameView, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                TextView safeTag = ui.text("原画", 10.5f, ui.secondary);
+                safeTag.setPadding(dp(5), dp(1), dp(5), dp(1));
+                safeTag.setBackground(ui.shape((ui.secondary & 0x00ffffff) | 0x22000000, 6));
+                LinearLayout.LayoutParams tagLp = new LinearLayout.LayoutParams(-2, -2);
+                tagLp.setMarginStart(dp(6));
+                titleLine.addView(safeTag, tagLp);
+                texts.addView(titleLine);
+
+                TextView pkgView = ui.text("", 11.5f, ui.secondary);
+                pkgView.setSingleLine(true);
+                pkgView.setEllipsize(TextUtils.TruncateAt.END);
+                pkgView.setPadding(0, dp(2), 0, 0);
+                texts.addView(pkgView);
+                row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+                TriStateCheckBox bgBox = new TriStateCheckBox(ControlActivity.this);
+                TriStateCheckBox glossBox = new TriStateCheckBox(ControlActivity.this);
+                TriStateCheckBox gradBox = new TriStateCheckBox(ControlActivity.this);
+                FrameLayout bgHit = wrapRowCheckBox(bgBox);
+                FrameLayout glossHit = wrapRowCheckBox(glossBox);
+                FrameLayout gradHit = wrapRowCheckBox(gradBox);
+                row.addView(bgHit);
+                row.addView(glossHit);
+                row.addView(gradHit);
+
+                h = new RowHolder(iconView, nameView, safeTag, pkgView,
+                        bgBox, glossBox, gradBox, bgHit, glossHit, gradHit);
+                row.setTag(h);
+                convertView = row;
+            } else {
+                h = (RowHolder) convertView.getTag();
+            }
+
+            CustomIconAppEntry e = customIconFilteredApps.get(position);
+            boolean master = customIconMasterSwitch.isChecked();
+            String key = e.pkg + ":" + master + ":" + e.mode() + ":" + e.fx();
+            Bitmap thumb = rowIcons.get(key);
+            if (thumb == null && e.icon != null) {
+                try {
+                    Bitmap raw = iconPreview.drawableToBitmap(e.icon, 240);
+                    thumb = GlobalIconStyle.renderPreviewThirdPartyIcon(ControlActivity.this,
+                            iconPreview.themeAssets, raw, e.icon, iconPreview.style, iconPreview.radiusDelta,
+                            iconPreview.crop, iconPreview.scale, master, e.mode(), e.fx(), true,
+                            iconPreview.glossStrength, iconPreview.gradientStrength, iconPreview.gradientHue);
+                    if (thumb != null) rowIcons.put(key, thumb);
+                } catch (RuntimeException ignored) {
+                }
+            }
+            if (thumb != null) h.icon.setImageBitmap(thumb);
+            else h.icon.setImageDrawable(e.icon);
+            h.icon.setOnClickListener(v -> {
+                if (!canEditIcons() || e.icon == null) return;
+                flushCustomIconStyleSave();
+                iconPreview.pinSample(e.pkg, e.label, e.icon);
+                navigate(ICON_PAGE);
+            });
+            h.safeTag.setText(!e.canForce ? "无法去底" : e.bgOn ? "强制去底" : "原画");
+            h.bgHit.setAlpha(e.canForce ? 1f : .4f);
+            h.name.setText(e.label);
+            h.safeTag.setVisibility(e.safeAutoBg ? View.GONE : View.VISIBLE);
+            h.pkg.setText(e.pkg);
+            h.bgBox.setCheckedState(e.bgOn);
+            h.glossBox.setCheckedState(e.glossOn);
+            h.gradBox.setCheckedState(e.gradientOn);
+
+            h.bgHit.setOnClickListener(v -> {
+                if (!canEditIcons()) return;
+                if (!e.canForce) {
+                    Toast.makeText(ControlActivity.this, "无法提取前景，已保留原画", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                e.edited = true;
+                notifyDataSetChanged();
+                e.bgOn = !e.bgOn;
+                h.bgBox.setCheckedState(e.bgOn);
+                refreshSelectAllTriStates();
+                scheduleCustomIconStyleSave();
+            });
+            h.glossHit.setOnClickListener(v -> {
+                if (!canEditIcons()) return;
+                e.edited = true;
+                notifyDataSetChanged();
+                e.glossOn = !e.glossOn;
+                h.glossBox.setCheckedState(e.glossOn);
+                refreshSelectAllTriStates();
+                scheduleCustomIconStyleSave();
+            });
+            h.gradHit.setOnClickListener(v -> {
+                if (!canEditIcons()) return;
+                e.edited = true;
+                notifyDataSetChanged();
+                e.gradientOn = !e.gradientOn;
+                h.gradBox.setCheckedState(e.gradientOn);
+                refreshSelectAllTriStates();
+                scheduleCustomIconStyleSave();
+            });
+            return convertView;
+        }
+
+        private FrameLayout wrapRowCheckBox(TriStateCheckBox box) {
+            FrameLayout hit = new FrameLayout(ControlActivity.this);
+            hit.setLayoutParams(new LinearLayout.LayoutParams(dp(48), dp(42)));
+            hit.setBackground(ui.ripple(10));
+            hit.addView(box, new FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER));
+            return hit;
+        }
     }
 
     private static int thirdPartyRadiusIndex(int radiusDelta) {

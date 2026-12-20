@@ -1211,6 +1211,24 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         ThemePreferences.THIRD_PARTY_ICON_TINT_OFF);
                 thirdPartyIconTintSaved = ThemePreferences.writeThirdPartyIconTint(context, nextTint);
             }
+            boolean thirdPartyIconGlossSaved = true;
+            if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_GLOSS_STRENGTH)) {
+                int nextGloss = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_GLOSS_STRENGTH,
+                        ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT);
+                thirdPartyIconGlossSaved = ThemePreferences.writeThirdPartyIconGlossStrength(context, nextGloss);
+            }
+            boolean thirdPartyIconGradientSaved = true;
+            if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_STRENGTH)) {
+                int nextGrad = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_STRENGTH,
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT);
+                thirdPartyIconGradientSaved = ThemePreferences.writeThirdPartyIconGradientStrength(context, nextGrad);
+            }
+            boolean thirdPartyIconHueSaved = true;
+            if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_HUE)) {
+                int nextHue = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_HUE,
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT);
+                thirdPartyIconHueSaved = ThemePreferences.writeThirdPartyIconGradientHue(context, nextHue);
+            }
             boolean wallpaperEffectSaved = true;
             if (intent.hasExtra(ControlActivity.WALLPAPER_EFFECT)) {
                 int nextEffect = intent.getIntExtra(ControlActivity.WALLPAPER_EFFECT,
@@ -1574,6 +1592,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             if (!thirdPartyIconTintSaved) {
                 result += "。未能保存第三方图标统一配色设置。";
+            }
+            if (!thirdPartyIconGlossSaved || !thirdPartyIconGradientSaved || !thirdPartyIconHueSaved) {
+                result += "。未能保存第三方图标高光与渐变参数。";
             }
             if (!wallpaperEffectSaved) {
                 result += "。未能保存壁纸特效设置。";

@@ -77,6 +77,9 @@ final class ConfigBackup {
             boolean thirdPartyIconRemoveBg,
             String iconRules,
             int thirdPartyIconTint,
+            int thirdPartyIconGlossStrength,
+            int thirdPartyIconGradientStrength,
+            int thirdPartyIconGradientHue,
             int wallpaperEffect,
             boolean wallpaperEffectEnabled,
             int moduleScopes,
@@ -163,6 +166,9 @@ final class ConfigBackup {
                 ThemePreferences.readThirdPartyIconRemoveBg(context),
                 ThemePreferences.iconRules(context),
                 ThemePreferences.readThirdPartyIconTint(context),
+                ThemePreferences.readThirdPartyIconGlossStrength(context),
+                ThemePreferences.readThirdPartyIconGradientStrength(context),
+                ThemePreferences.readThirdPartyIconGradientHue(context),
                 ThemePreferences.readWallpaperEffect(context),
                 ThemePreferences.readWallpaperEffectEnabled(context),
                 ThemePreferences.readScopes(context),
@@ -256,6 +262,9 @@ final class ConfigBackup {
                 false, // thirdPartyIconRemoveBg
                 "", // iconRules
                 ThemePreferences.THIRD_PARTY_ICON_TINT_OFF, // thirdPartyIconTint
+                ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT,
                 ThemePreferences.WALLPAPER_EFFECT_DEFAULT,
                 true,  // wallpaperEffectEnabled
                 ThemePreferences.ALL_MODIFICATION_SCOPES,
@@ -338,6 +347,9 @@ final class ConfigBackup {
         s.put("third_party_icon_remove_bg", data.thirdPartyIconRemoveBg());
         s.put("icon_rules", data.iconRules());
         s.put("third_party_icon_tint", data.thirdPartyIconTint());
+        s.put("third_party_icon_gloss_strength", data.thirdPartyIconGlossStrength());
+        s.put("third_party_icon_gradient_strength", data.thirdPartyIconGradientStrength());
+        s.put("third_party_icon_gradient_hue", data.thirdPartyIconGradientHue());
         s.put("wallpaper_effect", data.wallpaperEffect());
         s.put("wallpaper_effect_enabled", data.wallpaperEffectEnabled());
         s.put("module_scopes", data.moduleScopes());
@@ -496,7 +508,16 @@ final class ConfigBackup {
                 s.optBoolean("third_party_icon_remove_bg", base.thirdPartyIconRemoveBg()),
                 s.optString("icon_rules", base.iconRules()),
                 clamp(s.optInt("third_party_icon_tint", base.thirdPartyIconTint()),
-                        ThemePreferences.THIRD_PARTY_ICON_TINT_OFF, ThemePreferences.THIRD_PARTY_ICON_TINT_ON),
+                        ThemePreferences.THIRD_PARTY_ICON_TINT_OFF, ThemePreferences.THIRD_PARTY_ICON_TINT_BOTH),
+                clamp(s.optInt("third_party_icon_gloss_strength", base.thirdPartyIconGlossStrength()),
+                        ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_MIN,
+                        ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_MAX),
+                clamp(s.optInt("third_party_icon_gradient_strength", base.thirdPartyIconGradientStrength()),
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_MIN,
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_MAX),
+                clamp(s.optInt("third_party_icon_gradient_hue", base.thirdPartyIconGradientHue()),
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_MIN,
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_MAX),
                 wallpaperEffect,
                 s.optBoolean("wallpaper_effect_enabled", base.wallpaperEffectEnabled()),
                 moduleScopes,
@@ -572,6 +593,9 @@ final class ConfigBackup {
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG, data.thirdPartyIconRemoveBg())
                 .putExtra(ControlActivity.ICON_RULES, data.iconRules())
                 .putExtra(ControlActivity.THIRD_PARTY_ICON_TINT, data.thirdPartyIconTint())
+                .putExtra(ControlActivity.THIRD_PARTY_ICON_GLOSS_STRENGTH, data.thirdPartyIconGlossStrength())
+                .putExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_STRENGTH, data.thirdPartyIconGradientStrength())
+                .putExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_HUE, data.thirdPartyIconGradientHue())
                 .putExtra(ControlActivity.WALLPAPER_EFFECT, data.wallpaperEffect())
                 .putExtra(ControlActivity.WALLPAPER_EFFECT_ENABLED, data.wallpaperEffectEnabled())
                 .putExtra(ControlActivity.MODULE_SCOPES, data.moduleScopes())

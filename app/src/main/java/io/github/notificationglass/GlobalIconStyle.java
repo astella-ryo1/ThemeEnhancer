@@ -3,6 +3,10 @@ package io.github.notificationglass;
 import android.app.Application;
 import android.content.ContentResolver;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.LauncherActivityInfo;
+import android.content.pm.PackageItemInfo;
+import android.content.pm.PackageManager;
 import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
@@ -194,27 +198,177 @@ final class GlobalIconStyle {
 
     private static final ThreadLocal<String> ICON_PACKAGE = new ThreadLocal<>();
 
+    private static void pushIconPackage(XC_MethodHook.MethodHookParam param, String pkg) {
+        if (pkg == null || pkg.isEmpty() || "android".equals(pkg)
+                || LAUNCHER_PACKAGE.equals(pkg) || "com.android.systemui".equals(pkg)) return;
+        if (ICON_PACKAGE.get() != null) return;
+        param.setObjectExtra("ng_has_pkg_push", Boolean.TRUE);
+        param.setObjectExtra("ng_previous_package", null);
+        ICON_PACKAGE.set(pkg);
+    }
+
+    private static void popIconPackage(XC_MethodHook.MethodHookParam param) {
+        if (!Boolean.TRUE.equals(param.getObjectExtra("ng_has_pkg_push"))) return;
+        String previous = (String) param.getObjectExtra("ng_previous_package");
+        if (previous == null) ICON_PACKAGE.remove();
+        else ICON_PACKAGE.set(previous);
+    }
+
     private static void installIconPackageHook() {
+        XC_MethodHook stringArg1Hook = new XC_MethodHook() {
+            @Override protected void beforeHookedMethod(MethodHookParam param) {
+                if (param.args.length > 1 && param.args[1] instanceof String s) {
+                    pushIconPackage(param, s);
+                }
+            }
+            @Override protected void afterHookedMethod(MethodHookParam param) {
+                popIconPackage(param);
+            }
+        };
         try {
             for (Method method : Class.forName("android.app.OplusThemeHelper").getDeclaredMethods()) {
                 Class<?>[] types = method.getParameterTypes();
-                if (!method.getName().equals("getDrawable") || types.length < 3
-                        || types[1] != String.class || types[2] != int.class) continue;
-                XposedBridge.hookMethod(method, new XC_MethodHook() {
-                    @Override protected void beforeHookedMethod(MethodHookParam param) {
-                        param.setObjectExtra("ng_previous_package", ICON_PACKAGE.get());
-                        ICON_PACKAGE.set((String) param.args[1]);
-                    }
-                    @Override protected void afterHookedMethod(MethodHookParam param) {
-                        String previous = (String) param.getObjectExtra("ng_previous_package");
-                        if (previous == null) ICON_PACKAGE.remove();
-                        else ICON_PACKAGE.set(previous);
-                    }
-                });
+                if (method.getName().equals("getDrawable") && types.length >= 3
+                        && types[1] == String.class && types[2] == int.class) {
+                    XposedBridge.hookMethod(method, stringArg1Hook);
+                }
             }
         } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) {
             // Firmware without this helper keeps automatic detection.
         }
+        try {
+            for (Method method : Class.forName("android.app.OplusUXIconLoadHelper").getDeclaredMethods()) {
+                Class<?>[] types = method.getParameterTypes();
+                String name = method.getName();
+                if ((name.equals("getDrawable") && types.length >= 4
+                        && types[1] == String.class && types[2] == String.class && types[3] == int.class)
+                        || (name.equals("loadOverlayResolverDrawable") && types.length >= 3
+                        && types[1] == String.class && types[2] == int.class)) {
+                    XposedBridge.hookMethod(method, stringArg1Hook);
+                }
+            }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) {
+            // Firmware without UXIconLoadHelper keeps other package hooks.
+        }
+        try {
+            for (Method method : Class.forName("android.app.ApplicationPackageManagerExtImpl").getDeclaredMethods()) {
+                if (!method.getName().equals("interceptGetDrawableInLoadUnbadgedItemIcon")) continue;
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        String pkg = null;
+                        if (param.args.length > 1 && param.args[1] instanceof PackageItemInfo item) {
+                            pkg = item.packageName;
+                        }
+                        if ((pkg == null || pkg.isEmpty()) && param.args.length > 2
+                                && param.args[2] instanceof ApplicationInfo ai) {
+                            pkg = ai.packageName;
+                        }
+                        pushIconPackage(param, pkg);
+                    }
+                    @Override protected void afterHookedMethod(MethodHookParam param) {
+                        popIconPackage(param);
+                    }
+                });
+            }
+        } catch (ClassNotFoundException | LinkageError | RuntimeException ignored) {
+            // Firmware without ApplicationPackageManagerExtImpl keeps other package hooks.
+        }
+        try {
+            Method loadUnbadged = PackageItemInfo.class.getDeclaredMethod("loadUnbadgedIcon", PackageManager.class);
+            XposedBridge.hookMethod(loadUnbadged, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof PackageItemInfo item) {
+                        pushIconPackage(param, item.packageName);
+                    }
+                }
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    popIconPackage(param);
+                }
+            });
+        } catch (NoSuchMethodException | LinkageError | RuntimeException ignored) {
+        }
+        try {
+            Method getIcon = LauncherActivityInfo.class.getDeclaredMethod("getIcon", int.class);
+            XposedBridge.hookMethod(getIcon, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof LauncherActivityInfo info) {
+                        ApplicationInfo ai = info.getApplicationInfo();
+                        if (ai != null) pushIconPackage(param, ai.packageName);
+                    }
+                }
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    popIconPackage(param);
+                }
+            });
+        } catch (NoSuchMethodException | LinkageError | RuntimeException ignored) {
+        }
+        try {
+            Method getBadged = LauncherActivityInfo.class.getDeclaredMethod("getBadgedIcon", int.class);
+            XposedBridge.hookMethod(getBadged, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof LauncherActivityInfo info) {
+                        ApplicationInfo ai = info.getApplicationInfo();
+                        if (ai != null) pushIconPackage(param, ai.packageName);
+                    }
+                }
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    popIconPackage(param);
+                }
+            });
+        } catch (NoSuchMethodException | LinkageError | RuntimeException ignored) {
+        }
+        try {
+            Method loadIcon = PackageItemInfo.class.getDeclaredMethod("loadIcon", PackageManager.class);
+            XposedBridge.hookMethod(loadIcon, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof PackageItemInfo item) {
+                        pushIconPackage(param, item.packageName);
+                    }
+                }
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    popIconPackage(param);
+                }
+            });
+        } catch (NoSuchMethodException | LinkageError | RuntimeException ignored) {
+        }
+        try {
+            Method pmGetDrawable = Class.forName("android.app.ApplicationPackageManager")
+                    .getDeclaredMethod("getDrawable", String.class, int.class, ApplicationInfo.class);
+            XposedBridge.hookMethod(pmGetDrawable, new XC_MethodHook() {
+                @Override protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.args.length > 0 && param.args[0] instanceof String s) {
+                        pushIconPackage(param, s);
+                    }
+                }
+                @Override protected void afterHookedMethod(MethodHookParam param) {
+                    popIconPackage(param);
+                }
+            });
+        } catch (ClassNotFoundException | NoSuchMethodException | LinkageError | RuntimeException ignored) {
+        }
+    }
+
+    private static String resolvePackageFromResources(Resources res) {
+        if (res == null) return null;
+        try {
+            Field implField = Resources.class.getDeclaredField("mResourcesImpl");
+            implField.setAccessible(true);
+            Object impl = implField.get(res);
+            if (impl == null) return null;
+            Field extField = impl.getClass().getDeclaredField("mResourcesImplExt");
+            extField.setAccessible(true);
+            Object ext = extField.get(impl);
+            if (ext == null) return null;
+            Method getPkg = ext.getClass().getMethod("getPackageName");
+            Object name = getPkg.invoke(ext);
+            if (name instanceof String s && !s.isEmpty()
+                    && !"android".equals(s) && !LAUNCHER_PACKAGE.equals(s)
+                    && !"com.android.systemui".equals(s)) {
+                return s;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     private static void installThirdPartyScaleHook() {
@@ -259,11 +413,15 @@ final class GlobalIconStyle {
                     CURRENT_MASK_DRAWABLE.set(param.args[0] instanceof Drawable d ? d : null);
                     if (param.args[2] instanceof Resources res) {
                         ensureMaskBackdropDrawable(convertIconCls, res);
+                        if (ICON_PACKAGE.get() == null) {
+                            pushIconPackage(param, resolvePackageFromResources(res));
+                        }
                     }
                 }
 
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
+                    popIconPackage(param);
                     Object prev = param.getObjectExtra("ng_prev_drawable");
                     if (prev instanceof Drawable d) {
                         CURRENT_MASK_DRAWABLE.set(d);
@@ -296,42 +454,29 @@ final class GlobalIconStyle {
                     if (ctx == null || !ThemePreferences.isModuleEffective(ctx)) {
                         return;
                     }
-                    boolean removeBg = ThemePreferences.readThirdPartyIconRemoveBg(ctx);
+                    if (!ThemePreferences.readThirdPartyIconRemoveBg(ctx)) return;
                     float scale = ThemePreferences.readThirdPartyIconScale(ctx);
-                    if (removeBg) {
-                        int mode = IconMatte.mode(ThemePreferences.iconRules(ctx), ICON_PACKAGE.get());
-                        int tintMode = ThemePreferences.readThirdPartyIconTint(ctx);
-                        int style = tintMode != 0 ? ThemePreferences.readIconStyle(ctx)
-                                : ThemePreferences.ICON_STYLE_DEFAULT;
-                        Bitmap stripped = prepareThirdPartyIcon(src, CURRENT_MASK_DRAWABLE.get(), mode,
-                                tintMode, style, style == ThemePreferences.ICON_STYLE_DEFAULT ? -1 : resolveTileAccent(ctx));
-                        if (stripped != null) {
-                            param.setObjectExtra("ng_stripped_fg", stripped);
-                            param.setObjectExtra("ng_user_scale", scale);
-                            return;
-                        }
-                    }
-                    if (Math.abs(scale - 1f) < 0.001f) {
-                        return;
-                    }
-                    if (scale < 0.999f) {
-                        int edgeBg = sampleUniformOpaqueEdgeColor(
-                                src, src.getWidth(), src.getHeight(), 0.72f, 26);
-                        if (edgeBg == 0) {
-                            // Pictorial / gradient icon: scale after native masking so native
-                            // auto-crop doesn't strip transparent borders back to 100%.
-                            param.setObjectExtra("ng_post_scale", scale);
-                            return;
-                        }
-                        Bitmap prepared = scaleBitmapWithSolidFill(src, scale, edgeBg);
-                        if (prepared != null) {
-                            param.args[0] = prepared;
-                        }
-                    } else {
-                        Bitmap prepared = scaleBitmapWithSolidFill(src, scale, 0);
-                        if (prepared != null) {
-                            param.args[0] = prepared;
-                        }
+                    String rules = ThemePreferences.iconRules(ctx);
+                    String pkg = ICON_PACKAGE.get();
+                    int mode = IconMatte.mode(rules, pkg);
+                    int globalTint = ThemePreferences.readThirdPartyIconTint(ctx);
+                    int effectMask = IconMatte.effectMask(rules, pkg, globalTint);
+                    boolean explicitEffect = IconMatte.hasExplicitEffect(rules, pkg);
+                    int style = (effectMask & ThemePreferences.THIRD_PARTY_ICON_TINT_GRADIENT) != 0
+                            ? ThemePreferences.readIconStyle(ctx)
+                            : ThemePreferences.ICON_STYLE_DEFAULT;
+                    int accent = style == ThemePreferences.ICON_STYLE_GRADIENT ? resolveTileAccent(ctx) : -1;
+                    int glossStrength = ThemePreferences.readThirdPartyIconGlossStrength(ctx);
+                    int gradientStrength = ThemePreferences.readThirdPartyIconGradientStrength(ctx);
+                    int gradientHue = ThemePreferences.readThirdPartyIconGradientHue(ctx);
+                    Bitmap stripped = prepareThirdPartyIcon(src, CURRENT_MASK_DRAWABLE.get(), mode,
+                            effectMask, explicitEffect, style, accent,
+                            glossStrength, gradientStrength, gradientHue);
+                    if (stripped != null) {
+                        param.setObjectExtra("ng_stripped_fg", stripped);
+                        param.setObjectExtra("ng_user_scale", scale);
+                        param.setObjectExtra("ng_radius", ThemePreferences.readThirdPartyIconRadius(ctx));
+                        param.setObjectExtra("ng_crop", ThemePreferences.readThirdPartyIconCrop(ctx));
                     }
                 }
 
@@ -345,7 +490,8 @@ final class GlobalIconStyle {
                                 float scale = scaleObj instanceof Float f ? f : 1f;
                                 Bitmap normalized = renderNormalizedForeground(
                                         stripped, origOut.getWidth(), origOut.getHeight(),
-                                        origOut.getDensity(), scale);
+                                        origOut.getDensity(), scale, (int) param.getObjectExtra("ng_radius"),
+                                        (float) param.getObjectExtra("ng_crop"));
                                 if (normalized != null) {
                                     param.setResult(normalized);
                                 }
@@ -354,16 +500,6 @@ final class GlobalIconStyle {
                             if (!stripped.isRecycled()) {
                                 stripped.recycle();
                             }
-                        }
-                        return;
-                    }
-                    Object postScaleObj = param.getObjectExtra("ng_post_scale");
-                    if (postScaleObj instanceof Float postScale
-                            && postScale > 0.05f && postScale < 0.999f
-                            && param.getResult() instanceof Bitmap origOut && !origOut.isRecycled()) {
-                        Bitmap scaledOut = scaleBitmapWithSolidFill(origOut, postScale, 0);
-                        if (scaledOut != null) {
-                            param.setResult(scaledOut);
                         }
                     }
                 }
@@ -487,8 +623,10 @@ final class GlobalIconStyle {
     // The native path zooms first and clips to the theme circle. Even an uncertain
     // matte must go through the fitted renderer so badges and outer strokes survive.
     private static Bitmap prepareThirdPartyIcon(
-            Bitmap src, Drawable original, int mode, int tintMode, int style, int accent) {
-        if (mode == IconMatte.KEEP || src == null || src.isRecycled()) return null;
+            Bitmap src, Drawable original, int mode, int effectMask,
+            boolean allowUnstrippedEffect, int style, int accent,
+            int glossStrength, int gradientStrength, int gradientHue) {
+        if (src == null || src.isRecycled()) return null;
         int w = src.getWidth(), h = src.getHeight();
         if (Math.min(w, h) < 8) return null;
         float ratio = Math.min(1f, 256f / Math.max(w, h));
@@ -511,27 +649,82 @@ final class GlobalIconStyle {
                 original.setBounds(previous);
             }
         }
+        if (mode == IconMatte.KEEP) {
+            if (!allowUnstrippedEffect) return sample;
+            return applyThirdPartyEffectMask(sample, effectMask, style, accent,
+                    glossStrength, gradientStrength, gradientHue);
+        }
         Bitmap mark = extractThirdPartyForeground(sample, original, mode);
-        if (mark == null) return sample;
-        sample.recycle();
-        if (tintMode != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
-            int mw = mark.getWidth(), mh = mark.getHeight();
-            int[] px = new int[mw * mh];
-            mark.getPixels(px, 0, mw, 0, 0, mw, mh);
-            int[] palette = IconMatte.themePalette();
-            boolean glass = style == ThemePreferences.ICON_STYLE_GLASS;
-            if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
-                // These stops are foreground only. The app-icon mask expects a complete tile.
-                applyTileTint(palette, palette.length, 1, accent, false);
-            } else if (glass && accent >= 0) {
-                applyIconInnerPinkGradientTint(palette, palette.length, 1, accent);
+        if (mark == null) {
+            if (allowUnstrippedEffect && effectMask != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
+                return applyThirdPartyEffectMask(sample, effectMask, style, accent,
+                        glossStrength, gradientStrength, gradientHue);
             }
-            IconMatte.applyThemeGradient(px, mw, mh, palette, glass);
-            Bitmap tinted = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888);
-            mark.recycle();
-            return tinted;
+            return sample;
+        }
+        sample.recycle();
+        if (effectMask != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
+            return applyThirdPartyEffectMask(mark, effectMask, style, accent,
+                    glossStrength, gradientStrength, gradientHue);
         }
         return mark;
+    }
+
+    private static Bitmap applyThirdPartyEffectMask(Bitmap target, int effectMask, int style, int accent,
+            int glossStrength, int gradientStrength, int gradientHue) {
+        if (target == null || target.isRecycled() || effectMask == ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
+            return target;
+        }
+        int active = IconMatte.activeEffects(effectMask, glossStrength, gradientStrength);
+        boolean wantGradient = (active & ThemePreferences.THIRD_PARTY_ICON_TINT_GRADIENT) != 0;
+        boolean wantGloss = (active & ThemePreferences.THIRD_PARTY_ICON_TINT_GLOSS) != 0;
+        if (!wantGradient && !wantGloss) return target;
+        int mw = target.getWidth(), mh = target.getHeight();
+        int[] px = new int[mw * mh];
+        target.getPixels(px, 0, mw, 0, 0, mw, mh);
+        if (wantGradient) {
+            int[] palette = IconMatte.themePalette();
+            if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
+                applyTileTint(palette, palette.length, 1, accent, false);
+            }
+            IconMatte.applyThemeGradient(px, mw, mh, palette, style == ThemePreferences.ICON_STYLE_GLASS,
+                    gradientStrength, gradientHue);
+            if (wantGloss) {
+                IconMatte.applyGlossOverlay(px, mw, mh, glossStrength);
+            }
+        } else {
+            IconMatte.applyFrostedMist(px, mw, mh, glossStrength);
+        }
+        Bitmap tinted = Bitmap.createBitmap(px, mw, mh, Bitmap.Config.ARGB_8888);
+        target.recycle();
+        return tinted;
+    }
+
+    static boolean canAutoRemoveBackground(Drawable original) {
+        return canExtract(original, IconMatte.AUTO);
+    }
+
+    static boolean canExtract(Drawable original, int mode) {
+        if (original == null) return false;
+        final int size = 240;
+        Bitmap sample = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(sample);
+        Rect previous = new Rect(original.getBounds());
+        try {
+            original.setBounds(0, 0, size, size);
+            original.draw(canvas);
+            Bitmap result = extractThirdPartyForeground(sample, original, mode);
+            if (result == null) return false;
+            result.recycle();
+            return true;
+        } catch (RuntimeException ignored) {
+            return false;
+        } finally {
+            original.setBounds(previous);
+            if (!sample.isRecycled()) {
+                sample.recycle();
+            }
+        }
     }
 
     private static Bitmap extractThirdPartyForeground(Bitmap src, Drawable original, int mode) {
@@ -636,27 +829,6 @@ final class GlobalIconStyle {
         }
         float meanGrad = gradCount > 0 ? (float) gradSum / gradCount : 0f;
         return buckets * 2.0f + edgeBuckets * 3.0f + meanGrad * 1.6f;
-    }
-
-    private static Bitmap scaleBitmapWithSolidFill(Bitmap src, float scale, int fillColor) {
-        if (src == null || src.isRecycled()) {
-            return null;
-        }
-        int w = src.getWidth();
-        int h = src.getHeight();
-        if (w <= 0 || h <= 0) {
-            return null;
-        }
-        Bitmap prepared = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        prepared.setDensity(src.getDensity());
-        Canvas c = new Canvas(prepared);
-        if (fillColor != 0) {
-            c.drawColor(fillColor);
-        }
-        c.scale(scale, scale, w / 2f, h / 2f);
-        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        c.drawBitmap(src, 0f, 0f, p);
-        return prepared;
     }
 
     private static Bitmap tryExtractAdaptiveForeground(Drawable origDrawable, int w, int h) {
@@ -1142,7 +1314,7 @@ final class GlobalIconStyle {
     }
 
     private static Bitmap renderNormalizedForeground(
-            Bitmap fg, int targetW, int targetH, int density, float userScale) {
+            Bitmap fg, int targetW, int targetH, int density, float userScale, int radiusDelta, float crop) {
         int fw = fg.getWidth();
         int fh = fg.getHeight();
         int[] px = new int[fw * fh];
@@ -1180,7 +1352,7 @@ final class GlobalIconStyle {
         }
         int bw = maxX - minX + 1;
         int bh = maxY - minY + 1;
-        float fillRatio = Math.max(0.30f, Math.min(0.96f, 0.64f * userScale));
+        float fillRatio = IconMatte.fillRatio(radiusDelta, userScale);
         float maxSide = Math.min(targetW, targetH) * fillRatio;
         float fit = maxSide / Math.max(bw, bh);
         float drawW = bw * fit;
@@ -1193,6 +1365,12 @@ final class GlobalIconStyle {
         Canvas canvas = new Canvas(out);
         Rect srcRect = new Rect(minX, minY, maxX + 1, maxY + 1);
         RectF dstRect = new RectF(left, top, left + drawW, top + drawH);
+
+        // Clip the fitted artwork, never the glass tile. Full crop preserves corner badges.
+        if (crop < .999f) {
+            float dx = drawW * (1f - crop) * .5f, dy = drawH * (1f - crop) * .5f;
+            canvas.clipRect(left + dx, top + dy, left + drawW - dx, top + drawH - dy);
+        }
 
         // Add subtle contact shadow (slightly stronger for near-white monochrome foregrounds).
         double avgLuma = lumaSum / fgCount;
@@ -1350,6 +1528,12 @@ final class GlobalIconStyle {
         int scalePct = Math.round(scale * 100f);
         boolean removeBg = effective && ThemePreferences.readThirdPartyIconRemoveBg(ctx);
         int tintMode = removeBg ? ThemePreferences.readThirdPartyIconTint(ctx) : ThemePreferences.THIRD_PARTY_ICON_TINT_OFF;
+        int glossStrength = removeBg ? ThemePreferences.readThirdPartyIconGlossStrength(ctx)
+                : ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT;
+        int gradientStrength = removeBg ? ThemePreferences.readThirdPartyIconGradientStrength(ctx)
+                : ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT;
+        int gradientHue = removeBg ? ThemePreferences.readThirdPartyIconGradientHue(ctx)
+                : ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT;
 
         MaterialParams mp = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? MaterialParams.refresh(ctx)
@@ -1360,9 +1544,8 @@ final class GlobalIconStyle {
                 ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
-        String tintSig = tintMode == 0 ? "" : style == ThemePreferences.ICON_STYLE_DEFAULT
-                ? "|tg1:-1" : "|tg2:" + (style == ThemePreferences.ICON_STYLE_GLASS ? resolveTileAccent(ctx) : accent);
-        return "v14|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
+        String tintSig = "|cs5:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
+        return "v15|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
                 + "|" + gOrnament + "|" + gContrast + "|" + gSaturation
                 + (removeBg ? "|rb6:" + ThemePreferences.iconRules(ctx).hashCode() + tintSig : "");
     }
@@ -1453,6 +1636,9 @@ final class GlobalIconStyle {
         observe(resolver, ThemePreferences.thirdPartyIconScaleUri(), observer);
         observe(resolver, ThemePreferences.thirdPartyIconRemoveBgUri(), observer);
         observe(resolver, ThemePreferences.thirdPartyIconTintUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconGlossStrengthUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconGradientStrengthUri(), observer);
+        observe(resolver, ThemePreferences.thirdPartyIconGradientHueUri(), observer);
         observe(resolver, ThemePreferences.iconRulesUri(), observer);
         observe(resolver, ThemePreferences.moduleUri(), observer);
         observe(resolver, ThemePreferences.scopesUri(), observer);
@@ -2135,7 +2321,7 @@ final class GlobalIconStyle {
                 return;
             }
             if ("new_iphone_style_mask.png".equals(fileName) && isLauncherZip) {
-                handleThirdPartyMask(param, in, fileName);
+                // Geometry is applied once to the fitted foreground, never to the native mask.
                 return;
             }
             boolean isBackdrop = BACKDROP_NAMES.contains(fileName);
@@ -2266,109 +2452,6 @@ final class GlobalIconStyle {
         }
     }
 
-    private static void handleThirdPartyMask(XC_MethodHook.MethodHookParam param, InputStream in, String fileName) {
-        Context ctx = currentApplication();
-        if (ctx == null || !ThemePreferences.isModuleEffective(ctx)) {
-            return;
-        }
-        int radiusDelta = ThemePreferences.readThirdPartyIconRadius(ctx);
-        float crop = ThemePreferences.readThirdPartyIconCrop(ctx);
-        if (radiusDelta <= 0 && crop >= 0.999f) {
-            return;
-        }
-        int cropPct = Math.round(crop * 100f);
-        String cacheKey = "mask|" + radiusDelta + "|" + cropPct + "|" + fileName;
-        byte[] cached = CACHE.get(cacheKey);
-        if (cached != null) {
-            closeQuietly(in);
-            param.setResult(new ByteArrayInputStream(cached));
-            return;
-        }
-        byte[] raw;
-        try {
-            raw = readAllBytes(in);
-            closeQuietly(in);
-        } catch (IOException | RuntimeException error) {
-            XposedBridge.log(error);
-            return;
-        }
-        if (raw.length == 0) {
-            param.setResult(new ByteArrayInputStream(raw));
-            return;
-        }
-        try {
-            Bitmap decoded = BitmapFactory.decodeByteArray(raw, 0, raw.length);
-            if (decoded == null || decoded.getWidth() <= 0 || decoded.getHeight() <= 0) {
-                param.setResult(new ByteArrayInputStream(raw));
-                return;
-            }
-            int w = decoded.getWidth();
-            int h = decoded.getHeight();
-            Bitmap outBmp;
-            if (radiusDelta > 0) {
-                int[] pixels = new int[w * h];
-                decoded.getPixels(pixels, 0, w, 0, 0, w, h);
-                decoded.recycle();
-                expandMaskCircle(pixels, w, h, radiusDelta);
-                outBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888);
-            } else {
-                outBmp = decoded;
-            }
-            if (crop < 0.999f) {
-                Bitmap cropped = shrinkMaskBitmap(outBmp, crop);
-                outBmp.recycle();
-                outBmp = cropped;
-            }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream(raw.length);
-            boolean ok = outBmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
-            outBmp.recycle();
-            byte[] encoded = ok ? baos.toByteArray() : raw;
-            if (encoded.length == 0) {
-                encoded = raw;
-            }
-            if (encoded != raw) {
-                CACHE.put(cacheKey, encoded);
-            }
-            param.setResult(new ByteArrayInputStream(encoded));
-            if (BACKDROP_LOGS.incrementAndGet() <= 16) {
-                XposedBridge.log("NotificationGlass: GlobalIconStyle adjusted third-party mask +"
-                        + radiusDelta + "px, crop=" + cropPct + "% (" + w + "x" + h + ")");
-            }
-        } catch (Throwable error) {
-            param.setResult(new ByteArrayInputStream(raw));
-            XposedBridge.log(error);
-        }
-    }
-
-    /**
-     * Scales a ColorOS third-party mask around its center while preserving its alpha convention.
-     * ColorOS uses {@code new_iphone_style_mask.png} as a cutout mask where the inner icon window
-     * is transparent/low-alpha and the outer blocked area is opaque (or vice versa in inverted masks).
-     * Simply scaling onto a transparent canvas leaves the shrunk margin transparent instead of
-     * opaque, which fails to shrink the icon crop window on ColorOS standard cutout masks.
-     */
-    private static Bitmap shrinkMaskBitmap(Bitmap src, float crop) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        int outerPixel = sampleMaskOuterPixel(src, w, h);
-        Bitmap cropped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-        Canvas canvas = new Canvas(cropped);
-        if (Color.alpha(outerPixel) >= 128) {
-            // ColorOS standard cutout mask: outer region is opaque, inner visible hole is transparent.
-            // Fill outer margin with opaque mask color first, then stamp the scaled cutout using SRC.
-            canvas.drawColor(outerPixel);
-        }
-        float cx = 119.0f * (w / 240f);
-        float cy = 118.5f * (h / 240f);
-        canvas.scale(crop, crop, cx, cy);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        if (Color.alpha(outerPixel) >= 128) {
-            paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC));
-        }
-        canvas.drawBitmap(src, 0f, 0f, paint);
-        return cropped;
-    }
-
     private static int sampleMaskOuterPixel(Bitmap mask, int w, int h) {
         if (mask == null || w <= 0 || h <= 0) {
             return 0;
@@ -2404,43 +2487,6 @@ final class GlobalIconStyle {
         return outerA >= 128 && centerA < 128;
     }
 
-    private static void expandMaskCircle(int[] pixels, int w, int h, int radiusDelta) {
-        float scaleX = w / 240f;
-        float cx = 119.0f * scaleX;
-        float cy = 118.5f * (h / 240f);
-        float targetR = (65.0f + radiusDelta) * scaleX;
-        float outerR = targetR + 0.5f;
-        float innerR = targetR - 0.5f;
-        // Detect whether mask is cutout (outer opaque, center transparent) or standard DST_IN (outer transparent, center opaque).
-        int cornerOpaque = 0;
-        if (Color.alpha(pixels[0]) >= 128) cornerOpaque++;
-        if (Color.alpha(pixels[w - 1]) >= 128) cornerOpaque++;
-        if (Color.alpha(pixels[(h - 1) * w]) >= 128) cornerOpaque++;
-        if (Color.alpha(pixels[h * w - 1]) >= 128) cornerOpaque++;
-        boolean cutout = cornerOpaque >= 2 && Color.alpha(pixels[(h / 2) * w + (w / 2)]) < 128;
-        for (int y = 0; y < h; y++) {
-            float dy = y - cy;
-            int rowOffset = y * w;
-            for (int x = 0; x < w; x++) {
-                float dx = x - cx;
-                float dist = (float) Math.hypot(dx, dy);
-                if (dist >= outerR) {
-                    continue;
-                }
-                int c = pixels[rowOffset + x];
-                int origA = (c >>> 24) & 0xff;
-                if (cutout) {
-                    int targetA = dist <= innerR ? 0 : Math.round((dist - innerR) * 255f);
-                    int newA = Math.min(origA, Math.max(0, Math.min(255, targetA)));
-                    pixels[rowOffset + x] = (newA << 24) | (c & 0x00ffffff);
-                } else {
-                    int targetA = dist <= innerR ? 255 : Math.round((outerR - dist) * 255f);
-                    int newA = Math.max(origA, Math.max(0, Math.min(255, targetA)));
-                    pixels[rowOffset + x] = (newA << 24) | (c & 0x00ffffff);
-                }
-            }
-        }
-    }
 
     private static void closeQuietly(InputStream in) {
         if (in == null) {
@@ -3301,7 +3347,8 @@ final class GlobalIconStyle {
 
     static Bitmap renderPreviewThirdPartyIcon(Context ctx, PreviewAssets assets, Bitmap rawAppIcon,
             Drawable rawAppDrawable, int style, int radiusDelta, float crop, float scale,
-            boolean removeBg, int mode, int tintMode) {
+            boolean removeBg, int mode, int tintMode, boolean allowUnstrippedEffect,
+            int glossStrength, int gradientStrength, int gradientHue) {
         if (assets == null || assets.rawBackdrop == null || assets.rawBackdrop.isRecycled()
                 || assets.rawMask == null || assets.rawMask.isRecycled()
                 || rawAppIcon == null || rawAppIcon.isRecycled()) {
@@ -3326,19 +3373,28 @@ final class GlobalIconStyle {
         Bitmap result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         result.setPixels(bgPx, 0, w, 0, 0, w, h);
 
-        int mw = assets.rawMask.getWidth();
-        int mh = assets.rawMask.getHeight();
-        int[] maskPx = new int[mw * mh];
-        assets.rawMask.getPixels(maskPx, 0, mw, 0, 0, mw, mh);
-        if (radiusDelta > 0) {
-            expandMaskCircle(maskPx, mw, mh, radiusDelta);
+        Bitmap sizedSrc = Bitmap.createScaledBitmap(rawAppIcon, w, h, true);
+        Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        if (removeBg) {
+            Bitmap mark = prepareThirdPartyIcon(sizedSrc, rawAppDrawable, mode, tintMode,
+                    allowUnstrippedEffect, style, accent, glossStrength, gradientStrength, gradientHue);
+            if (sizedSrc != rawAppIcon) sizedSrc.recycle();
+            if (mark == null) return result;
+            int winW = Math.max(16, Math.round(w * .74f));
+            int winH = Math.max(16, Math.round(h * .74f));
+            Bitmap normalized = renderNormalizedForeground(mark, winW, winH, result.getDensity(),
+                    scale, radiusDelta, crop);
+            mark.recycle();
+            if (normalized != null) {
+                int left = (w - winW) / 2, top = (h - winH) / 2;
+                new Canvas(result).drawBitmap(normalized, null,
+                        new Rect(left, top, left + winW, top + winH), drawPaint);
+                normalized.recycle();
+            }
+            return result;
         }
-        Bitmap maskBmp = Bitmap.createBitmap(maskPx, mw, mh, Bitmap.Config.ARGB_8888);
-        if (crop < 0.999f) {
-            Bitmap cropped = shrinkMaskBitmap(maskBmp, crop);
-            maskBmp.recycle();
-            maskBmp = cropped;
-        }
+        int mw = assets.rawMask.getWidth(), mh = assets.rawMask.getHeight();
+        Bitmap maskBmp = assets.rawMask;
         boolean cutoutMask = isCutoutMask(maskBmp);
 
         // Harden maskBmp alpha so semi-transparent theme masks never turn pictorial icons
@@ -3361,115 +3417,16 @@ final class GlobalIconStyle {
                 normMaskPx[row + x] = (ha << 24) | (c & 0x00ffffff);
             }
         }
-        maskBmp.recycle();
         maskBmp = Bitmap.createBitmap(normMaskPx, mw, mh, Bitmap.Config.ARGB_8888);
-
-        Bitmap sizedSrc = Bitmap.createScaledBitmap(rawAppIcon, w, h, true);
-        int effTint = removeBg ? tintMode : ThemePreferences.THIRD_PARTY_ICON_TINT_OFF;
-        Bitmap stripped = removeBg ? prepareThirdPartyIcon(sizedSrc, rawAppDrawable, mode, effTint,
-                style, accent) : null;
-        Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-        if (stripped != null) {
-            // Desktop scaleAndMaskBitmap replaces origOut directly with renderNormalizedForeground
-            // (independent of mask radiusDelta/crop); match Launcher's origOut-to-tile ratio (~0.74).
-            final float strippedCanvasRatio = 0.74f;
-            int winW = Math.max(16, Math.round(w * strippedCanvasRatio));
-            int winH = Math.max(16, Math.round(h * strippedCanvasRatio));
-            Bitmap normalized = renderNormalizedForeground(stripped, winW, winH, sizedSrc.getDensity(), scale);
-            stripped.recycle();
-            if (sizedSrc != rawAppIcon) {
-                sizedSrc.recycle();
-            }
-            maskBmp.recycle();
-            if (normalized != null) {
-                // Clip normalized foreground to a binarized opaque outer silhouette of rawBackdrop
-                // (never `result` directly, whose liquid-glass center is translucent and would fade
-                // the foreground into a ghost!).
-                int[] rawBgPx = new int[w * h];
-                assets.rawBackdrop.getPixels(rawBgPx, 0, w, 0, 0, w, h);
-                for (int i = 0; i < rawBgPx.length; i++) {
-                    int a = (rawBgPx[i] >>> 24) & 0xff;
-                    rawBgPx[i] = a >= 24 ? 0xffffffff : 0x00000000;
-                }
-                Bitmap tileSilhouette = Bitmap.createBitmap(rawBgPx, w, h, Bitmap.Config.ARGB_8888);
-                Bitmap clippedToTile = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                Canvas cc = new Canvas(clippedToTile);
-                cc.drawBitmap(normalized, (w - winW) * 0.5f, (h - winH) * 0.5f, drawPaint);
-                Paint tileMaskPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-                tileMaskPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
-                cc.drawBitmap(tileSilhouette, 0f, 0f, tileMaskPaint);
-                tileSilhouette.recycle();
-                normalized.recycle();
-
-                Canvas outCanvas = new Canvas(result);
-                outCanvas.drawBitmap(clippedToTile, 0f, 0f, drawPaint);
-                clippedToTile.recycle();
-                return result;
-            }
-            return result;
-        }
-
         Bitmap fg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         Canvas fgCanvas = new Canvas(fg);
-        boolean postScalePictorial = false;
-        if (Math.abs(scale - 1f) < 0.001f) {
-            fgCanvas.drawBitmap(sizedSrc, 0f, 0f, drawPaint);
-        } else if (scale < 0.999f) {
-            int edgeBg = sampleUniformOpaqueEdgeColor(sizedSrc, w, h, 0.72f, 26);
-            if (edgeBg != 0) {
-                Bitmap prepared = scaleBitmapWithSolidFill(sizedSrc, scale, edgeBg);
-                fgCanvas.drawBitmap(prepared != null ? prepared : sizedSrc, 0f, 0f, drawPaint);
-                if (prepared != null && prepared != sizedSrc) {
-                    prepared.recycle();
-                }
-            } else {
-                fgCanvas.drawBitmap(sizedSrc, 0f, 0f, drawPaint);
-                postScalePictorial = true;
-            }
-        } else {
-            Bitmap prepared = scaleBitmapWithSolidFill(sizedSrc, scale, 0);
-            fgCanvas.drawBitmap(prepared != null ? prepared : sizedSrc, 0f, 0f, drawPaint);
-            if (prepared != null && prepared != sizedSrc) {
-                prepared.recycle();
-            }
-        }
-        if (sizedSrc != rawAppIcon) {
-            sizedSrc.recycle();
-        }
-
+        fgCanvas.drawBitmap(sizedSrc, null, new Rect(0, 0, w, h), drawPaint);
+        if (sizedSrc != rawAppIcon) sizedSrc.recycle();
         Paint maskPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         maskPaint.setXfermode(new PorterDuffXfermode(
                 cutoutMask ? PorterDuff.Mode.DST_OUT : PorterDuff.Mode.DST_IN));
         fgCanvas.drawBitmap(maskBmp, null, new Rect(0, 0, w, h), maskPaint);
-        if (crop < 0.999f) {
-            // Mirror real ColorOS mask shrinkage visibly in preview even when a theme mask's
-            // outer padding is translucent or larger than the inner icon circle: clip the
-            // foreground to the scaled inner window radius (65 + radiusDelta) * crop.
-            float scaleX = w / 240f;
-            float cx = 119.0f * scaleX;
-            float cy = 118.5f * (h / 240f);
-            float clipR = (65.0f + Math.max(0, radiusDelta)) * scaleX * crop;
-            Bitmap clipped = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas cc = new Canvas(clipped);
-            Paint circlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            circlePaint.setColor(Color.WHITE);
-            cc.drawCircle(cx, cy, clipR, circlePaint);
-            Paint srcIn = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-            srcIn.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
-            cc.drawBitmap(fg, 0f, 0f, srcIn);
-            fg.recycle();
-            fg = clipped;
-        }
         maskBmp.recycle();
-
-        if (postScalePictorial) {
-            Bitmap shrunk = scaleBitmapWithSolidFill(fg, scale, 0);
-            if (shrunk != null) {
-                fg.recycle();
-                fg = shrunk;
-            }
-        }
-
         Canvas outCanvas = new Canvas(result);
         outCanvas.drawBitmap(fg, 0f, 0f, drawPaint);
         fg.recycle();

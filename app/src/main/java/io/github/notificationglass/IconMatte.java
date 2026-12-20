@@ -4,11 +4,47 @@ package io.github.notificationglass;
 final class IconMatte {
     static final int AUTO = 0, KEEP = 1, FORCE = 2;
 
+    static int activeEffects(int effects, int gloss, int gradient) {
+        return effects & ((gloss > 0 ? 1 : 0) | (gradient > 0 ? 2 : 0));
+    }
+
+    static float fillRatio(int radius, float scale) {
+        // Reserve enough room for both sliders at their maximum without clipping.
+        return Math.min(1f, .64f * scale * (1f + radius / 130f));
+    }
+
     static int mode(String rules, String pkg) {
-        if (pkg == null || rules == null || rules.isEmpty()) return AUTO;
-        String entries = "," + rules + ",";
-        if (entries.contains("," + pkg + "=1,")) return KEEP;
-        return entries.contains("," + pkg + "=2,") ? FORCE : AUTO;
+        String val = ruleValue(rules, pkg);
+        if (val == null || val.isEmpty()) return AUTO;
+        char c = val.charAt(0);
+        if (c == '1') return KEEP;
+        if (c == '2') return FORCE;
+        return AUTO;
+    }
+
+    static int effectMask(String rules, String pkg, int fallback) {
+        String val = ruleValue(rules, pkg);
+        if (val != null && val.length() >= 3 && val.charAt(1) == '.') {
+            int fx = val.charAt(2) - '0';
+            if (fx >= 0 && fx <= 3) return fx;
+        }
+        return fallback;
+    }
+
+    static boolean hasExplicitEffect(String rules, String pkg) {
+        String val = ruleValue(rules, pkg);
+        return val != null && val.length() >= 3 && val.charAt(1) == '.';
+    }
+
+    private static String ruleValue(String rules, String pkg) {
+        if (pkg == null || pkg.isEmpty() || rules == null || rules.isEmpty()) return null;
+        String token = "," + pkg + "=";
+        String wrapped = "," + rules + ",";
+        int idx = wrapped.indexOf(token);
+        if (idx < 0) return null;
+        int start = idx + token.length();
+        int end = wrapped.indexOf(',', start);
+        return end > start ? wrapped.substring(start, end) : null;
     }
 
     // Fit each channel to a plane (or 2nd-order smooth surface for radial/vignette gradients)
@@ -343,10 +379,60 @@ final class IconMatte {
 
     // Vertical stops sampled from the adapted folder, compass and notes icons.
     static int[] themePalette() {
-        return new int[]{0xfffdddff, 0xfff7f9fc, 0xfffbcaff, 0xffad80da};
+        // Periwinkle, ice, peach, violet ink, rose and cool blue.
+        return new int[]{0xffb3baff, 0xfff9faff, 0xffffd6ae, 0xff8056c2, 0xffffbadb, 0xffa3ddff};
+    }
+
+    static int[] shiftPaletteHue(int[] palette, int hueShiftDeg) {
+        if (palette == null) return null;
+        int deg = ((hueShiftDeg % 360) + 360) % 360;
+        if (deg == 0) return palette;
+        float shift = deg / 360f;
+        int[] out = new int[palette.length];
+        for (int i = 0; i < palette.length; i++) {
+            int p = palette[i];
+            int a = p & 0xff000000;
+            float r = ((p >>> 16) & 255) / 255f;
+            float g = ((p >>> 8) & 255) / 255f;
+            float b = (p & 255) / 255f;
+            float max = Math.max(r, Math.max(g, b));
+            float min = Math.min(r, Math.min(g, b));
+            float l = (max + min) * 0.5f;
+            float d = max - min;
+            if (d <= 1e-6f) {
+                out[i] = p;
+                continue;
+            }
+            float s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+            float h;
+            if (max == r) {
+                h = ((g - b) / d + (g < b ? 6f : 0f)) / 6f;
+            } else if (max == g) {
+                h = ((b - r) / d + 2f) / 6f;
+            } else {
+                h = ((r - g) / d + 4f) / 6f;
+            }
+            float nh = h + shift;
+            if (nh >= 1f) nh -= 1f;
+            float q = l < 0.5f ? l * (1f + s) : l + s - l * s;
+            float p2 = 2f * l - q;
+            int outR = clampByte(Math.round(hueToRgb(p2, q, nh + 1f / 3f) * 255f));
+            int outG = clampByte(Math.round(hueToRgb(p2, q, nh) * 255f));
+            int outB = clampByte(Math.round(hueToRgb(p2, q, nh - 1f / 3f) * 255f));
+            out[i] = a | (outR << 16) | (outG << 8) | outB;
+        }
+        return out;
     }
 
     static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass) {
+        applyThemeGradient(px, w, h, palette, glass, 100, 0);
+    }
+
+    static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass,
+            int strengthPct, int hueShiftDeg) {
+        int clampedStrength = Math.max(0, Math.min(150, strengthPct));
+        if (clampedStrength == 0) return;
+        int[] activePalette = hueShiftDeg != 0 ? shiftPaletteHue(palette, hueShiftDeg) : palette;
         int top = h, bottom = -1, left = w, right = -1, count = 0;
         int[] hist = new int[256];
         for (int i = 0; i < px.length; i++) {
@@ -363,26 +449,45 @@ final class IconMatte {
         int lo = 0, hi = 255, trim = count / 50;
         for (int n = 0; lo < 255 && (n += hist[lo]) <= trim; lo++) {}
         for (int n = 0; hi > 0 && (n += hist[hi]) <= trim; hi--) {}
-        float strength = Math.min(1f, Math.max(0f, (hi - lo - 18) / 105f));
+        float contrast = clamp01((hi - lo - 10) / 92f);
+        float mixRatio = Math.min(1f, clampedStrength / 100f);
+        float boost = Math.max(0f, (clampedStrength - 100) / 50f);
         float invWidth = 1f / Math.max(1, right - left);
+        float invHeight = 1f / Math.max(1, bottom - top);
+        float invRange = 1f / Math.max(1, hi - lo);
+        int lilac = activePalette[0], ice = activePalette[1], peach = activePalette[2];
+        int ink = activePalette[3], rose = activePalette[4], sky = activePalette[5];
         for (int y = 0; y < h; y++) {
-            float pos = Math.max(0f, Math.min(1f, (y - top) / (float) Math.max(1, bottom - top)));
-            int base = blend(palette[0], palette[1], Math.min(1f, pos * 2.1f));
-            int detail = blend(palette[2], palette[3], pos);
+            float pos = clamp01((y - top) * invHeight);
             for (int i = y * w; i < (y + 1) * w; i++) {
                 int p = px[i];
                 if ((p >>> 24) == 0) continue;
-                float tone = Math.max(0f, Math.min(1f, (luma(p) - lo) / (float) Math.max(1, hi - lo)));
-                int color = blend(base, detail, strength * tone);
+                float x = clamp01((i % w - left) * invWidth);
+                float tone = clamp01((luma(p) - lo) * invRange) * contrast;
+                // Keep warm and cool regions distinct even when they have the same luma.
+                float r = (p >>> 16 & 255), g = (p >>> 8 & 255), b = (p & 255);
+                float warm = clamp01((r - b) / 125f);
+                float cool = clamp01((Math.max(g, b) - r) / 145f);
+                float pink = clamp01((Math.min(r, b) - g) / 105f);
+                float dx = x - .32f, dy = pos - .67f;
+                float glow = clamp01(1f - 7f * dx * dx - 10f * dy * dy);
+                float sheen = clamp01(1f - Math.abs(pos + .42f * x - .52f) * 4.6f);
+                int body = blend(lilac, sky, clamp01(.35f * x + .56f * cool));
+                body = blend(body, ice, .12f + .24f * pos + .12f * sheen);
+                body = blend(body, peach, clamp01(.86f * warm + glow * (.93f - .65f * cool)));
+                body = blend(body, rose, clamp01(.74f * pink + .28f * pos * x));
+                int detail = blend(ink, rose, .32f * warm + .24f * pink);
+                int color = blend(body, detail, tone * (.80f + .16f * pos));
+                if (boost > 0f) {
+                    color = blend(color, ink, boost * (.08f + .15f * tone));
+                }
                 if (glass) {
-                    // Match the glass tile's upper-left reflection without applying
-                    // its translucent shell to thin lettering or the inner mark.
-                    float x = Math.max(0f, Math.min(1f, (i % w - left) * invWidth));
-                    float light = Math.max(0f, 1f - Math.abs(pos + .45f * x - .45f) * 4f);
-                    float shade = Math.max(0f, pos + .25f * x - .55f);
-                    color = blend(color, palette[3], shade * .32f);
-                    color = blend(color, 0xecf6ff, .12f);
-                    color = blend(color, 0xffffff, light * (.65f - .35f * strength * tone));
+                    float shade = clamp01(pos + .25f * x - .56f);
+                    color = blend(color, ink, shade * .22f);
+                    color = blend(color, ice, sheen * (.32f - .21f * tone));
+                }
+                if (mixRatio < 0.999f) {
+                    color = blend(p & 0x00ffffff, color, mixRatio);
                 }
                 px[i] = (p & 0xff000000) | color;
             }
@@ -400,5 +505,132 @@ final class IconMatte {
             color |= Math.round(a + (b - a) * t) << shift;
         }
         return color;
+    }
+
+    // Hue-preserving glossy crystal (G1): keeps rich brand hue intact while adding
+    // an upper curved glass specular dome, top-left white rim bevel, and lower depth.
+    static void applyFrostedMist(int[] px, int w, int h) {
+        applyGlossInternal(px, w, h, true, 100);
+    }
+
+    static void applyFrostedMist(int[] px, int w, int h, int glossPct) {
+        applyGlossInternal(px, w, h, true, glossPct);
+    }
+
+    // Gloss-only overlay (used when combined with theme gradient so gradient palette stays intact).
+    static void applyGlossOverlay(int[] px, int w, int h) {
+        applyGlossInternal(px, w, h, false, 100);
+    }
+
+    static void applyGlossOverlay(int[] px, int w, int h, int glossPct) {
+        applyGlossInternal(px, w, h, false, glossPct);
+    }
+
+    private static void applyGlossInternal(int[] px, int w, int h, boolean adjustHsl, int glossPct) {
+        int clampedGloss = Math.max(0, Math.min(150, glossPct));
+        if (clampedGloss == 0) return;
+        float gScale = clampedGloss / 100f;
+        float hslBlend = Math.min(1f, gScale);
+        int len = Math.min(px.length, w * h);
+        if (len <= 0 || w <= 0 || h <= 0) return;
+        int top = h, bottom = -1, left = w, right = -1;
+        int[] alpha = new int[len];
+        for (int i = 0; i < len; i++) {
+            int a = px[i] >>> 24;
+            alpha[i] = a;
+            if (a < 96) continue;
+            int y = i / w, x = i % w;
+            if (y < top) top = y;
+            if (y > bottom) bottom = y;
+            if (x < left) left = x;
+            if (x > right) right = x;
+        }
+        if (bottom < top) {
+            top = 0; bottom = h - 1; left = 0; right = w - 1;
+        }
+        int bw = Math.max(1, right - left);
+        int bh = Math.max(1, bottom - top);
+        boolean useRim = bw >= 6 && bh >= 6;
+        int rimStep = Math.max(1, Math.round(Math.min(bw, bh) / 56f));
+        for (int i = 0; i < len; i++) {
+            int p = px[i];
+            int a = alpha[i];
+            if (a == 0) continue;
+            int y = i / w, x = i % w;
+            float ny = clamp01((y - top) / (float) bh);
+            float nx = clamp01((x - left) / (float) bw);
+            float rimTl = 0f;
+            if (useRim) {
+                int tlX = x - rimStep, tlY = y - rimStep;
+                int tlA = (tlX >= 0 && tlY >= 0) ? alpha[tlY * w + tlX] : 0;
+                rimTl = Math.max(0f, (a - tlA) / 255f);
+            }
+            float origR = ((p >>> 16) & 255) / 255f;
+            float origG = ((p >>> 8) & 255) / 255f;
+            float origB = (p & 255) / 255f;
+            float nr = origR, ng = origG, nb = origB;
+            if (adjustHsl) {
+                float max = Math.max(nr, Math.max(ng, nb));
+                float min = Math.min(nr, Math.min(ng, nb));
+                float l = (max + min) * 0.5f;
+                float hue = 0f, s = 0f;
+                float d = max - min;
+                if (d > 1e-6f) {
+                    s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+                    if (max == nr) {
+                        hue = ((ng - nb) / d + (ng < nb ? 6f : 0f)) / 6f;
+                    } else if (max == ng) {
+                        hue = ((nb - nr) / d + 2f) / 6f;
+                    } else {
+                        hue = ((nr - ng) / d + 4f) / 6f;
+                    }
+                }
+                float ns = Math.min(0.88f, s * 0.90f);
+                float nl = l > 0.88f ? 0.88f + (l - 0.88f) * 0.92f : 0.18f + l * 0.72f;
+                if (ns <= 1e-6f) {
+                    nr = ng = nb = nl;
+                } else {
+                    float q = nl < 0.5f ? nl * (1f + ns) : nl + ns - nl * ns;
+                    float p2 = 2f * nl - q;
+                    nr = hueToRgb(p2, q, hue + 1f / 3f);
+                    ng = hueToRgb(p2, q, hue);
+                    nb = hueToRgb(p2, q, hue - 1f / 3f);
+                }
+                if (hslBlend < 0.999f) {
+                    nr = origR + (nr - origR) * hslBlend;
+                    ng = origG + (ng - origG) * hslBlend;
+                    nb = origB + (nb - origB) * hslBlend;
+                }
+            }
+            float dx = nx - 0.35f;
+            float arc = clamp01((0.48f - ny - 0.14f * dx * dx) / 0.10f);
+            float arcGrad = arc * (0.28f + 0.45f * clamp01(1f - ny * 1.8f)) * gScale;
+            float bot = clamp01((ny - 0.48f) * 1.4f);
+            // The pastel gradient already supplies depth. Avoid a second grey shadow.
+            float shadeScale = 1f - Math.min(0.42f, (adjustHsl ? .25f : .055f) * gScale) * bot;
+            if (!adjustHsl) arcGrad *= .52f;
+            float hl = Math.min(0.95f, arcGrad + 0.80f * gScale * rimTl);
+            int outR = clampByte(Math.round(nr * 255f * shadeScale * (1f - hl) + 255f * hl));
+            int outG = clampByte(Math.round(ng * 255f * shadeScale * (1f - hl) + 255f * hl));
+            int outB = clampByte(Math.round(nb * 255f * shadeScale * (1f - hl) + 255f * hl));
+            px[i] = (a << 24) | (outR << 16) | (outG << 8) | outB;
+        }
+    }
+
+    private static float clamp01(float v) {
+        return v < 0f ? 0f : Math.min(1f, v);
+    }
+
+    private static float hueToRgb(float p, float q, float t) {
+        if (t < 0f) t += 1f;
+        if (t > 1f) t -= 1f;
+        if (t < 1f / 6f) return p + (q - p) * 6f * t;
+        if (t < 0.5f) return q;
+        if (t < 2f / 3f) return p + (q - p) * (2f / 3f - t) * 6f;
+        return p;
+    }
+
+    private static int clampByte(int v) {
+        return v < 0 ? 0 : Math.min(255, v);
     }
 }

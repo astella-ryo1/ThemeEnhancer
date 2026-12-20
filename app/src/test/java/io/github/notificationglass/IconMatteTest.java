@@ -7,10 +7,23 @@ public final class IconMatteTest {
     }
 
     public static void main(String[] args) {
-        String rules = "one.app=1,other.app=2";
+        if (IconMatte.activeEffects(3, 0, 0) != 0 || IconMatte.activeEffects(3, 150, 0) != 1
+                || IconMatte.activeEffects(3, 0, 150) != 2 || IconMatte.activeEffects(0, 150, 150) != 0)
+            throw new AssertionError("zero strength must bypass the effect");
+        for (int radius = 0; radius <= 25; radius++) {
+            float size = IconMatte.fillRatio(radius, 1.3f);
+            if (size > 1 || size <= IconMatte.fillRatio(radius - 1, 1.3f)
+                    || size <= IconMatte.fillRatio(radius, 1.29f)) throw new AssertionError("icon geometry");
+        }
+        String rules = "one.app=1,other.app=2,fx.app=0.3,force.fx=2.1,keep.fx=1.0";
         check(IconMatte.mode(rules, "one.app") == IconMatte.KEEP, "keep");
         check(IconMatte.mode(rules, "other.app") == IconMatte.FORCE, "force");
         check(IconMatte.mode(rules, "app") == IconMatte.AUTO, "partial package name");
+        check(IconMatte.mode(rules, "fx.app") == IconMatte.AUTO && IconMatte.effectMask(rules, "fx.app", 0) == 3, "auto with fx");
+        check(IconMatte.mode(rules, "force.fx") == IconMatte.FORCE && IconMatte.effectMask(rules, "force.fx", 0) == 1, "force with fx");
+        check(IconMatte.mode(rules, "keep.fx") == IconMatte.KEEP && IconMatte.effectMask(rules, "keep.fx", 3) == 0, "keep with fx 0");
+        check(!IconMatte.hasExplicitEffect(rules, "one.app") && IconMatte.hasExplicitEffect(rules, "fx.app"), "explicit fx flag");
+        check(IconMatte.effectMask(rules, "one.app", 2) == 2, "fallback effect mask");
         for (int n : new int[]{96, 240}) {
             for (String kind : new String[]{"flat", "linear", "split", "badge", "ring", "circle",
                     "partial", "contrast", "rounded", "painting"}) {
@@ -63,15 +76,24 @@ public final class IconMatteTest {
         int[] mono = {0x00123456, -1, -1, -1, -1, 0x80ffffff, 0};
         IconMatte.applyThemeGradient(mono, 1, 7, stops, false);
         check(mono[0] == 0x00123456 && mono[6] == 0, "transparent padding");
-        check(mono[1] == stops[0] && mono[3] == stops[1], "gradient follows visible bounds");
+        check(mono[1] != mono[3] && mono[3] != mono[4], "gradient follows visible bounds");
         check(mono[2] != mono[1] && mono[2] != mono[3], "single-color gradient");
         check((mono[5] >>> 24) == 128, "alpha preserved");
         int[] layers = {0xff000000, 0xff888888, -1, 0xff000000, 0xff888888, -1};
         IconMatte.applyThemeGradient(layers, 3, 2, stops, false);
-        check(layers[3] == stops[1] && layers[5] == stops[3], "body and detail");
+        check((layers[3] >> 8 & 255) - (layers[5] >> 8 & 255) > 65, "body and detail");
         check((layers[3] & 255) > (layers[4] & 255) && (layers[4] & 255) > (layers[5] & 255),
                 "midtones retained");
-        System.out.println("theme gradient: 6 cases passed");
+        int[] equalLuma = {0xffff0000, 0xff004b00};
+        IconMatte.applyThemeGradient(equalLuma, 2, 1, stops, false);
+        check((equalLuma[0] >> 16 & 255) > (equalLuma[1] >> 16 & 255) + 35
+                && (equalLuma[0] & 255) + 30 < (equalLuma[1] & 255), "warm and cool marks");
+        int[] solid = new int[81];
+        java.util.Arrays.fill(solid, -1);
+        IconMatte.applyThemeGradient(solid, 9, 9, stops, false);
+        check((solid[56] >> 16 & 255) > (solid[56] & 255) && (solid[8] & 255) > (solid[8] >> 16 & 255),
+                "peach accent and cool body on a solid mark");
+        System.out.println("theme gradient: 8 cases passed");
         int[] glass = {0, -1, -1, -1, 0x80ffffff, -1, -1, -1, 0};
         IconMatte.applyThemeGradient(glass, 3, 3, stops, true);
         check(glass[0] == 0 && glass[8] == 0 && glass[4] >>> 24 == 128, "glass alpha");
@@ -81,5 +103,46 @@ public final class IconMatteTest {
         IconMatte.applyThemeGradient(detail, 2, 1, stops, true);
         check(detail[0] != detail[1], "glass detail");
         System.out.println("glass: 4 cases passed");
+        int[] mist = {0x00123456, 0xffff0000, 0xff00cc44, 0xff0066ff, 0xffffffff, 0x80ff0000};
+        IconMatte.applyFrostedMist(mist, 6, 1);
+        check(mist[0] == 0x00123456, "gloss transparent preserved");
+        int redR = (mist[1] >>> 16) & 255, redG = (mist[1] >>> 8) & 255, redB = (mist[1] & 255);
+        check(redR > redG + 40 && redR > redB + 40, "gloss keeps red hue");
+        int grnR = (mist[2] >>> 16) & 255, grnG = (mist[2] >>> 8) & 255, grnB = mist[2] & 255;
+        check(grnG > grnR + 20 && grnG > grnB + 10, "gloss keeps green hue");
+        int bluR = (mist[3] >>> 16) & 255, bluG = (mist[3] >>> 8) & 255, bluB = mist[3] & 255;
+        check(bluB > bluR + 30 && bluB > bluG + 10, "gloss keeps blue hue");
+        check((mist[5] >>> 24) == 0x80, "gloss preserves alpha");
+        int[] box = new int[16 * 16];
+        for (int y = 2; y < 14; y++) {
+            for (int x = 2; x < 14; x++) {
+                box[y * 16 + x] = 0xffff2222;
+            }
+        }
+        IconMatte.applyFrostedMist(box, 16, 16);
+        int topPx = box[3 * 16 + 8], botPx = box[12 * 16 + 8], rimPx = box[2 * 16 + 8];
+        check(((topPx >>> 8) & 255) > ((botPx >>> 8) & 255) + 40, "gloss upper dome brighter than bottom");
+        check(((rimPx >>> 8) & 255) > ((topPx >>> 8) & 255), "gloss top-left rim bevel brightest");
+        check(box[0] == 0, "gloss outer transparent untouched");
+        int[] over = new int[16 * 16];
+        for (int y = 2; y < 14; y++) {
+            for (int x = 2; x < 14; x++) over[y * 16 + x] = 0xffad80da;
+        }
+        IconMatte.applyGlossOverlay(over, 16, 16);
+        check(((over[3 * 16 + 8] >>> 16) & 255) > ((over[12 * 16 + 8] >>> 16) & 255) + 30, "gloss overlay upper brighter");
+        int[] zeroGloss = {0xff2266aa, 0xffcc4422};
+        IconMatte.applyFrostedMist(zeroGloss, 2, 1, 0);
+        check(zeroGloss[0] == 0xff2266aa && zeroGloss[1] == 0xffcc4422, "0% gloss leaves pixels untouched");
+        int[] zeroGrad = {0xff2266aa, 0xffcc4422};
+        IconMatte.applyThemeGradient(zeroGrad, 2, 1, stops, false, 0, 120);
+        check(zeroGrad[0] == 0xff2266aa && zeroGrad[1] == 0xffcc4422, "0% gradient leaves pixels untouched");
+        int[] halfGrad = {0xff00ff00, 0xff00ff00};
+        IconMatte.applyThemeGradient(halfGrad, 2, 1, stops, false, 50, 0);
+        check(halfGrad[0] != 0xff00ff00 && halfGrad[0] != stops[0], "50% gradient blends original and palette");
+        int[] shifted = IconMatte.shiftPaletteHue(stops, 120);
+        check(shifted[3] != stops[3] && (shifted[3] >>> 24) == 255, "hue shift rotates palette stop and keeps alpha");
+        int[] noShift = IconMatte.shiftPaletteHue(stops, 360);
+        check(noShift == stops, "360deg hue shift returns original palette");
+        System.out.println("glossy crystal & params: 14 cases passed");
     }
 }
