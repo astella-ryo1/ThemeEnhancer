@@ -9,8 +9,8 @@ final class IconMatte {
     }
 
     static float fillRatio(int radius, float scale) {
-        // Reserve enough room for both sliders at their maximum without clipping.
-        return Math.min(1f, .64f * scale * (1f + radius / 130f));
+        // 54% (default, radius=0) to 76% (radius=25) at scale=1.0; max 0.76 * 1.3 = 0.988 <= 1.0.
+        return Math.min(1f, (0.54f + radius * 0.0088f) * scale);
     }
 
     static int mode(String rules, String pkg) {

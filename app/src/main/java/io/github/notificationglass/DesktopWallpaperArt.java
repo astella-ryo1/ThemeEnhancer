@@ -498,7 +498,7 @@ final class DesktopWallpaperArt {
         if (cached != null && !cached.isRecycled()) {
             return cached;
         }
-        try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(LockWallpaper.ARCHIVE)) {
+        try (java.util.zip.ZipFile archive = new java.util.zip.ZipFile(LockWallpaper.archive())) {
             java.util.zip.ZipEntry entry = archive.getEntry(LockWallpaper.IMAGES[target]);
             if (entry == null) {
                 return null;

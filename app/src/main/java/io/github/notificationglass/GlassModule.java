@@ -191,6 +191,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private final List<XC_MethodHook.Unhook> volumeHooks = new ArrayList<>();
         private boolean volumeHooksInstalled;
         private final ShutdownAppearance shutdownAppearance;
+        private final SideGestureAppearance sideGestureAppearance;
         private volatile int volumeStyle = ThemePreferences.VOLUME_STYLE_GRADIENT;
         private volatile int powerSliderStyle = ThemePreferences.POWER_SLIDER_GLASS;
         private ControlCenterTheme controlCenterTheme;
@@ -314,6 +315,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             volume = new VolumeAppearance(backgrounds, decoration, this::currentVolumeStyle, () -> lockWallpaper);
             shutdownAppearance = new ShutdownAppearance(this::systemUiModificationsEnabled,
                     () -> powerSliderStyle, () -> lockWallpaper);
+            sideGestureAppearance = new SideGestureAppearance(this::systemUiModificationsEnabled,
+                    () -> characterArtEnabled, () -> phoneArtEnabled, () -> lockWallpaper);
             shadeDetails = new DefaultShadeDetails(loader,
                     () -> activeStyle == Style.GLASS && canUseGlass(context),
                     this::currentShadeStyle, panelTint, outline, rowBlur, () -> lockWallpaper);
@@ -373,6 +376,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 installOptional(installed, lockCharging::install);
                 installOptional(installed, outline::installLockOverlay);
                 installOptional(installed, shutdownAppearance::install);
+                installOptional(installed, sideGestureAppearance::install);
                 installOptional(installed, this::installDynamicLightPanelHooks);
                 addHook(installed, applicationCreate, new XC_MethodHook() {
                     @Override
@@ -627,6 +631,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                             respondToSystemLockStyle(goAsync(), intent, receiverContext);
                             return;
                         }
+                        if (isOrderedBroadcast() && intent.hasExtra(ControlActivity.APPLY_BUILTIN_THEME_PATH)) {
+                            respondToBuiltInThemeApply(goAsync(), intent, receiverContext);
+                            return;
+                        }
                         String status = handleControl(intent);
                         if (isOrderedBroadcast()) {
                             setResult(Activity.RESULT_OK, status, null);
@@ -708,6 +716,44 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     pending.finish();
                 }
             }, "NotificationGlass shortcuts").start();
+        }
+
+        private void respondToBuiltInThemeApply(
+                BroadcastReceiver.PendingResult pending, Intent intent, Context app) {
+            new Thread(() -> {
+                Bundle response = new Bundle();
+                try {
+                    if (intent.getBooleanExtra(ControlActivity.LOCK_SYSTEM_APPLY_GUARD, false)) {
+                        ThemePreferences.writeLockSystemApplyGuard(context, true);
+                    }
+                    String themePath = intent.getStringExtra(ControlActivity.APPLY_BUILTIN_THEME_PATH);
+                    boolean directStarted = false;
+                    if (themePath != null && !themePath.isEmpty()) {
+                        try {
+                            Intent applyIntent = BuiltInThemeStore.buildDirectApplyIntent(themePath);
+                            directStarted = app.startService(applyIntent) != null;
+                        } catch (Throwable error) {
+                            XposedBridge.log(error);
+                            response.putString(ControlActivity.BUILTIN_THEME_ERROR,
+                                    error.getClass().getSimpleName() + ": " + error.getMessage());
+                        }
+                    }
+                    response.putBoolean(ControlActivity.BUILTIN_THEME_DIRECT_STARTED, directStarted);
+                    response.putBoolean(ControlActivity.CUSTOM_THEME_ACTIVE,
+                            ThemePreferences.isCustomThemeApplied());
+                    pending.setResult(Activity.RESULT_OK,
+                            directStarted ? "已调用系统主题应用服务" : "系统主题应用服务未响应，转由主题商店打开",
+                            response);
+                } catch (Throwable error) {
+                    XposedBridge.log(error);
+                    response.putBoolean(ControlActivity.BUILTIN_THEME_DIRECT_STARTED, false);
+                    response.putString(ControlActivity.BUILTIN_THEME_ERROR,
+                            error.getClass().getSimpleName() + ": " + error.getMessage());
+                    pending.setResult(Activity.RESULT_CANCELED, "内置主题切换失败", response);
+                } finally {
+                    pending.finish();
+                }
+            }, "NotificationGlass builtin theme").start();
         }
 
         private final SystemLockStyleBridge lockStyles = new SystemLockStyleBridge(lockGlass);

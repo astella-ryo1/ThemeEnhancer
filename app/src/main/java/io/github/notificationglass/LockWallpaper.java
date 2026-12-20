@@ -49,12 +49,25 @@ final class LockWallpaper {
     static final String PORTRAIT_MIRROR = "io.github.notificationglass.lock_portrait_variant";
     static final float MAX_LAYER_BLUR_DP = 20f;
     private static final String THEME_VALUE = "33d273715c7548";
-    private static final String THEME_ID = "AD210034B4CB404E912E424B3329CBBA";
     private static final String UNLOCK_ENGINE_PKG = "oplus_customize_unlock_change_pkg";
     private static final String UIENGINE_PACKAGE = "com.oplus.uiengine";
     private static final File CONFIG = new File("/data/theme/config");
-    static final File ARCHIVE = new File("/data/theme/applying/livewallpaper",
-            THEME_ID);
+    private static final File ARCHIVE_DIR = new File("/data/theme/applying/livewallpaper");
+    private static final File ORIGINAL_ARCHIVE = new File(ARCHIVE_DIR, ThemePreferences.CUSTOM_THEME_ID);
+    private static final File LOCAL_ARCHIVE = new File(ARCHIVE_DIR, ThemePreferences.LOCAL_THEME_ID);
+
+    static File archive() {
+        return selectArchive(ThemePreferences.wallpaperThemeId(), ORIGINAL_ARCHIVE, LOCAL_ARCHIVE);
+    }
+
+    static File selectArchive(String id, File original, File local) {
+        boolean useLocal = ThemePreferences.LOCAL_THEME_ID.equals(id);
+        File preferred = useLocal ? local : original;
+        File fallback = useLocal ? original : local;
+        if (preferred.isFile() && preferred.canRead() && preferred.length() > 0) return preferred;
+        return fallback.isFile() && fallback.canRead() && fallback.length() > 0 ? fallback : preferred;
+    }
+
     static final String[] IMAGES = {
         "assets/bz_0.png", "assets/bz_1.png", "assets/bz_2.png", "assets/bz_3.jpg"
     };
@@ -165,6 +178,7 @@ final class LockWallpaper {
         }
     };
     private long configModified = -1;
+    private long configLength = -1;
     private boolean matchingTheme;
     private boolean matchingScopeTheme;
     private static volatile long cachedScopeConfigModified = Long.MIN_VALUE;
@@ -720,7 +734,7 @@ final class LockWallpaper {
         if (image == null && variant == CHIBI && target >= 0) {
             image = ChibiWallpaperFollow.build(context, target, false, false);
         }
-        if (image == null) image = readNoPhonePortrait(variant, ARCHIVE);
+        if (image == null) image = readNoPhonePortrait(variant, archive());
         if (image != null && !image.isRecycled() && variant == lockVariant && target == clockTarget(variant)) {
             clockFrame = new ClockFrame(variant, target, image);
         }
@@ -1447,7 +1461,7 @@ final class LockWallpaper {
             return false;
         }
         File appArchive = new File("/data/theme", themePackage());
-        File archive = variant == DEFAULT ? appArchive : ARCHIVE;
+        File archive = variant == DEFAULT ? appArchive : archive();
         long time = archive.lastModified();
         long length = archive.length();
         if (decoded != variant || decodedPhoneArt != showPhone || decodedChibiFollow != followChibi
@@ -1526,8 +1540,10 @@ final class LockWallpaper {
 
     private void refreshThemeConfig() {
         long time = CONFIG.lastModified();
-        if (time != configModified) {
+        long length = CONFIG.length();
+        if (time != configModified || length != configLength) {
             configModified = time;
+            configLength = length;
             try {
                 String config = new String(Files.readAllBytes(CONFIG.toPath()), StandardCharsets.UTF_8);
                 JSONObject data = new JSONObject(config);
@@ -1545,7 +1561,7 @@ final class LockWallpaper {
     private static boolean containsTheme(JSONArray themes, String name) {
         for (int i = 0; themes != null && i < themes.length(); i++) {
             JSONObject item = themes.optJSONObject(i);
-            if (item != null && THEME_ID.equals(item.optString("fromPkg"))) {
+            if (item != null && ThemePreferences.CUSTOM_THEME_WHITELIST.contains(item.optString("fromPkg"))) {
                 String entry = item.optString("name");
                 if (name == null || entry.equals(name) || entry.startsWith(name + "_")) {
                     return true;

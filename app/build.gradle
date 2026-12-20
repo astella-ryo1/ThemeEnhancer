@@ -11,12 +11,16 @@ android {
         minSdk 33
         targetSdk 34
         versionCode 69
-        versionName '0.50'
+        versionName '0.60'
     }
 
     sourceSets.main {
         java.srcDir '../lock-artwork-shared/src/main/java'
         assets.srcDir '../lock-artwork-shared/src/main/assets'
+    }
+
+    androidResources {
+        noCompress += 'theme'
     }
 
     compileOptions {

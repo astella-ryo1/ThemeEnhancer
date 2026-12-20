@@ -288,8 +288,9 @@ final class CustomWallpaperStore {
             } catch (Exception | OutOfMemoryError ignored) {
             }
         }
-        if (showPhone && LockWallpaper.ARCHIVE.isFile()) {
-            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(LockWallpaper.ARCHIVE)) {
+        File wallpaperArchive = showPhone ? LockWallpaper.archive() : null;
+        if (wallpaperArchive != null && wallpaperArchive.isFile()) {
+            try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(wallpaperArchive)) {
                 java.util.zip.ZipEntry entry = zip.getEntry(LockWallpaper.IMAGES[preset]);
                 if (entry != null) {
                     try (InputStream in = zip.getInputStream(entry)) {

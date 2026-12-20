@@ -6,6 +6,7 @@
 
     <queries>
         <package android:name="com.oplus.wallpapers" />
+        <package android:name="com.heytap.themestore" />
         <package android:name="com.android.systemui" />
         <package android:name="com.android.settings" />
         <package android:name="com.android.contacts" />

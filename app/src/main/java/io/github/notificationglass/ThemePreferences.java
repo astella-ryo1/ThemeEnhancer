@@ -16,11 +16,19 @@ import java.util.Set;
 
 final class ThemePreferences {
     static final String CUSTOM_THEME_ID = "AD210034B4CB404E912E424B3329CBBA";
-    static final Set<String> CUSTOM_THEME_WHITELIST = Set.of(CUSTOM_THEME_ID);
+    static final String LOCAL_THEME_ID = "local_" + CUSTOM_THEME_ID;
+    static final Set<String> CUSTOM_THEME_WHITELIST = Set.of(CUSTOM_THEME_ID, LOCAL_THEME_ID);
     private static final File THEME_CONFIG = new File("/data/theme/config");
-    private static volatile long cachedThemeConfigModified = Long.MIN_VALUE;
-    private static volatile long cachedThemeConfigLength = -1L;
-    private static volatile boolean cachedCustomThemeApplied;
+    private record ThemeState(long modified, long length, boolean applied, String wallpaperId) {}
+    private static volatile ThemeState cachedTheme = new ThemeState(Long.MIN_VALUE, -1, false, "");
+    private static volatile long cachedIconConfigModified = Long.MIN_VALUE;
+    private static volatile long cachedIconConfigLength = -1L;
+    private static volatile boolean cachedIconPackFromCustomTheme;
+    static final String KEY_UX_ICON_CONFIG = "key_ux_icon_config";
+    static final String KEY_ICON_PACK_NAME = "icon_pack_name";
+    static final String KEY_THEME_UUID = "persist.sys.oppo.theme_uuid";
+    static final String KEY_LAUNCHER_THEME_FLAG = "launcher_theme_flag";
+    static final String KEY_UXICON_CONFIG_VERSION = "uxicon.config_version";
     private static final String KEY = "io.github.notificationglass.dark_theme";
     private static final String BANNER_KEY = "io.github.notificationglass.banner_sync";
     private static final String FLUID_CLOUD_GLASS = "io.github.notificationglass.fluid_cloud_glass";
@@ -270,36 +278,85 @@ final class ThemePreferences {
     }
 
     static boolean isCustomThemeApplied() {
+        return themeState().applied();
+    }
+
+    static String wallpaperThemeId() {
+        return themeState().wallpaperId();
+    }
+
+    private static ThemeState themeState() {
         long modified = THEME_CONFIG.lastModified();
         long length = THEME_CONFIG.length();
-        if (modified == cachedThemeConfigModified && length == cachedThemeConfigLength) {
-            return cachedCustomThemeApplied;
+        ThemeState state = cachedTheme;
+        if (modified == state.modified() && length == state.length()) {
+            return state;
+        }
+        if (length > 0) {
+            try {
+                JSONObject data = new JSONObject(new String(
+                        Files.readAllBytes(THEME_CONFIG.toPath()), StandardCharsets.UTF_8));
+                String lock = customThemeId(data.optJSONArray("lock"));
+                String other = customThemeId(data.optJSONArray("other"));
+                String wallpaper = customThemeId(data.optJSONArray("wallpaper"));
+                if (wallpaper.isEmpty()) wallpaper = lock.isEmpty() ? other : lock;
+                state = new ThemeState(modified, length, !lock.isEmpty() || !other.isEmpty(), wallpaper);
+                cachedTheme = state;
+                return state;
+            } catch (Exception unavailable) {
+                // ColorOS may still be replacing config. Retry on the next read.
+                return new ThemeState(modified, length, false, "");
+            }
+        }
+        return cachedTheme = new ThemeState(modified, length, false, "");
+    }
+
+    private static String customThemeId(JSONArray entries) {
+        for (int i = 0; entries != null && i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null) continue;
+            String id = item.optString("fromPkg");
+            if (CUSTOM_THEME_WHITELIST.contains(id)) return id;
+        }
+        return "";
+    }
+
+    static boolean isIconPackFromCustomTheme() {
+        long modified = THEME_CONFIG.lastModified();
+        long length = THEME_CONFIG.length();
+        if (modified == cachedIconConfigModified && length == cachedIconConfigLength) {
+            return cachedIconPackFromCustomTheme;
         }
         boolean matched = false;
         try {
             if (THEME_CONFIG.isFile() && length > 0) {
                 String raw = new String(Files.readAllBytes(THEME_CONFIG.toPath()), StandardCharsets.UTF_8);
                 JSONObject data = new JSONObject(raw);
-                matched = containsCustomTheme(data.optJSONArray("lock"))
-                        || containsCustomTheme(data.optJSONArray("other"));
+                JSONArray icons = data.optJSONArray("icons");
+                if (icons != null && icons.length() > 0) {
+                    int validCount = 0;
+                    boolean allCustom = true;
+                    for (int i = 0; i < icons.length(); i++) {
+                        JSONObject item = icons.optJSONObject(i);
+                        if (item == null) {
+                            continue;
+                        }
+                        validCount++;
+                        if (!CUSTOM_THEME_WHITELIST.contains(item.optString("fromPkg"))) {
+                            allCustom = false;
+                            break;
+                        }
+                    }
+                    matched = validCount > 0 && allCustom;
+                }
             }
         } catch (Exception unavailable) {
-            matched = false;
+            return false;
         }
-        cachedThemeConfigModified = modified;
-        cachedThemeConfigLength = length;
-        cachedCustomThemeApplied = matched;
+        cachedIconConfigModified = modified;
+        cachedIconConfigLength = length;
+        cachedIconPackFromCustomTheme = matched;
         return matched;
-    }
-
-    private static boolean containsCustomTheme(JSONArray entries) {
-        for (int i = 0; entries != null && i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item != null && CUSTOM_THEME_WHITELIST.contains(item.optString("fromPkg"))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     static String readCurrentThemeName(Context context) {
@@ -442,6 +499,26 @@ final class ThemePreferences {
 
     static Uri iconStyleUri() {
         return Settings.Global.getUriFor(ICON_STYLE);
+    }
+
+    static Uri uxIconConfigUri() {
+        return Settings.System.getUriFor(KEY_UX_ICON_CONFIG);
+    }
+
+    static Uri iconPackNameUri() {
+        return Settings.System.getUriFor(KEY_ICON_PACK_NAME);
+    }
+
+    static Uri themeUuidUri() {
+        return Settings.System.getUriFor(KEY_THEME_UUID);
+    }
+
+    static Uri launcherThemeFlagUri() {
+        return Settings.Secure.getUriFor(KEY_LAUNCHER_THEME_FLAG);
+    }
+
+    static Uri uxIconConfigVersionUri() {
+        return Settings.Global.getUriFor(KEY_UXICON_CONFIG_VERSION);
     }
 
     static int readIconStyle(Context context) {

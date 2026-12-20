@@ -675,7 +675,7 @@ final class LockPageBackgroundSync {
             return null;
         }
         fallbackCardWallpaperTried = true;
-        File archive = LockWallpaper.ARCHIVE;
+        File archive = LockWallpaper.archive();
         if (!archive.isFile() || !archive.canRead()) {
             return null;
         }
@@ -2983,7 +2983,7 @@ final class LockPageBackgroundSync {
     }
 
     private static Bitmap decodeZipPortrait(String entryName, BitmapFactory.Options opts) {
-        File archive = LockWallpaper.ARCHIVE;
+        File archive = LockWallpaper.archive();
         if (!archive.isFile() || !archive.canRead()) {
             return null;
         }
