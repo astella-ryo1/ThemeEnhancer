@@ -379,8 +379,26 @@ final class IconMatte {
 
     // Vertical stops sampled from the adapted folder, compass and notes icons.
     static int[] themePalette() {
-        // Periwinkle, ice, peach, violet ink, rose and cool blue.
-        return new int[]{0xffb3baff, 0xfff9faff, 0xffffd6ae, 0xff8056c2, 0xffffbadb, 0xffa3ddff};
+        // Top, body, secondary structure, fine detail, small accent.
+        return new int[]{0xfff9dffb, 0xfffafbfe, 0xffffcbf6, 0xff925fc5, 0xffffe9ce};
+    }
+
+    static int[] glassPalette() {
+        return new int[]{0xffe0e5ff, 0xfffbfdff, 0xffcdd7ff, 0xff8568bf, 0xffffe6da};
+    }
+
+    // Only the coloured layers inherit the tile hue. Keep the white body neutral.
+    static int[] accentPalette(int accent) {
+        if (accent < 0) return themePalette();
+        int tint = accent & 0xffffff;
+        // A pastel tile still needs a legible secondary mark on white.
+        float pale = clamp01((luma(tint) - 165) / 75f);
+        int shadow = blend(tint, 0x39334f, .25f + .32f * pale);
+        int surface = blend(tint, 0xffffff, .28f);
+        int secondary = blend(surface, shadow, .08f + .24f * pale);
+        return new int[]{0xff000000 | blend(surface, 0xffffff, .76f), 0xfffcfcfe,
+                0xff000000 | secondary, 0xff000000 | shadow,
+                0xff000000 | blend(surface, 0xffffff, .50f)};
     }
 
     static int[] shiftPaletteHue(int[] palette, int hueShiftDeg) {
@@ -434,57 +452,61 @@ final class IconMatte {
         if (clampedStrength == 0) return;
         int[] activePalette = hueShiftDeg != 0 ? shiftPaletteHue(palette, hueShiftDeg) : palette;
         int top = h, bottom = -1, left = w, right = -1, count = 0;
-        int[] hist = new int[256];
+        // Find the dominant foreground colour independently of its brightness.
+        // A dark glyph and a white glyph should both get a white body.
+        int[] bins = new int[512];
+        int peak = 0, dominant = 0;
         for (int i = 0; i < px.length; i++) {
-            if ((px[i] >>> 24) < 128) continue;
+            int p = px[i];
+            if ((p >>> 24) < 128) continue;
             top = Math.min(top, i / w);
             bottom = i / w;
             left = Math.min(left, i % w);
             right = Math.max(right, i % w);
-            hist[luma(px[i])]++;
+            int bin = ((p >> 15) & 448) | ((p >> 10) & 56) | ((p >> 5) & 7);
+            if (++bins[bin] > peak) {
+                peak = bins[bin];
+                dominant = p;
+            }
             count++;
         }
         if (count == 0) return;
-        // Keep narrow highlights but ignore isolated resampling noise.
-        int lo = 0, hi = 255, trim = count / 50;
-        for (int n = 0; lo < 255 && (n += hist[lo]) <= trim; lo++) {}
-        for (int n = 0; hi > 0 && (n += hist[hi]) <= trim; hi--) {}
-        float contrast = clamp01((hi - lo - 10) / 92f);
+        int[] histogram = new int[256];
+        for (int p : px) {
+            if ((p >>> 24) >= 128) histogram[structureDistance(p, dominant)]++;
+        }
+        // Reserve stronger tones for minority shapes, even on complex artwork.
+        int pivot = 0;
+        for (int n = 0; pivot < 255 && (n += histogram[pivot]) < count * .55f; pivot++) {}
+        float start = Math.max(12f, pivot * .82f);
+        int upper = 255;
+        for (int n = 0; upper > 0 && (n += histogram[upper]) <= count / 40; upper--) {}
+        float range = Math.max(55f, Math.min(165f, upper - start));
         float mixRatio = Math.min(1f, clampedStrength / 100f);
         float boost = Math.max(0f, (clampedStrength - 100) / 50f);
         float invWidth = 1f / Math.max(1, right - left);
         float invHeight = 1f / Math.max(1, bottom - top);
-        float invRange = 1f / Math.max(1, hi - lo);
-        int lilac = activePalette[0], ice = activePalette[1], peach = activePalette[2];
-        int ink = activePalette[3], rose = activePalette[4], sky = activePalette[5];
         for (int y = 0; y < h; y++) {
             float pos = clamp01((y - top) * invHeight);
+            float wash = clamp01(1f - pos / (glass ? .50f : .55f));
+            int base = blend(activePalette[1], activePalette[0], wash);
             for (int i = y * w; i < (y + 1) * w; i++) {
                 int p = px[i];
                 if ((p >>> 24) == 0) continue;
                 float x = clamp01((i % w - left) * invWidth);
-                float tone = clamp01((luma(p) - lo) * invRange) * contrast;
-                // Keep warm and cool regions distinct even when they have the same luma.
-                float r = (p >>> 16 & 255), g = (p >>> 8 & 255), b = (p & 255);
-                float warm = clamp01((r - b) / 125f);
-                float cool = clamp01((Math.max(g, b) - r) / 145f);
-                float pink = clamp01((Math.min(r, b) - g) / 105f);
-                float dx = x - .32f, dy = pos - .67f;
-                float glow = clamp01(1f - 7f * dx * dx - 10f * dy * dy);
-                float sheen = clamp01(1f - Math.abs(pos + .42f * x - .52f) * 4.6f);
-                int body = blend(lilac, sky, clamp01(.35f * x + .56f * cool));
-                body = blend(body, ice, .12f + .24f * pos + .12f * sheen);
-                body = blend(body, peach, clamp01(.86f * warm + glow * (.93f - .65f * cool)));
-                body = blend(body, rose, clamp01(.74f * pink + .28f * pos * x));
-                int detail = blend(ink, rose, .32f * warm + .24f * pink);
-                int color = blend(body, detail, tone * (.80f + .16f * pos));
-                if (boost > 0f) {
-                    color = blend(color, ink, boost * (.08f + .15f * tone));
+                float tone = clamp01((structureDistance(p, dominant) - start) / range);
+                tone *= 1.55f - .55f * tone;
+                int detail = blend(activePalette[2], activePalette[3],
+                        (.28f + .22f * pos + .15f * boost) * tone);
+                if (tone > .5f && (p >> 16 & 255) - (p & 255) > 55) {
+                    detail = blend(detail, activePalette[4], .52f);
                 }
+                int color = blend(base, detail, tone);
+                if (boost > 0f) color = blend(color, activePalette[0], boost * .20f * wash);
                 if (glass) {
-                    float shade = clamp01(pos + .25f * x - .56f);
-                    color = blend(color, ink, shade * .22f);
-                    color = blend(color, ice, sheen * (.32f - .21f * tone));
+                    float sheen = clamp01(1f - Math.abs(pos + .42f * x - .52f) * 4.6f);
+                    color = blend(color, activePalette[2], clamp01(pos + .25f * x - .82f) * .30f);
+                    color = blend(color, 0xffffff, sheen * (.42f - .32f * tone));
                 }
                 if (mixRatio < 0.999f) {
                     color = blend(p & 0x00ffffff, color, mixRatio);
@@ -492,6 +514,13 @@ final class IconMatte {
                 px[i] = (p & 0xff000000) | color;
             }
         }
+    }
+
+    private static int structureDistance(int p, int body) {
+        int dr = Math.abs((p >> 16 & 255) - (body >> 16 & 255));
+        int dg = Math.abs((p >> 8 & 255) - (body >> 8 & 255));
+        int db = Math.abs((p & 255) - (body & 255));
+        return (Math.abs(luma(p) - luma(body)) + Math.max(dr, Math.max(dg, db))) / 2;
     }
 
     private static int luma(int p) {
@@ -607,8 +636,8 @@ final class IconMatte {
             float arcGrad = arc * (0.28f + 0.45f * clamp01(1f - ny * 1.8f)) * gScale;
             float bot = clamp01((ny - 0.48f) * 1.4f);
             // The pastel gradient already supplies depth. Avoid a second grey shadow.
-            float shadeScale = 1f - Math.min(0.42f, (adjustHsl ? .25f : .055f) * gScale) * bot;
-            if (!adjustHsl) arcGrad *= .52f;
+            float shadeScale = 1f - Math.min(0.42f, (adjustHsl ? .25f : .028f) * gScale) * bot;
+            if (!adjustHsl) arcGrad *= .25f + .42f * clamp01((.95f - ng) * 3f);
             float hl = Math.min(0.95f, arcGrad + 0.80f * gScale * rimTl);
             int outR = clampByte(Math.round(nr * 255f * shadeScale * (1f - hl) + 255f * hl));
             int outG = clampByte(Math.round(ng * 255f * shadeScale * (1f - hl) + 255f * hl));

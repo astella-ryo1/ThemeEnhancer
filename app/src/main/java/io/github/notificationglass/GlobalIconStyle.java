@@ -683,10 +683,11 @@ final class GlobalIconStyle {
         int[] px = new int[mw * mh];
         target.getPixels(px, 0, mw, 0, 0, mw, mh);
         if (wantGradient) {
-            int[] palette = IconMatte.themePalette();
-            if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
-                applyTileTint(palette, palette.length, 1, accent, false);
-            }
+            int[] palette = switch (style) {
+                case ThemePreferences.ICON_STYLE_GRADIENT -> IconMatte.accentPalette(accent);
+                case ThemePreferences.ICON_STYLE_GLASS -> IconMatte.glassPalette();
+                default -> IconMatte.themePalette();
+            };
             IconMatte.applyThemeGradient(px, mw, mh, palette, style == ThemePreferences.ICON_STYLE_GLASS,
                     gradientStrength, gradientHue);
             if (wantGloss) {
@@ -1544,7 +1545,7 @@ final class GlobalIconStyle {
                 ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
-        String tintSig = "|cs5:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
+        String tintSig = "|cs8:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
         return "v15|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
                 + "|" + gOrnament + "|" + gContrast + "|" + gSaturation
                 + (removeBg ? "|rb6:" + ThemePreferences.iconRules(ctx).hashCode() + tintSig : "");

@@ -76,33 +76,35 @@ public final class IconMatteTest {
         int[] mono = {0x00123456, -1, -1, -1, -1, 0x80ffffff, 0};
         IconMatte.applyThemeGradient(mono, 1, 7, stops, false);
         check(mono[0] == 0x00123456 && mono[6] == 0, "transparent padding");
-        check(mono[1] != mono[3] && mono[3] != mono[4], "gradient follows visible bounds");
-        check(mono[2] != mono[1] && mono[2] != mono[3], "single-color gradient");
-        check((mono[5] >>> 24) == 128, "alpha preserved");
-        int[] layers = {0xff000000, 0xff888888, -1, 0xff000000, 0xff888888, -1};
-        IconMatte.applyThemeGradient(layers, 3, 2, stops, false);
-        check((layers[3] >> 8 & 255) - (layers[5] >> 8 & 255) > 65, "body and detail");
-        check((layers[3] & 255) > (layers[4] & 255) && (layers[4] & 255) > (layers[5] & 255),
-                "midtones retained");
-        int[] equalLuma = {0xffff0000, 0xff004b00};
-        IconMatte.applyThemeGradient(equalLuma, 2, 1, stops, false);
-        check((equalLuma[0] >> 16 & 255) > (equalLuma[1] >> 16 & 255) + 35
-                && (equalLuma[0] & 255) + 30 < (equalLuma[1] & 255), "warm and cool marks");
-        int[] solid = new int[81];
-        java.util.Arrays.fill(solid, -1);
-        IconMatte.applyThemeGradient(solid, 9, 9, stops, false);
-        check((solid[56] >> 16 & 255) > (solid[56] & 255) && (solid[8] & 255) > (solid[8] >> 16 & 255),
-                "peach accent and cool body on a solid mark");
-        System.out.println("theme gradient: 8 cases passed");
+        check(mono[1] == stops[0] && mono[3] != mono[1], "gradient follows visible bounds");
+        check(mono[4] == stops[1] && mono[5] >>> 24 == 128, "neutral lower body and alpha");
+        for (int[] palette : new int[][]{stops, IconMatte.accentPalette(0x188b48), IconMatte.glassPalette()}) {
+            boolean glass = palette[0] == IconMatte.glassPalette()[0];
+            int[] solid = new int[100];
+            java.util.Arrays.fill(solid, 0xffff0000);
+            IconMatte.applyThemeGradient(solid, 10, 10, palette, glass);
+            int whites = 0;
+            for (int pixel : solid) {
+                if ((pixel >> 16 & 255) >= 240 && (pixel >> 8 & 255) >= 240 && (pixel & 255) >= 240) whites++;
+            }
+            check(whites >= 60, "white majority even on solid red");
+            int[] layers = {-1, -1, -1, 0xffaaaaaa, 0xff000000};
+            IconMatte.applyThemeGradient(layers, 5, 1, palette, glass);
+            check(layers[2] != layers[3] && layers[3] != layers[4], "minority and midtones retained");
+            int[] inverse = {0xff000000, 0xff000000, 0xff000000, -1};
+            IconMatte.applyThemeGradient(inverse, 4, 1, palette, glass);
+            check(inverse[0] == layers[0] && inverse[3] != inverse[0], "dark or light body");
+        }
+        int[] green = IconMatte.accentPalette(0x008000);
+        check((green[0] >> 8 & 255) > (green[0] & 255) && green[1] == 0xfffcfcfe, "accent stays local");
         int[] glass = {0, -1, -1, -1, 0x80ffffff, -1, -1, -1, 0};
-        IconMatte.applyThemeGradient(glass, 3, 3, stops, true);
+        IconMatte.applyThemeGradient(glass, 3, 3, IconMatte.glassPalette(), true);
         check(glass[0] == 0 && glass[8] == 0 && glass[4] >>> 24 == 128, "glass alpha");
-        check((glass[3] & 255) > (glass[5] & 255), "glass reflection");
-        check(glass[7] != stops[1], "glass lower shading");
-        int[] detail = {0xff000000, -1};
-        IconMatte.applyThemeGradient(detail, 2, 1, stops, true);
-        check(detail[0] != detail[1], "glass detail");
-        System.out.println("glass: 4 cases passed");
+        check(glass[3] != glass[5] && glass[7] != glass[3], "glass reflection and shading");
+        int[] pastel = {0xff90aa80, 0xff90aa80, 0xff90aa80, 0xffbfd4bf};
+        IconMatte.applyThemeGradient(pastel, 4, 1, IconMatte.accentPalette(0xf5e9fd), false);
+        check((pastel[0] >> 8 & 255) - (pastel[3] >> 8 & 255) >= 32, "pastel theme detail contrast");
+        System.out.println("white gradients: 16 cases passed");
         int[] mist = {0x00123456, 0xffff0000, 0xff00cc44, 0xff0066ff, 0xffffffff, 0x80ff0000};
         IconMatte.applyFrostedMist(mist, 6, 1);
         check(mist[0] == 0x00123456, "gloss transparent preserved");
