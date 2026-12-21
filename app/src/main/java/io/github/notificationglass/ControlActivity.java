@@ -116,6 +116,8 @@ public final class ControlActivity extends Activity {
     static final String SHORTCUT_QUERY = "shortcut_query";
     static final String SHORTCUT_SIDE = "shortcut_side";
     static final String SHORTCUT_ACTION = "shortcut_action";
+    static final String IMPORT_SHORTCUT_START = "import_shortcut_start";
+    static final String IMPORT_SHORTCUT_END = "import_shortcut_end";
     static final String SHORTCUT_START_VALUE = "shortcut_start_value";
     static final String SHORTCUT_END_VALUE = "shortcut_end_value";
     static final String SHORTCUT_PICTORIAL_AVAILABLE = "shortcut_pictorial_available";
@@ -199,6 +201,7 @@ public final class ControlActivity extends Activity {
     private static final int MATERIAL_SOLID_PAGE = 13;
     private static final int MATERIAL_GRADIENT_PAGE = 14;
     private static final int ICON_CUSTOM_STYLE_PAGE = 15;
+    private static final int DEVICE_INFO_PAGE = 16;
     private static final int MATERIAL_PREVIEW_ALL = 0;
     private static final int MATERIAL_PREVIEW_GLASS = 1;
     private static final int MATERIAL_PREVIEW_SOLID = 2;
@@ -214,7 +217,7 @@ public final class ControlActivity extends Activity {
             & ~((1 << LockWallpaper.scopeIndex(SYSTEM_UI)) | (1 << LockWallpaper.scopeIndex("com.android.incallui")));
     private static final String[] PAGE_TITLES = {"主题增强测试", "功能", "更多", "通知与控制中心", "锁屏",
             "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标",
-            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数", "自定义图标样式"};
+            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数", "自定义图标样式", "设备信息"};
     private static final Style[] NOTIFICATION_STYLES = new Style[]{
             Style.OFF, Style.GLASS, Style.COLOR, Style.FLAT_GLASS, Style.LIQUID_GLASS};
     private static final int[] VOLUME_STYLE_VALUES = {
@@ -296,9 +299,15 @@ public final class ControlActivity extends Activity {
     private TextView activation;
     private TextView activationTagline;
     private TextView framework;
+    private TextView deviceEntryNote;
     private TextView deviceModel;
     private TextView deviceSystem;
     private TextView deviceBuild;
+    private TextView deviceDisplayId;
+    private TextView deviceBaseband;
+    private TextView deviceKernel;
+    private TextView deviceSecurityPatch;
+    private TextView deviceHardware;
 
     private Switch moduleEnabled;
     private View moduleEnabledRow;
@@ -306,8 +315,6 @@ public final class ControlActivity extends Activity {
     private TextView currentThemeNote;
     private ThemeLockButton themeLockButton;
     private boolean themeLocked;
-    private final List<BuiltInThemeRow> builtInThemeRows = new ArrayList<>();
-    private boolean builtInThemeBusy;
     private boolean customThemeActive;
     private Style selectedStyle = Style.GLASS;
     private SelectorHolder styleSelector;
@@ -393,6 +400,7 @@ public final class ControlActivity extends Activity {
     private volatile String customIconLoadedFingerprint = "";
     private String lastResumedIconPackFingerprint = "";
     private volatile boolean customIconAppsLoading;
+    private volatile String customIconLoadingFingerprint = "";
     private int customIconLoadGen;
     private final Handler customIconSaveHandler = new Handler(Looper.getMainLooper());
     private Runnable pendingCustomIconSave;
@@ -544,7 +552,9 @@ public final class ControlActivity extends Activity {
     private TextView shareLogsButton;
     private String currentLogText = "";
     private boolean loadingLogs;
+    private boolean sharingLogs;
     private String pendingConfigToast;
+    private ConfigBackup.ConfigData pendingConfigData;
     private ImageView generalPreviewLayer;
     private View shadePreviewUnderlying;
     private ImageView shadePreviewLayer;
@@ -575,6 +585,7 @@ public final class ControlActivity extends Activity {
     private int selectedSystemLockStyleId = -1;
     private static final int REQUEST_WARM_STYLES = 1004;
     private static final int REQUEST_EDIT_LOCK_STYLE = 1005;
+    private static final int REQUEST_OPEN_THEME_MANAGER = 1007;
     private StyleRequest warmingStyles;
     private StyleRequest currentStyleRequest;
     private int nextStyleThumb;
@@ -636,8 +647,10 @@ public final class ControlActivity extends Activity {
         LinearLayout materialGlassPage = ui.body();
         LinearLayout materialSolidPage = ui.body();
         LinearLayout materialGradientPage = ui.body();
+        LinearLayout deviceInfoPage = ui.body();
 
         buildHomePage(home);
+        buildDeviceInfoPage(deviceInfoPage);
         buildNotificationsPage(notifications);
         buildLockPage(lock);
         appearanceControls(wallpaper, themePage, iconPage, module);
@@ -715,6 +728,9 @@ public final class ControlActivity extends Activity {
         iconCustomStylePageRoot = buildIconCustomStylePage();
         screens.add(iconCustomStylePageRoot);
         pages.addView(iconCustomStylePageRoot, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView deviceInfoScroll = ui.scroll(deviceInfoPage);
+        screens.add(deviceInfoScroll);
+        pages.addView(deviceInfoScroll, new FrameLayout.LayoutParams(-1, -1));
         buildFeatureSearchIndex();
 
         buildNavigationDock(pageHost);
@@ -769,29 +785,67 @@ public final class ControlActivity extends Activity {
         activation = ui.text("正在检测模块", 17, ui.primary);
         activation.setTypeface(null, Typeface.BOLD);
         statusText.addView(activation);
-        activationTagline = secondaryNote("正在检测作用域状态…");
+        activationTagline = secondaryNote("正在检测作用域…");
+        activationTagline.setSingleLine(true);
         statusText.addView(activationTagline, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         statusRow.addView(statusText, new LinearLayout.LayoutParams(0, -2, 1f));
         overview.addView(statusRow);
 
         overview.addView(ui.divider(56));
-        infoIconRow(overview, R.drawable.settings_icon_info, "模块版本", appVersion());
-        overview.addView(ui.divider(56));
-        framework = infoIconRow(overview, R.drawable.settings_icon_framework, "框架状态", "等待 SystemUI 响应");
+        LinearLayout versionFrameworkRow = paddedRow(11);
+        LinearLayout versionCell = ui.horizontal();
+        versionCell.addView(monochromeBadge(R.drawable.settings_icon_info));
+        LinearLayout versionTexts = ui.column();
+        versionTexts.addView(ui.text("模块版本", 14.5f, ui.primary));
+        TextView versionDetail = ui.text(appVersion(), 12.5f, ui.secondary);
+        versionDetail.setPadding(0, dp(2), 0, 0);
+        versionDetail.setSingleLine(true);
+        versionDetail.setEllipsize(TextUtils.TruncateAt.END);
+        versionTexts.addView(versionDetail);
+        versionCell.addView(versionTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        versionFrameworkRow.addView(versionCell, new LinearLayout.LayoutParams(0, -2, 0.85f));
+
+        View verticalDivider = new View(this);
+        verticalDivider.setBackgroundColor(ui.divider);
+        LinearLayout.LayoutParams verticalDividerLp = new LinearLayout.LayoutParams(
+                Math.max(1, Math.round(ui.dpF(0.75f))), dp(32));
+        verticalDividerLp.setMarginStart(dp(8));
+        verticalDividerLp.setMarginEnd(dp(8));
+        versionFrameworkRow.addView(verticalDivider, verticalDividerLp);
+
+        LinearLayout frameworkCell = ui.horizontal();
+        frameworkCell.addView(monochromeBadge(R.drawable.settings_icon_framework));
+        LinearLayout frameworkTexts = ui.column();
+        frameworkTexts.addView(ui.text("框架状态", 14.5f, ui.primary));
+        framework = ui.text("等待响应", 12.5f, ui.secondary);
+        framework.setPadding(0, dp(2), 0, 0);
+        framework.setSingleLine(true);
+        framework.setEllipsize(TextUtils.TruncateAt.END);
+        frameworkTexts.addView(framework);
+        frameworkCell.addView(frameworkTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        versionFrameworkRow.addView(frameworkCell, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        overview.addView(versionFrameworkRow);
+
         overview.addView(ui.divider(56));
         moduleEnabled = iconSwitchRow(overview, R.drawable.settings_icon_power, "启用模块修改",
                 "正在检测当前主题…",
                 enabled -> sendControl(controlIntent().putExtra(MODULE_ENABLED, enabled), "正在切换模块修改…"));
         moduleEnabledRow = (View) moduleEnabled.getTag();
         moduleEnabledNote = moduleEnabledRow != null ? moduleEnabledRow.findViewWithTag("row_note") : null;
-        overview.addView(ui.divider(56));
+        if (moduleEnabledNote != null) {
+            moduleEnabledNote.setSingleLine(false);
+            moduleEnabledNote.setMaxLines(2);
+        }
+
+        LinearLayout themeGroup = ui.group(home);
         LinearLayout themeLockRow = paddedRow(12);
         themeLockRow.setBackground(ui.ripple(14));
         themeLockRow.addView(monochromeBadge(R.drawable.settings_icon_theme));
         LinearLayout themeTexts = ui.column();
-        themeTexts.addView(ui.text("当前主题", 16, ui.primary));
+        themeTexts.addView(ui.text("主题管理页面", 16, ui.primary));
         currentThemeNote = secondaryNote("正在检测当前主题…");
+        currentThemeNote.setSingleLine(true);
         themeTexts.addView(currentThemeNote);
         themeLockRow.addView(themeTexts, new LinearLayout.LayoutParams(0, -2, 1f));
         themeLockButton = new ThemeLockButton(this);
@@ -809,29 +863,43 @@ public final class ControlActivity extends Activity {
                     next ? "正在锁定当前主题…" : "正在解锁当前主题…");
         };
         themeLockButton.setOnClickListener(toggleThemeLock);
-        themeLockRow.setOnClickListener(toggleThemeLock);
-        overview.addView(themeLockRow);
+        themeLockRow.setOnClickListener(v -> openSystemThemeManager());
+        themeGroup.addView(themeLockRow);
 
-        section(home, "内置主题");
-        LinearLayout builtInCard = ui.group(home);
-        builtInThemeRows.clear();
-        for (int i = 0; i < BuiltInThemeStore.THEMES.size(); i++) {
-            if (i > 0) {
-                builtInCard.addView(ui.divider(56));
-            }
-            BuiltInThemeStore.BuiltInTheme theme = BuiltInThemeStore.THEMES.get(i);
-            BuiltInThemeRow rowHolder = addBuiltInThemeRow(builtInCard, theme);
-            builtInThemeRows.add(rowHolder);
-        }
+        LinearLayout deviceEntryCard = ui.group(home);
+        LinearLayout deviceEntryRow = paddedRow(12);
+        deviceEntryRow.setBackground(ui.ripple(14));
+        deviceEntryRow.addView(monochromeBadge(R.drawable.settings_icon_device));
+        LinearLayout deviceEntryTexts = ui.column();
+        deviceEntryTexts.addView(ui.text("设备信息", 16, ui.primary));
+        deviceEntryNote = secondaryNote(android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE);
+        deviceEntryNote.setSingleLine(true);
+        deviceEntryTexts.addView(deviceEntryNote);
+        deviceEntryRow.addView(deviceEntryTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        deviceEntryRow.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        deviceEntryRow.setOnClickListener(v -> navigate(DEVICE_INFO_PAGE));
+        deviceEntryCard.addView(deviceEntryRow);
+    }
 
-        section(home, "设备信息");
-        LinearLayout device = ui.group(home);
+    private void buildDeviceInfoPage(LinearLayout devicePage) {
+        LinearLayout device = ui.group(devicePage);
         deviceModel = infoIconRow(device, R.drawable.settings_icon_device, "设备型号", android.os.Build.MODEL);
         device.addView(ui.divider(56));
         deviceSystem = infoIconRow(device, R.drawable.settings_icon_system, "系统版本",
                 "Android " + android.os.Build.VERSION.RELEASE);
         device.addView(ui.divider(56));
-        deviceBuild = infoIconRow(device, R.drawable.settings_icon_build, "编译版本号", android.os.Build.DISPLAY);
+        deviceBuild = infoIconRow(device, R.drawable.settings_icon_build, "版本号（OTA）", android.os.Build.DISPLAY);
+        device.addView(ui.divider(56));
+        deviceDisplayId = infoIconRow(device, R.drawable.settings_icon_info, "显示版本号", android.os.Build.DISPLAY);
+        device.addView(ui.divider(56));
+        deviceBaseband = infoIconRow(device, R.drawable.settings_icon_framework, "基带版本", "正在读取…");
+        device.addView(ui.divider(56));
+        deviceKernel = infoIconRow(device, R.drawable.settings_icon_logs, "内核版本", "正在读取…");
+        device.addView(ui.divider(56));
+        deviceSecurityPatch = infoIconRow(device, R.drawable.settings_icon_activated, "Android 安全补丁",
+                android.os.Build.VERSION.SECURITY_PATCH);
+        device.addView(ui.divider(56));
+        deviceHardware = infoIconRow(device, R.drawable.settings_icon_controls, "硬件平台", android.os.Build.HARDWARE);
         readDevice();
     }
 
@@ -1349,6 +1417,7 @@ public final class ControlActivity extends Activity {
                 null, false,
                 anchor -> ui.showChoicePopup(anchor, notificationChoices,
                         Arrays.asList(NOTIFICATION_STYLES).indexOf(selectedStyle), null, index -> {
+                            if (index < 0 || index >= NOTIFICATION_STYLES.length) return;
                             Style next = NOTIFICATION_STYLES[index];
                             selectedStyle = next;
                             styleSelector.value.setText(next.label);
@@ -1359,12 +1428,18 @@ public final class ControlActivity extends Activity {
                 null, true,
                 anchor -> ui.showChoicePopup(anchor, VOLUME_STYLE_CHOICES,
                         choiceIndex(VOLUME_STYLE_VALUES, ThemePreferences.readVolumeStyle(this)), null,
-                        index -> sendControl(controlIntent().putExtra(VOLUME_STYLE, VOLUME_STYLE_VALUES[index]), "正在保存侧边音量条样式…")));
+                        index -> {
+                            if (index < 0 || index >= VOLUME_STYLE_VALUES.length) return;
+                            sendControl(controlIntent().putExtra(VOLUME_STYLE, VOLUME_STYLE_VALUES[index]), "正在保存侧边音量条样式…");
+                        }));
         powerSliderSelector = addSelectorRow(styleCard, "电源滑块样式",
                 null, true,
                 anchor -> ui.showChoicePopup(anchor, POWER_SLIDER_CHOICES,
                         choiceIndex(POWER_SLIDER_VALUES, ThemePreferences.readPowerSliderStyle(this)), null,
-                        index -> sendControl(controlIntent().putExtra(POWER_SLIDER_STYLE, POWER_SLIDER_VALUES[index]), "正在保存电源滑块样式…")));
+                        index -> {
+                            if (index < 0 || index >= POWER_SLIDER_VALUES.length) return;
+                            sendControl(controlIntent().putExtra(POWER_SLIDER_STYLE, POWER_SLIDER_VALUES[index]), "正在保存电源滑块样式…");
+                        }));
         controls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
         systemUiControls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
 
@@ -1391,8 +1466,11 @@ public final class ControlActivity extends Activity {
                 "统一磁贴、媒体卡片与滑块圆角", true,
                 anchor -> ui.showChoicePopup(anchor, QS_CORNER_CHOICES,
                         qsCornerIndex(ThemePreferences.readQsCornerRadius(this)), null,
-                        index -> sendControl(controlIntent().putExtra(QS_CORNER_RADIUS, QS_CORNER_VALUES[index]),
-                                "正在应用控制中心圆角…")));
+                        index -> {
+                            if (index < 0 || index >= QS_CORNER_VALUES.length) return;
+                            sendControl(controlIntent().putExtra(QS_CORNER_RADIUS, QS_CORNER_VALUES[index]),
+                                "正在应用控制中心圆角…");
+                        }));
         qsCornerDivider = ((ViewGroup) qsCornerSelector.wrapper).getChildAt(0);
         controls.add(qsCornerSelector.row);
         systemUiControls.add(qsCornerSelector.row);
@@ -1421,7 +1499,7 @@ public final class ControlActivity extends Activity {
                 });
         tileLiquidGlassRow = (View) tileLiquidGlass.getTag();
         sliderLiquidEffect = switchRow(controlCenterOptions, "启用滑动条液体效果",
-                "控制中心亮度与音量进度条呈现重力感应液体效果，随倾角保持水平面并带晃动波浪", true,
+                "控制中心亮度与音量条呈重力感应液体波浪效果", true,
                 enabled -> sendControl(controlIntent().putExtra(SLIDER_LIQUID_EFFECT, enabled),
                         "正在保存滑动条液体效果…"));
         sliderLiquidEffectRow = (View) sliderLiquidEffect.getTag();
@@ -1481,7 +1559,7 @@ public final class ControlActivity extends Activity {
         LinearLayout chargingFingerprint = ui.group(lock);
         cardGroups.add(chargingFingerprint);
         lockThemeCharging = switchRow(chargingFingerprint, "启用主题充电动画",
-                "开启后显示主题充电动画并拦截系统原生充电动画，关闭后完整显示系统原生充电动画", false,
+                "开启显示主题充电动画，关闭还原系统原生动画", false,
                 enabled -> {
                     updateControlAvailability();
                     sendControl(controlIntent().putExtra(LOCK_THEME_CHARGING, enabled),
@@ -1505,7 +1583,7 @@ public final class ControlActivity extends Activity {
                     });
                 });
         fingerprintThemeStyle = switchRow(chargingFingerprint, "启用主题指纹样式",
-                "开启后强制显示主题屏下指纹图标与动效，关闭后完全还原系统设置的指纹样式", true,
+                "开启显示主题屏下指纹动效，关闭还原系统样式", true,
                 enabled -> {
                     updateControlAvailability();
                     sendControl(controlIntent().putExtra(FINGERPRINT_THEME_STYLE, enabled),
@@ -1529,11 +1607,11 @@ public final class ControlActivity extends Activity {
                 enabled -> sendControl(controlIntent().putExtra(LOCK_HIGH_REFRESH_RATE, enabled),
                         "正在保存锁屏动画高帧率设置…"));
         lockEntryAnimation = switchRow(motionGroup, "启用主题锁屏进入动画",
-                "关闭后进入非系统主题锁屏页时直接显示，不影响左右滑动切换页面动画", true,
+                "关闭后进入主题锁屏页直接显示，不影响滑动动画", true,
                 enabled -> sendControl(controlIntent().putExtra(LOCK_ENTRY_ANIMATION, enabled),
                         "正在保存主题锁屏进入动画设置…"));
         lockWidgetStyleFollow = switchRow(motionGroup, "启用主题锁屏页面部件样式跟随",
-                "开启后主题锁屏主页与卡片页的蓝紫渐变部件跟随全局图标样式（主题色渐变或玻璃）", true,
+                "锁屏主页与卡片页蓝紫部件跟随全局图标样式", true,
                 enabled -> sendControl(controlIntent().putExtra(LOCK_WIDGET_STYLE_FOLLOW, enabled),
                         "正在保存主题锁屏页面部件样式跟随设置…"));
 
@@ -1541,7 +1619,7 @@ public final class ControlActivity extends Activity {
         lockPagesCard = lockPages;
         cardGroups.add(lockPages);
         lockPageBgSync = switchRow(lockPages, "启用锁屏页面背景同步",
-                "开启后所有锁屏页面同步跟随锁屏主页壁纸；关闭后系统锁屏页显示原预设壁纸（解锁界面与对应锁屏背景同步默认开启，不受此开关控制）", false,
+                "开启后各锁屏页同步主页壁纸，关闭恢复原预设", false,
                 enabled -> sendControl(controlIntent().putExtra(LOCK_PAGE_BG_SYNC, enabled), "正在保存锁屏页面背景同步设置…"));
         lockCyclicSwipe = switchRow(lockPages, "启用锁屏循环滑动切换",
                 "锁屏右滑改为循环切换页面，不跳出主题", true,
@@ -1551,7 +1629,7 @@ public final class ControlActivity extends Activity {
                 enabled -> sendControl(controlIntent().putExtra(LOCK_CUSTOM_PAGE, enabled), "正在保存系统锁屏页面设置…"));
         lockCustomPageRow = (View) lockCustomPage.getTag();
         lockPanoramicAod = switchRow(lockPages, "启用全景息屏样式",
-                "系统开启息屏显示时可用；系统锁屏页启用对应全景息屏，其他锁屏页显示息屏前实时画面", true,
+                "需开启息屏显示；系统页用全景，其余用实时画面", true,
                 enabled -> sendControl(controlIntent().putExtra(LOCK_PANORAMIC_AOD, enabled),
                         "正在保存全景息屏样式设置…"));
         lockPanoramicAodRow = (View) lockPanoramicAod.getTag();
@@ -1585,19 +1663,19 @@ public final class ControlActivity extends Activity {
         wallpaperCard = page;
         cardGroups.add(page);
         globalAdaptation = switchRow(page, "启用全局适配",
-                "一并适配无线、电池、权限等独立二级设置页背景；关闭则仅适配核心应用", false,
+                "同步适配独立二级设置页背景，关闭仅适配核心应用", false,
                 enabled -> sendControl(controlIntent().putExtra(GLOBAL_ADAPTATION, enabled), "正在保存全局适配设置…"));
         backgroundModeSelector = addSelectorRow(page, "全局页面背景",
                 null, true,
                 anchor -> chooseSurface(anchor, false, -1));
         pagePresetSelector = addSelectorRow(page, "选择预设壁纸",
-                "从主题自带 6 款壁纸中选择页面背景（全局及按作用域共用）", true,
+                "从主题 6 款预设壁纸中选择页面背景", true,
                 anchor -> ui.showChoicePopup(anchor, CustomWallpaperStore.PRESET_TITLES,
                         ThemePreferences.readPagePresetWallpaper(this), null,
                         index -> sendControl(controlIntent().putExtra(PAGE_PRESET_WALLPAPER, index),
                                 "正在保存预设壁纸…")));
         pageCustomWallpaperSelector = addSelectorRow(page, "选择使用的主题壁纸",
-                "从系统主题中选择并提取主题桌面壁纸作为页面背景（全局及按作用域共用）", true,
+                "从系统主题提取桌面壁纸作为页面背景", true,
                 anchor -> openThemePicker(PICKER_MODE_PAGE_WALLPAPER, WALLPAPER_PAGE));
         scopeBackgroundsSelector = addSelectorRow(page, "按作用域设置页面背景", null, true,
                 anchor -> chooseScopeSurface(anchor, false, PAGE_SCOPES));
@@ -1635,29 +1713,29 @@ public final class ControlActivity extends Activity {
         scopeLandscapeSelector = addSelectorRow(landscapeGroup, "按作用域设置横屏模式", null, true,
                 anchor -> chooseScopeLandscape(anchor, PAGE_SCOPES));
         phoneArt = switchRow(landscapeGroup, "启用手机图案显示",
-                "关闭后隐藏壁纸、卡片与装饰中的手机图案（不影响锁屏动态立绘）", true,
+                "关闭后隐藏壁纸与卡片中的手机图案", true,
                 enabled -> sendControl(controlIntent().putExtra(PHONE_ART, enabled), "正在保存手机图案显示设置…"));
 
         LinearLayout chibiEffectGroup = ui.group(wallpaper);
         cardGroups.add(chibiEffectGroup);
         chibiWallpaperEnabled = switchRow(chibiEffectGroup, "启用 Q 版壁纸",
-                "锁屏切到卡片页时，桌面、跟随锁屏的页面背景与主题色切换为 Q 版；关闭则保持锁屏主页样式", false,
+                "切到卡片页时，桌面与页面背景切换为 Q 版样式", false,
                 enabled -> sendControl(controlIntent().putExtra(CHIBI_WALLPAPER_ENABLED, enabled),
                         "正在保存 Q 版壁纸开关设置…"));
         chibiWallpaperEnabledRow = (View) chibiWallpaperEnabled.getTag();
         chibiWallpaperEnabledNote = noteViewOf(chibiWallpaperEnabled);
         chibiWallpaperFollow = switchRow(chibiEffectGroup, "启用 Q 版壁纸跟随锁屏主页",
-                "锁屏卡片页小人及 Q 版桌面、页面壁纸同步跟随当前锁屏主页款式", true,
+                "卡片页小人及 Q 版桌面、页面壁纸跟随锁屏款式", true,
                 enabled -> sendControl(controlIntent().putExtra(CHIBI_WALLPAPER_FOLLOW, enabled),
                         "正在保存 Q 版壁纸跟随设置…"));
         chibiWallpaperFollowRow = (View) chibiWallpaperFollow.getTag();
         chibiWallpaperFollowNote = noteViewOf(chibiWallpaperFollow);
         wallpaperEffectEnabled = switchRow(chibiEffectGroup, "启用壁纸动态特效",
-                "总开关：控制锁屏与桌面壁纸动态特效的显示或隐藏", true,
+                "控制锁屏与桌面壁纸动态特效的显示或隐藏", true,
                 enabled -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT_ENABLED, enabled),
                         "正在保存壁纸动态特效开关…"));
         wallpaperEffectSelector = addSelectorRow(chibiEffectGroup, "壁纸动态特效",
-                "选择特效样式：保持原样为默认飘雪，跟随锁屏主页自动匹配", true,
+                "保持原样为默认飘雪，跟随锁屏自动匹配", true,
                 anchor -> ui.showChoicePopup(anchor, WALLPAPER_EFFECT_CHOICES,
                         ThemePreferences.readWallpaperEffect(this), null,
                         index -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT, index),
@@ -1760,11 +1838,11 @@ public final class ControlActivity extends Activity {
                 "在「关于本机」替换为飘雪星光版本卡片", false,
                 checked -> sendControl(controlIntent().putExtra(OTA_CARD, checked), "正在保存主题 OTA 卡片设置…"));
         browserHideSearchCard = switchRow(componentGroup, "启用隐藏浏览器上方搜索卡片",
-                "隐藏浏览器「搜索+」页上方遮挡人物的搜索卡片，原区域点击功能保持不变", true,
+                "隐藏浏览器「搜索+」上方搜索卡片，保留原点击", true,
                 checked -> sendControl(controlIntent().putExtra(BROWSER_HIDE_SEARCH_CARD, checked),
                         "正在保存浏览器搜索卡片隐藏设置…"));
         cardClockThemeGradient = switchRow(componentGroup, "启用主题卡片时钟渐变跟随",
-                "开启后主题自带桌面「时间」卡片时钟底板渐变跟随当前主题色（不影响系统时钟组件）", true,
+                "桌面「时间」卡片时钟底板渐变跟随当前主题色", true,
                 checked -> sendControl(controlIntent().putExtra(CARD_CLOCK_THEME_GRADIENT, checked),
                         "正在保存主题卡片时钟渐变跟随设置…"));
         themeEmptyCard = addEmptyStateCard(themePage, "模块未生效或已停用相关作用域，当前无可用系统界面选项");
@@ -1815,13 +1893,13 @@ public final class ControlActivity extends Activity {
         disableFlagSecureDivider = ui.divider(56);
         scopes.addView(disableFlagSecureDivider);
         disableFlagSecure = iconSwitchRow(scopes, R.drawable.settings_icon_screenshot_shield, "启用屏蔽截屏保护",
-                "移除模块作用域内界面的防截屏限制（FLAG_SECURE）",
+                "移除模块作用域内界面的防截屏限制",
                 enabled -> sendControl(controlIntent().putExtra(DISABLE_FLAG_SECURE, enabled),
                         "正在保存屏蔽截屏保护设置…"));
         disableScreenRecordProtectDivider = ui.divider(56);
         scopes.addView(disableScreenRecordProtectDivider);
         disableScreenRecordProtect = iconSwitchRow(scopes, R.drawable.settings_icon_screen_record, "启用屏蔽录屏保护",
-                "解除锁屏与模块作用域内界面的录屏黑屏/禁止录制保护",
+                "解除锁屏与作用域内界面的录屏黑屏保护",
                 enabled -> sendControl(controlIntent().putExtra(DISABLE_SCREEN_RECORD_PROTECT, enabled),
                         "正在保存屏蔽录屏保护设置…"));
 
@@ -1856,9 +1934,9 @@ public final class ControlActivity extends Activity {
         maintenance.addView(logsRow);
         maintenance.addView(ui.divider(56));
         String testModeNote = adbInstalled
-                ? "已检测到 ADB 安装；开启后不弹「模块已更新」弹窗，交由远端按需重启作用域"
-                : "仅在检测到 ADB 安装时生效；开启后跳过「模块已更新」弹窗，交由远端按需重启作用域";
-        testModeSwitch = iconSwitchRow(maintenance, R.drawable.settings_icon_module, "测试模式",
+                ? "已检测 ADB 安装，跳过模块更新弹窗"
+                : "仅 ADB 安装生效，跳过模块更新弹窗";
+        testModeSwitch = iconSwitchRow(maintenance, R.drawable.settings_icon_module, "启用测试模式",
                 testModeNote, enabled -> {
                     if (preferences != null) {
                         preferences.edit().putBoolean(PREF_TEST_MODE, enabled).apply();
@@ -1955,7 +2033,7 @@ public final class ControlActivity extends Activity {
 
     private TextView secondaryNote(String note) {
         TextView view = ui.text(note, 12.5f, ui.secondary);
-        view.setMaxLines(4);
+        view.setMaxLines(2);
         view.setEllipsize(TextUtils.TruncateAt.END);
         view.setPadding(0, dp(2), 0, 0);
         return view;
@@ -2104,6 +2182,41 @@ public final class ControlActivity extends Activity {
         return new SelectorHolder(wrapper, row, value, noteView);
     }
 
+    private SelectorHolder addIconSelectorRow(LinearLayout card, int iconRes, String label, String note,
+            Consumer<View> onTap) {
+        LinearLayout wrapper = ui.column();
+        LinearLayout row = paddedRow(12);
+        row.setBackground(ui.ripple(14));
+        row.addView(monochromeBadge(iconRes));
+        LinearLayout texts = ui.column();
+        TextView titleView = ui.text(label, 16, ui.primary);
+        titleView.setMaxLines(1);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        texts.addView(titleView);
+        TextView noteView = null;
+        if (note != null) {
+            noteView = secondaryNote(note);
+            texts.addView(noteView);
+        }
+        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        TextView value = ui.text("", 13.5f, ui.secondary);
+        value.setSingleLine(true);
+        value.setMaxWidth(dp(120));
+        value.setEllipsize(TextUtils.TruncateAt.END);
+        value.setGravity(Gravity.END);
+        LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
+        valLp.setMarginStart(dp(8));
+        row.addView(value, valLp);
+
+        row.addView(rightIcon(R.drawable.settings_icon_unfold, 16));
+        row.setOnClickListener(v -> onTap.accept(row));
+        wrapper.addView(row);
+        card.addView(wrapper);
+        controls.add(row);
+        return new SelectorHolder(wrapper, row, value, noteView);
+    }
+
     private ExpandableMultiSelect addDrawerRow(LinearLayout card, int iconRes, String label, String note,
             boolean withDivider, Runnable onTap) {
         LinearLayout wrapper = ui.column();
@@ -2183,10 +2296,18 @@ public final class ControlActivity extends Activity {
         new Thread(() -> {
             DeviceStatus.Device device = DeviceStatus.read();
             runOnUiThread(() -> {
-                if (!isDestroyed()) {
+                if (!isFinishing() && !isDestroyed()) {
                     deviceModel.setText(device.model());
                     deviceSystem.setText(device.version());
                     deviceBuild.setText(device.build());
+                    if (deviceDisplayId != null) deviceDisplayId.setText(device.displayId());
+                    if (deviceBaseband != null) deviceBaseband.setText(device.baseband());
+                    if (deviceKernel != null) deviceKernel.setText(device.kernel());
+                    if (deviceSecurityPatch != null) deviceSecurityPatch.setText(device.securityPatch());
+                    if (deviceHardware != null) deviceHardware.setText(device.hardware());
+                    if (deviceEntryNote != null) {
+                        deviceEntryNote.setText(device.summary());
+                    }
                 }
             });
         }, "NotificationGlass device info").start();
@@ -2619,7 +2740,6 @@ public final class ControlActivity extends Activity {
         if (themeLockButton != null) {
             themeLockButton.restyle(ui.accent, ui.secondary);
         }
-        refreshBuiltInThemeUi();
         for (FrameLayout badge : monochromeBadges) {
             recolorBadge(badge, ui.selection, ui.accent, 10);
         }
@@ -2721,10 +2841,16 @@ public final class ControlActivity extends Activity {
             }
             return;
         }
-        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (resultCode != RESULT_OK || data == null) {
             return;
         }
         Uri uri = data.getData();
+        if (uri == null && data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+            uri = data.getClipData().getItemAt(0).getUri();
+        }
+        if (uri == null) {
+            return;
+        }
         if (requestCode == REQUEST_SAVE_LOG) {
             try (OutputStream out = getContentResolver().openOutputStream(uri)) {
                 if (out == null) {
@@ -2744,7 +2870,8 @@ public final class ControlActivity extends Activity {
                     throw new IOException("无法打开目标文件");
                 }
                 ConfigBackup.ConfigData current = ConfigBackup.readCurrent(
-                        this, preferences, PREF_UI_THEME_MODE, PREF_UI_THEME_COLOR, PREF_UI_BG_MODE);
+                        this, preferences, PREF_UI_THEME_MODE, PREF_UI_THEME_COLOR, PREF_UI_BG_MODE,
+                        standaloneArtwork, startShortcut, endShortcut);
                 String json = ConfigBackup.toJson(current, appVersion());
                 out.write(json.getBytes(StandardCharsets.UTF_8));
                 out.flush();
@@ -2832,24 +2959,61 @@ public final class ControlActivity extends Activity {
     }
 
     private void applyConfigBackup(ConfigBackup.ConfigData data, String successToast) {
+        if (waiting) {
+            Toast.makeText(this, "正在应用上一次操作，请稍候", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ConfigBackup.FallbackResult sanitized = ConfigBackup.sanitizeMissingCustomWallpapers(this, data);
+        ConfigBackup.ConfigData effective = sanitized.data();
+        String finalToast = sanitized.anyFallback()
+                ? successToast + "（部分自定义壁纸文件不存在，已自动回退默认背景）"
+                : successToast;
+        if (scopeModDrawer != null && scopeModDrawer.open) {
+            scopeModDrawer.collapse();
+        }
+        pendingConfigToast = finalToast;
+        pendingConfigData = effective;
+        sendControl(ConfigBackup.applyToIntent(controlIntent(), effective), "正在应用配置…");
+    }
+
+    private void commitLocalConfigPrefs(ConfigBackup.ConfigData effective) {
+        if (effective == null) {
+            return;
+        }
         preferences.edit()
-                .putInt(PREF_UI_THEME_MODE, data.uiThemeMode())
-                .putInt(PREF_UI_THEME_COLOR, data.uiThemeColor())
-                .putInt(PREF_UI_BG_MODE, data.uiBgMode())
+                .putInt(PREF_UI_THEME_MODE, effective.uiThemeMode())
+                .putInt(PREF_UI_THEME_COLOR, effective.uiThemeColor())
+                .putInt(PREF_UI_BG_MODE, effective.uiBgMode())
                 .apply();
         applyThemeColors();
         if (!standaloneArtwork) {
             SharedPreferences art = LockArtworkProvider.preferences(this);
             int flags = LockArtworkProvider.flags(art);
-            int nextFlags = data.lockSignature()
-                    ? (flags | LockArtworkProvider.SIGNATURE)
-                    : (flags & ~LockArtworkProvider.SIGNATURE);
-            if (nextFlags != flags) {
-                LockArtworkProvider.save(this, art.edit().putInt(LockArtworkProvider.DISPLAY_FLAGS, nextFlags));
+            int nextFlags = flags;
+            nextFlags = effective.lockSignature()
+                    ? (nextFlags | LockArtworkProvider.SIGNATURE)
+                    : (nextFlags & ~LockArtworkProvider.SIGNATURE);
+            nextFlags = effective.lockShowLogo()
+                    ? (nextFlags | LockArtworkProvider.SHOW_LOGO)
+                    : (nextFlags & ~LockArtworkProvider.SHOW_LOGO);
+            nextFlags = effective.lockShowPhone()
+                    ? (nextFlags | LockArtworkProvider.SHOW_PHONE)
+                    : (nextFlags & ~LockArtworkProvider.SHOW_PHONE);
+            String currentLogo = LockArtworkProvider.activeLogo(art);
+            String nextLogo = ConfigBackupPolicy.normalizeLockActiveLogo(
+                    effective.lockActiveLogo(), LockArtworkProvider.BRANDS);
+            boolean logoChanged = !nextLogo.equals(currentLogo);
+            if (nextFlags != flags || logoChanged) {
+                SharedPreferences.Editor editor = art.edit();
+                if (nextFlags != flags) {
+                    editor.putInt(LockArtworkProvider.DISPLAY_FLAGS, nextFlags);
+                }
+                if (logoChanged) {
+                    editor.putString(LockArtworkProvider.ACTIVE_LOGO, nextLogo);
+                }
+                LockArtworkProvider.save(this, editor);
             }
         }
-        pendingConfigToast = successToast;
-        sendControl(ConfigBackup.applyToIntent(controlIntent(), data), "正在应用配置…");
     }
 
     private LinearLayout buildRuntimeLogsPage() {
@@ -2919,12 +3083,31 @@ public final class ControlActivity extends Activity {
             logStatusView.setText("正在抓取运行日志与系统 logcat…");
         }
         String version = appVersion();
+        final Context appContext = getApplicationContext();
         String fw = framework != null ? framework.getText().toString() : "";
+        try {
         new Thread(() -> {
-            RuntimeLogCollector.Snapshot snapshot = RuntimeLogCollector.collect(getApplicationContext(), version, fw);
+            RuntimeLogCollector.Snapshot collected = null;
+            String errorMessage = null;
+            try {
+                collected = RuntimeLogCollector.collect(appContext, version, fw);
+            } catch (Throwable error) {
+                errorMessage = error.getMessage();
+                RuntimeLogStore.logApp(appContext, "Logs", "Collect failed: " + errorMessage);
+            }
+            final RuntimeLogCollector.Snapshot snapshot = collected;
+            final String failure = errorMessage;
             runOnUiThread(() -> {
                 loadingLogs = false;
-                if (isDestroyed()) {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (snapshot == null) {
+                    if (logStatusView != null) {
+                        logStatusView.setText("读取运行日志失败");
+                    }
+                    Toast.makeText(this, "读取运行日志失败" + (failure != null && !failure.isEmpty() ? "：" + failure : ""),
+                            Toast.LENGTH_SHORT).show();
                     return;
                 }
                 currentLogText = snapshot.text();
@@ -2939,6 +3122,13 @@ public final class ControlActivity extends Activity {
                 }
             });
         }, "NotificationGlass runtime logs").start();
+        } catch (Throwable error) {
+            loadingLogs = false;
+            if (logStatusView != null) {
+                logStatusView.setText("读取运行日志失败");
+            }
+            Toast.makeText(this, "读取运行日志失败", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void clearRuntimeLogs() {
@@ -2949,16 +3139,32 @@ public final class ControlActivity extends Activity {
         if (logStatusView != null) {
             logStatusView.setText("正在清空模块运行日志…");
         }
-        new Thread(() -> {
-            RuntimeLogCollector.clearLogs(getApplicationContext());
-            runOnUiThread(() -> {
-                loadingLogs = false;
-                if (!isDestroyed()) {
-                    Toast.makeText(this, "模块运行日志已清空", Toast.LENGTH_SHORT).show();
-                    refreshRuntimeLogs();
+        try {
+            new Thread(() -> {
+                boolean ok = false;
+                try {
+                    RuntimeLogCollector.clearLogs(getApplicationContext());
+                    ok = true;
+                } catch (Throwable error) {
+                    RuntimeLogStore.logApp(getApplicationContext(), "Logs", "Clear failed: " + error.getMessage());
                 }
-            });
-        }, "NotificationGlass clear logs").start();
+                final boolean cleared = ok;
+                runOnUiThread(() -> {
+                    loadingLogs = false;
+                    if (!isFinishing() && !isDestroyed()) {
+                        if (!cleared) {
+                            Toast.makeText(this, "清空模块运行日志失败", Toast.LENGTH_SHORT).show();
+                            return;
+                        }
+                        Toast.makeText(this, "模块运行日志已清空", Toast.LENGTH_SHORT).show();
+                        refreshRuntimeLogs();
+                    }
+                });
+            }, "NotificationGlass clear logs").start();
+        } catch (Throwable error) {
+            loadingLogs = false;
+            Toast.makeText(this, "清空模块运行日志失败", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private String logFileName() {
@@ -2983,23 +3189,56 @@ public final class ControlActivity extends Activity {
     }
 
     private void shareRuntimeLogs() {
+        if (sharingLogs) {
+            return;
+        }
         if (currentLogText == null || currentLogText.isBlank()) {
             Toast.makeText(this, "暂无可分享的日志", Toast.LENGTH_SHORT).show();
             return;
         }
+        sharingLogs = true;
+        final Context appContext = getApplicationContext();
+        final String name = logFileName();
+        final String logText = currentLogText;
         try {
-            String name = logFileName();
-            Uri uri = RuntimeLogProvider.writeShareFile(this, name, currentLogText);
-            Intent send = new Intent(Intent.ACTION_SEND);
-            send.setType("text/plain");
-            send.putExtra(Intent.EXTRA_STREAM, uri);
-            send.putExtra(Intent.EXTRA_SUBJECT, name);
-            send.setClipData(ClipData.newRawUri(name, uri));
-            send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            RuntimeLogStore.logApp(this, "Logs", "Shared log file: " + name);
-            startActivity(Intent.createChooser(send, "分享运行日志"));
-        } catch (IOException | RuntimeException error) {
-            RuntimeLogStore.logApp(this, "Logs", "Share failed: " + error.getMessage());
+            new Thread(() -> {
+                Uri uri = null;
+                Throwable shareError = null;
+                try {
+                    uri = RuntimeLogProvider.writeShareFile(appContext, name, logText);
+                    RuntimeLogStore.logApp(appContext, "Logs", "Shared log file: " + name);
+                } catch (IOException | RuntimeException error) {
+                    shareError = error;
+                    RuntimeLogStore.logApp(appContext, "Logs", "Share failed: " + error.getMessage());
+                }
+                final Uri shareUri = uri;
+                final Throwable failure = shareError;
+                runOnUiThread(() -> {
+                    sharingLogs = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    if (failure != null || shareUri == null) {
+                        Toast.makeText(this, "分享日志失败：" + (failure != null ? failure.getMessage() : ""),
+                                Toast.LENGTH_LONG).show();
+                        return;
+                    }
+                    try {
+                        Intent send = new Intent(Intent.ACTION_SEND);
+                        send.setType("text/plain");
+                        send.putExtra(Intent.EXTRA_STREAM, shareUri);
+                        send.putExtra(Intent.EXTRA_SUBJECT, name);
+                        send.setClipData(ClipData.newRawUri(name, shareUri));
+                        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        startActivity(Intent.createChooser(send, "分享运行日志"));
+                    } catch (RuntimeException launchError) {
+                        RuntimeLogStore.logApp(appContext, "Logs", "Share failed: " + launchError.getMessage());
+                        Toast.makeText(this, "分享日志失败：" + launchError.getMessage(), Toast.LENGTH_LONG).show();
+                    }
+                });
+            }, "NotificationGlass share logs").start();
+        } catch (Throwable error) {
+            sharingLogs = false;
             Toast.makeText(this, "分享日志失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
         }
     }
@@ -3035,6 +3274,8 @@ public final class ControlActivity extends Activity {
                 return;
             }
             navigate(themePickerParent);
+        } else if (screen == DEVICE_INFO_PAGE) {
+            navigate(0);
         } else if (screen >= 3) {
             navigate(featureParent);
         } else if (screen != 0) {
@@ -3070,7 +3311,7 @@ public final class ControlActivity extends Activity {
         ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange, Uri uri) {
-                if (!isDestroyed()) {
+                if (!isFinishing() && !isDestroyed()) {
                     updateControlAvailability();
                 }
             }
@@ -3129,6 +3370,7 @@ public final class ControlActivity extends Activity {
     protected void onResume() {
         super.onResume();
         stylesResumed = true;
+        updateThemeLockUi(false);
         IconPackDetector.invalidateCache();
         IconPackPolicy.Profile resumedPack = GlobalIconStyle.currentIconPackProfile(this);
         boolean iconPackChanged = !resumedPack.fingerprint.equals(lastResumedIconPackFingerprint);
@@ -3145,7 +3387,9 @@ public final class ControlActivity extends Activity {
                     flushCustomIconStyleSave();
                     navigate(ICON_PAGE);
                 } else {
-                    loadCustomIconAppsAsync();
+                    if (!customIconAppsLoading || !resumedPack.fingerprint.equals(customIconLoadingFingerprint)) {
+                        loadCustomIconAppsAsync();
+                    }
                 }
             }
         }
@@ -3442,7 +3686,7 @@ public final class ControlActivity extends Activity {
         cardGroups.add(drawerCard);
 
         addMaterialSubPageEntry(drawerCard, "玻璃 / 液态玻璃",
-                "高光、底色、模糊与磨砂颗粒通用；折射、色散与动态光用于液态玻璃",
+                "高光、底色、模糊与颗粒通用，折射动态光用于液态",
                 false, MATERIAL_GLASS_PAGE, 0);
         addMaterialSubPageEntry(drawerCard, "纯色参数",
                 "不透明度、亮度、饱和度与描边强度",
@@ -5839,18 +6083,18 @@ public final class ControlActivity extends Activity {
         setVisible(chibiWallpaperEnabledRow, chibiRelevant);
         if (chibiWallpaperEnabledNote != null) {
             chibiWallpaperEnabledNote.setText(desktopChibiEligible && pageChibiEligible
-                    ? "锁屏切到卡片页时，桌面、跟随锁屏的页面背景与主题色切换为 Q 版；关闭则保持锁屏主页样式"
+                    ? "切到卡片页时，桌面与页面背景切换为 Q 版样式"
                     : desktopChibiEligible
-                            ? "锁屏切到卡片页时，桌面壁纸与主题色切换为 Q 版；关闭则保持锁屏主页样式"
-                            : "锁屏切到卡片页时，跟随锁屏的页面背景与主题色切换为 Q 版；关闭则保持锁屏主页样式");
+                            ? "切到卡片页时，桌面壁纸与主题色切换为 Q 版"
+                            : "切到卡片页时，页面背景与主题色切换为 Q 版");
         }
         setVisible(chibiWallpaperFollowRow, chibiRelevant && chibiWallpaperEnabled.isChecked());
         if (chibiWallpaperFollowNote != null) {
             chibiWallpaperFollowNote.setText(desktopChibiEligible && pageChibiEligible
-                    ? "锁屏卡片页小人及 Q 版桌面、页面壁纸同步跟随当前锁屏主页款式"
+                    ? "卡片页小人及 Q 版桌面、页面壁纸跟随锁屏款式"
                     : desktopChibiEligible
-                            ? "锁屏卡片页小人及 Q 版桌面壁纸同步跟随当前锁屏主页款式"
-                            : "锁屏卡片页小人及 Q 版页面壁纸同步跟随当前锁屏主页款式");
+                            ? "卡片页小人及 Q 版桌面壁纸跟随锁屏款式"
+                            : "卡片页小人及 Q 版页面壁纸跟随锁屏款式");
         }
 
         boolean effectRelevant = m && (x || hasColorful);
@@ -6039,11 +6283,11 @@ public final class ControlActivity extends Activity {
             return;
         }
         if (!customThemeActive) {
-            moduleEnabledNote.setText("未启用适配主题\n模块修改未生效");
+            moduleEnabledNote.setText("未启用适配主题\n模块修改暂未生效");
         } else if (moduleEnabled.isChecked()) {
             moduleEnabledNote.setText("已启用适配主题\n模块修改已生效");
         } else {
-            moduleEnabledNote.setText("已启用适配主题\n开启后启用模块修改");
+            moduleEnabledNote.setText("已启用适配主题\n开启开关后即可生效");
         }
     }
 
@@ -6639,7 +6883,7 @@ public final class ControlActivity extends Activity {
                 @Override
                 public void onReceive(Context context, Intent response) {
                     waiting = false;
-                    if (isDestroyed()) {
+                    if (isFinishing() || isDestroyed()) {
                         return;
                     }
                     String phoneResult = getResultCode() == RESULT_OK
@@ -6682,7 +6926,9 @@ public final class ControlActivity extends Activity {
             @Override
             public void onReceive(Context context, Intent response) {
                 waiting = false;
-                if (isDestroyed()) {
+                if (isFinishing() || isDestroyed()) {
+                    pendingConfigToast = null;
+                    pendingConfigData = null;
                     return;
                 }
                 String text = getResultData();
@@ -6752,14 +6998,22 @@ public final class ControlActivity extends Activity {
                 boolean desktopBgCustomSaveFailed = intent.hasExtra(DESKTOP_BG_CUSTOM_ID)
                         && !ThemePreferences.readDesktopBgCustomId(ControlActivity.this)
                             .equals(String.valueOf(intent.getStringExtra(DESKTOP_BG_CUSTOM_ID)));
-                if (isRestart || volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
+                boolean anySaveFailed = volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
+                        || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
+                        || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
+                        || thirdPartyGlossSaveFailed || thirdPartyGradientSaveFailed || thirdPartyHueSaveFailed
+                        || wallpaperEffectSaveFailed || wallpaperEffectEnabledSaveFailed
+                        || pagePresetSaveFailed || pageCustomSaveFailed
+                        || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed;
+                boolean isBatchConfig = pendingConfigToast != null;
+                if (!isBatchConfig && (isRestart || volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
                         || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
                         || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
                         || thirdPartyGlossSaveFailed || thirdPartyGradientSaveFailed || thirdPartyHueSaveFailed
                         || wallpaperEffectSaveFailed || wallpaperEffectEnabledSaveFailed
                         || pagePresetSaveFailed || pageCustomSaveFailed
                         || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed
-                        || (screen != 0 && getResultCode() != RESULT_OK)) {
+                        || (screen != 0 && getResultCode() != RESULT_OK))) {
                     Toast.makeText(ControlActivity.this, fullMessage,
                             isRestart ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
                 }
@@ -6799,10 +7053,28 @@ public final class ControlActivity extends Activity {
                 if (intent.hasExtra(SURFACE_OPTIONS)) {
                     boolean saved = surfaces.encode().equals(intent.getStringExtra(SURFACE_OPTIONS));
                     String batchToast = pendingConfigToast;
+                    ConfigBackup.ConfigData batchData = pendingConfigData;
                     pendingConfigToast = null;
+                    pendingConfigData = null;
                     if (batchToast != null) {
-                        Toast.makeText(ControlActivity.this, saved ? batchToast : "配置应用失败，请检查模块是否已激活",
-                                Toast.LENGTH_SHORT).show();
+                        boolean batchErrorText = text != null
+                                && (text.contains("未能保存") || text.contains("无法识别"));
+                        boolean batchOk = getResultCode() == RESULT_OK
+                                && text != null && !batchErrorText
+                                && !anySaveFailed
+                                && saved
+                                && (!intent.hasExtra(RENDER_OPTIONS)
+                                        || appearance.encode().equals(intent.getStringExtra(RENDER_OPTIONS)))
+                                && (!intent.hasExtra(MATERIAL_PARAMS)
+                                        || materialParams.encode().equals(intent.getStringExtra(MATERIAL_PARAMS)));
+                        if (batchOk) {
+                            commitLocalConfigPrefs(batchData);
+                        }
+                        String message = batchOk ? batchToast
+                                : (batchErrorText ? text : "配置应用失败，请检查模块是否已激活");
+                        Toast.makeText(ControlActivity.this, message,
+                                batchOk && !batchToast.contains("自动回退")
+                                        ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
                     } else {
                         Toast.makeText(ControlActivity.this, saved ? "已保存页面外观" : "页面外观保存失败",
                                 Toast.LENGTH_SHORT).show();
@@ -6810,35 +7082,41 @@ public final class ControlActivity extends Activity {
                 } else if (intent.hasExtra(MATERIAL_PARAMS)) {
                     boolean saved = materialParams.encode().equals(intent.getStringExtra(MATERIAL_PARAMS));
                     pendingConfigToast = null;
+                    pendingConfigData = null;
                     Toast.makeText(ControlActivity.this, saved ? "已保存材质参数" : "材质参数保存失败",
                             Toast.LENGTH_SHORT).show();
                 } else {
                     pendingConfigToast = null;
+                    pendingConfigData = null;
                 }
                 Bundle result = getResultExtras(false);
                 if (intent.getBooleanExtra(SHORTCUT_QUERY, false)) {
                     int api = result == null ? 0 : result.getInt(FRAMEWORK_API, 0);
                     boolean active = api > 0 || getResultCode() == RESULT_OK;
-                    customThemeActive = result != null && result.containsKey(CUSTOM_THEME_ACTIVE)
-                            ? result.getBoolean(CUSTOM_THEME_ACTIVE)
-                            : ThemePreferences.isCustomThemeApplied();
+                    String currentApk = getApplicationInfo() != null ? getApplicationInfo().sourceDir : null;
+                    String loadedApk = result == null ? null : result.getString(MODULE_PATH);
+                    boolean staleSystemUi = active && currentApk != null && !currentApk.equals(loadedApk);
+                    boolean localCustomTheme = ThemePreferences.isCustomThemeApplied();
+                    customThemeActive = staleSystemUi
+                            ? localCustomTheme
+                            : (result != null && result.containsKey(CUSTOM_THEME_ACTIVE)
+                                    ? (result.getBoolean(CUSTOM_THEME_ACTIVE) || localCustomTheme)
+                                    : localCustomTheme);
                     activation.setText(active ? "模块已激活" : "未确认模块激活");
                     framework.setText(api > 0 ? "Xposed API " + api
-                            : active ? "SystemUI 已响应" : "等待 SystemUI 响应");
+                            : active ? "SystemUI 已响应" : "等待响应");
                     scopeProbeReceived = true;
                     int systemUiBit = 1 << ThemePreferences.modificationScopeIndex(SYSTEM_UI);
                     invalidScopeMask = active && result != null
                             ? result.getInt(INVALID_SCOPES, 0) : systemUiBit;
-                    String currentApk = getApplicationInfo() != null ? getApplicationInfo().sourceDir : null;
-                    String loadedApk = result == null ? null : result.getString(MODULE_PATH);
-                    if (active && currentApk != null && !currentApk.equals(loadedApk)) {
+                    if (staleSystemUi) {
                         staleScopeRequired = true;
                         if (shouldBypassStaleScopeDialog()) {
                             if (staleScopeDialog != null && staleScopeDialog.isShowing()) {
                                 staleScopeDialog.dismiss();
                             }
-                            framework.setText((api > 0 ? "Xposed API " + api : "SystemUI 已响应")
-                                    + " · 测试模式（待远端重启作用域）");
+                            framework.setText((api > 0 ? "API " + api : "已响应")
+                                    + " · 测试模式");
                         } else {
                             showStaleScopeDialog(null);
                         }
@@ -6873,13 +7151,13 @@ public final class ControlActivity extends Activity {
         int totalCount = ThemePreferences.SCOPE_COUNT;
         int checkedCount = Integer.bitCount(checkedMask);
         if (!scopeProbeReceived) {
-            activationTagline.setText("作用域一共" + totalCount + "个\n已勾选" + checkedCount + "个，正在检测…");
+            activationTagline.setText("共 " + totalCount + " 项 · 已选 " + checkedCount + " · 检测中");
             return;
         }
         int effectiveInvalid = checkedMask & invalidScopeMask;
         int invalidCount = Integer.bitCount(effectiveInvalid);
         int activeCount = Math.max(0, checkedCount - invalidCount);
-        activationTagline.setText("作用域一共" + totalCount + "个\n已勾选" + checkedCount + "个，生效" + activeCount + "个");
+        activationTagline.setText("共 " + totalCount + " 项 · 已选 " + checkedCount + " · 生效 " + activeCount);
         if (allowDialog && effectiveInvalid != 0 && effectiveInvalid != lastAlertedInvalidMask
                 && !(shouldBypassStaleScopeDialog() && staleScopeRequired)
                 && (staleScopeDialog == null || !staleScopeDialog.isShowing())) {
@@ -7013,7 +7291,7 @@ public final class ControlActivity extends Activity {
         LinearLayout masterCard = ui.group(page);
         cardGroups.add(masterCard);
         customIconMasterSwitch = switchRow(masterCard, "启用自定义图标样式",
-                "总开关关闭后恢复第三方图标原始样式，已适配主题图标不受影响", false,
+                "关闭后恢复第三方图标原样，不影响主题图标", false,
                 this::onCustomIconMasterToggled);
 
         LinearLayout searchCard = ui.group(page);
@@ -7201,56 +7479,83 @@ public final class ControlActivity extends Activity {
         customIconAppsLoading = true;
         final int gen = ++customIconLoadGen;
         final String scanPackFingerprint = GlobalIconStyle.currentIconPackProfile(this).fingerprint;
+        customIconLoadingFingerprint = scanPackFingerprint;
+        final Context appContext = getApplicationContext();
         if (customIconScanStatus != null) {
             customIconScanStatus.setText("正在扫描第三方应用与防误伤列表…");
         }
-        new Thread(() -> {
-            PackageManager pm = getPackageManager();
-            Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-            java.util.Map<String, ResolveInfo> unique = new java.util.LinkedHashMap<>();
-            for (ResolveInfo info : pm.queryIntentActivities(query, 0)) {
-                if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
-                ApplicationInfo ai = info.activityInfo.applicationInfo;
-                if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
-                        || getPackageName().equals(ai.packageName)) {
-                    continue;
-                }
-                unique.putIfAbsent(ai.packageName, info);
-            }
-            java.util.Set<String> adapted = GlobalIconStyle.loadAdaptedThemeIconNames(this);
-            List<CustomIconAppEntry> loaded = new ArrayList<>(unique.size());
-            for (var item : unique.entrySet()) {
-                String pkg = item.getKey();
-                ResolveInfo info = item.getValue();
-                CharSequence cs = info.loadLabel(pm);
-                String label = cs == null ? pkg : cs.toString().trim();
-                Drawable icon = null;
-                if (GlobalIconStyle.isAdaptedThemeTarget(adapted, pkg, info.activityInfo.name)) continue;
-                boolean safeAuto = false, canForce = false;
+        try {
+            new Thread(() -> {
+                List<CustomIconAppEntry> loaded = new ArrayList<>();
+                boolean scanFailed = false;
                 try {
-                    icon = iconPreview.loadRawAppIcon(pm, info);
-                    canForce = GlobalIconStyle.canExtract(icon, IconMatte.FORCE);
-                    safeAuto = GlobalIconStyle.canAutoRemoveBackground(icon);
-                } catch (RuntimeException ignored) {
+                    PackageManager pm = appContext.getPackageManager();
+                    Intent query = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                    java.util.Map<String, ResolveInfo> unique = new java.util.LinkedHashMap<>();
+                    for (ResolveInfo info : pm.queryIntentActivities(query, 0)) {
+                        if (info.activityInfo == null || info.activityInfo.applicationInfo == null) continue;
+                        ApplicationInfo ai = info.activityInfo.applicationInfo;
+                        if ((ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0
+                                || appContext.getPackageName().equals(ai.packageName)) {
+                            continue;
+                        }
+                        unique.putIfAbsent(ai.packageName, info);
+                    }
+                    java.util.Set<String> adapted = GlobalIconStyle.loadAdaptedThemeIconNames(appContext);
+                    loaded = new ArrayList<>(unique.size());
+                    for (var item : unique.entrySet()) {
+                        String pkg = item.getKey();
+                        ResolveInfo info = item.getValue();
+                        CharSequence cs = info.loadLabel(pm);
+                        String label = cs == null ? pkg : cs.toString().trim();
+                        Drawable icon = null;
+                        if (GlobalIconStyle.isAdaptedThemeTarget(adapted, pkg, info.activityInfo.name)) continue;
+                        boolean safeAuto = false, canForce = false;
+                        try {
+                            icon = iconPreview.loadRawAppIcon(pm, info);
+                            canForce = GlobalIconStyle.canExtract(icon, IconMatte.FORCE);
+                            safeAuto = GlobalIconStyle.canAutoRemoveBackground(icon);
+                        } catch (RuntimeException ignored) {
+                        }
+                        loaded.add(new CustomIconAppEntry(pkg, label.isEmpty() ? pkg : label, icon, safeAuto, canForce));
+                    }
+                    java.text.Collator collator = java.text.Collator.getInstance();
+                    loaded.sort((a, b) -> {
+                        int cmp = collator.compare(a.label, b.label);
+                        return cmp != 0 ? cmp : a.pkg.compareTo(b.pkg);
+                    });
+                } catch (RuntimeException | Error error) {
+                    scanFailed = true;
+                    RuntimeLogStore.logApp(appContext, "Icons", "Custom icon scan failed: " + error.getMessage());
                 }
-                loaded.add(new CustomIconAppEntry(pkg, label.isEmpty() ? pkg : label, icon, safeAuto, canForce));
-            }
-            java.text.Collator collator = java.text.Collator.getInstance();
-            loaded.sort((a, b) -> {
-                int cmp = collator.compare(a.label, b.label);
-                return cmp != 0 ? cmp : a.pkg.compareTo(b.pkg);
-            });
-            runOnUiThread(() -> {
-                if (isDestroyed() || gen != customIconLoadGen) return;
-                customIconAllApps.clear();
-                customIconAllApps.addAll(loaded);
-                customIconLoadedFingerprint = scanPackFingerprint;
-                customIconAppsLoaded = true;
+                final List<CustomIconAppEntry> result = loaded;
+                final boolean failed = scanFailed;
+                runOnUiThread(() -> {
+                    if (gen == customIconLoadGen) {
+                        customIconAppsLoading = false;
+                    }
+                    if (isFinishing() || isDestroyed() || gen != customIconLoadGen) {
+                        return;
+                    }
+                    if (failed) {
+                        if (customIconScanStatus != null) {
+                            customIconScanStatus.setText("扫描第三方应用失败，请稍后重试");
+                        }
+                        return;
+                    }
+                    customIconAllApps.clear();
+                    customIconAllApps.addAll(result);
+                    customIconLoadedFingerprint = scanPackFingerprint;
+                    customIconAppsLoaded = true;
+                    applySavedRulesToCustomIconEntries();
+                    filterCustomIconApps();
+                });
+            }, "ng-icon-style-scan").start();
+        } catch (Throwable error) {
+            if (gen == customIconLoadGen) {
                 customIconAppsLoading = false;
-                applySavedRulesToCustomIconEntries();
-                filterCustomIconApps();
-            });
-        }, "ng-icon-style-scan").start();
+            }
+        }
     }
 
     private void applySavedRulesToCustomIconEntries() {
@@ -8133,153 +8438,23 @@ public final class ControlActivity extends Activity {
     private void updateThemeLockUi(boolean animate) {
         if (currentThemeNote != null) {
             String themeName = ThemePreferences.readCurrentThemeName(this);
-            currentThemeNote.setText(themeName + (themeLocked ? " · 已锁定" : " · 未锁定"));
+            currentThemeNote.setText("当前主题：" + themeName);
         }
         if (themeLockButton != null) {
             themeLockButton.setLocked(themeLocked, animate);
         }
-        refreshBuiltInThemeUi();
     }
 
-    private static final class BuiltInThemeRow {
-        final BuiltInThemeStore.BuiltInTheme theme;
-        final LinearLayout root;
-        final TextView title;
-        final TextView note;
-        final TextView actionPill;
-
-        BuiltInThemeRow(BuiltInThemeStore.BuiltInTheme theme, LinearLayout root,
-                TextView title, TextView note, TextView actionPill) {
-            this.theme = theme;
-            this.root = root;
-            this.title = title;
-            this.note = note;
-            this.actionPill = actionPill;
+    private void openSystemThemeManager() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_SET_WALLPAPER)
+                    .setClassName(WallpapersApplyGuard.PACKAGE, WallpapersApplyGuard.HOME_ACTIVITY)
+                    .putExtra(WallpapersApplyGuard.OPEN_THEME_MANAGER, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
+            startActivityForResult(intent, REQUEST_OPEN_THEME_MANAGER);
+        } catch (RuntimeException error) {
+            Toast.makeText(this, "无法打开管理我的主题：" + error.getMessage(), Toast.LENGTH_SHORT).show();
         }
-    }
-
-    private BuiltInThemeRow addBuiltInThemeRow(LinearLayout parent, BuiltInThemeStore.BuiltInTheme theme) {
-        LinearLayout row = paddedRow(12);
-        row.setBackground(ui.ripple(14));
-        row.addView(monochromeBadge(R.drawable.settings_icon_theme));
-        LinearLayout texts = ui.column();
-        TextView title = ui.text(theme.name(), 16, ui.primary);
-        texts.addView(title);
-        TextView note = secondaryNote(theme.subtitle());
-        texts.addView(note);
-        row.addView(texts, new LinearLayout.LayoutParams(0, -2, 1f));
-
-        TextView pill = ui.text("一键切换", 12.5f, ui.accent);
-        pill.setTypeface(null, Typeface.BOLD);
-        pill.setPadding(dp(12), dp(6), dp(12), dp(6));
-        pill.setBackground(ui.shape(ui.selection, 14));
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-2, -2);
-        pillLp.setMarginStart(dp(8));
-        row.addView(pill, pillLp);
-
-        row.setOnClickListener(v -> applyBuiltInTheme(theme));
-        parent.addView(row);
-        return new BuiltInThemeRow(theme, row, title, note, pill);
-    }
-
-    private void refreshBuiltInThemeUi() {
-        int accentOnText = Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE;
-        for (BuiltInThemeRow holder : builtInThemeRows) {
-            boolean active = holder.theme.isActive();
-            holder.root.setEnabled(!builtInThemeBusy);
-            holder.root.setAlpha(builtInThemeBusy ? 0.6f : 1f);
-            holder.title.setTextColor(ui.primary);
-            if (builtInThemeBusy) {
-                holder.note.setText("正在准备并切换内置主题…");
-                holder.actionPill.setText("切换中…");
-                holder.actionPill.setBackground(ui.shape(ui.selection, 14));
-                holder.actionPill.setTextColor(ui.accent);
-            } else if (active) {
-                holder.note.setText("已应用当前主题 · 点击可重新应用并锁定");
-                holder.actionPill.setText("已应用");
-                holder.actionPill.setBackground(ui.shape(ui.accent, 14));
-                holder.actionPill.setTextColor(accentOnText);
-            } else {
-                holder.note.setText(holder.theme.subtitle());
-                holder.actionPill.setText("一键切换");
-                holder.actionPill.setBackground(ui.shape(ui.selection, 14));
-                holder.actionPill.setTextColor(ui.accent);
-            }
-        }
-    }
-
-    private void applyBuiltInTheme(BuiltInThemeStore.BuiltInTheme theme) {
-        if (builtInThemeBusy || waiting) {
-            return;
-        }
-        builtInThemeBusy = true;
-        refreshBuiltInThemeUi();
-        new Thread(() -> {
-            String extractedPath;
-            try {
-                extractedPath = BuiltInThemeStore.ensureExtracted(ControlActivity.this, theme);
-            } catch (Throwable error) {
-                runOnUiThread(() -> {
-                    if (isDestroyed()) {
-                        return;
-                    }
-                    builtInThemeBusy = false;
-                    refreshBuiltInThemeUi();
-                    Toast.makeText(ControlActivity.this,
-                            "释放内置主题失败：" + error.getMessage(), Toast.LENGTH_LONG).show();
-                });
-                return;
-            }
-            runOnUiThread(() -> {
-                if (isDestroyed()) {
-                    return;
-                }
-                themeLocked = true;
-                updateThemeLockUi(true);
-                Intent request = controlIntent()
-                        .putExtra(LOCK_SYSTEM_APPLY_GUARD, true)
-                        .putExtra(APPLY_BUILTIN_THEME_PATH, extractedPath);
-                sendOrderedBroadcast(request, null, new BroadcastReceiver() {
-                    @Override
-                    public void onReceive(Context context, Intent response) {
-                        if (isDestroyed()) {
-                            return;
-                        }
-                        builtInThemeBusy = false;
-                        Bundle extras = getResultExtras(false);
-                        boolean directStarted = extras != null
-                                && extras.getBoolean(BUILTIN_THEME_DIRECT_STARTED, false);
-                        refreshBuiltInThemeUi();
-                        if (directStarted) {
-                            Toast.makeText(ControlActivity.this,
-                                    "正在一键切换「" + theme.name() + "」（已开启主题锁定）",
-                                    Toast.LENGTH_LONG).show();
-                            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                                if (!isDestroyed()) {
-                                    updateThemeLockUi(false);
-                                }
-                            }, 2500L);
-                            new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                                if (!isDestroyed()) {
-                                    updateThemeLockUi(false);
-                                }
-                            }, 5500L);
-                        } else {
-                            try {
-                                startActivity(BuiltInThemeStore.buildPreviewIntent(extractedPath));
-                                Toast.makeText(ControlActivity.this,
-                                        "已打开主题商店应用「" + theme.name() + "」（已开启主题锁定）",
-                                        Toast.LENGTH_LONG).show();
-                            } catch (Throwable launchError) {
-                                Toast.makeText(ControlActivity.this,
-                                        "无法调起主题商店：" + launchError.getMessage(),
-                                        Toast.LENGTH_LONG).show();
-                            }
-                        }
-                    }
-                }, new Handler(Looper.getMainLooper()), RESULT_CANCELED, null, null);
-            });
-        }, "NG built-in theme").start();
     }
 
     private final class ThemeLockButton extends View {

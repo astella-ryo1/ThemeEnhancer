@@ -19,10 +19,11 @@ final class ThemePreferences {
     static final String LOCAL_THEME_ID = "local_" + CUSTOM_THEME_ID;
     static final Set<String> CUSTOM_THEME_WHITELIST = Set.of(CUSTOM_THEME_ID, LOCAL_THEME_ID);
     private static final File THEME_CONFIG = new File("/data/theme/config");
-    private record ThemeState(long modified, long length, boolean applied, String wallpaperId) {}
-    private static volatile ThemeState cachedTheme = new ThemeState(Long.MIN_VALUE, -1, false, "");
+    private record ThemeState(long modified, long length, boolean applied, String wallpaperId, String systemUuid) {}
+    private static volatile ThemeState cachedTheme = new ThemeState(Long.MIN_VALUE, -1, false, "", "");
     private static volatile long cachedIconConfigModified = Long.MIN_VALUE;
     private static volatile long cachedIconConfigLength = -1L;
+    private static volatile String cachedIconSystemUuid = "";
     private static volatile boolean cachedIconPackFromCustomTheme;
     static final String KEY_UX_ICON_CONFIG = "key_ux_icon_config";
     static final String KEY_ICON_PACK_NAME = "icon_pack_name";
@@ -285,30 +286,66 @@ final class ThemePreferences {
         return themeState().wallpaperId();
     }
 
+    static String readSystemThemeUuid() {
+        try {
+            Class<?> at = Class.forName("android.app.ActivityThread");
+            Object appObj = at.getMethod("currentApplication").invoke(null);
+            if (!(appObj instanceof Context app)) {
+                return "";
+            }
+            android.content.ContentResolver cr = app.getContentResolver();
+            if (cr == null) {
+                return "";
+            }
+            String uuid = Settings.System.getString(cr, KEY_THEME_UUID);
+            if (uuid == null || uuid.isEmpty()) {
+                uuid = Settings.Secure.getString(cr, KEY_THEME_UUID);
+            }
+            return uuid == null ? "" : uuid.trim();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
     private static ThemeState themeState() {
         long modified = THEME_CONFIG.lastModified();
         long length = THEME_CONFIG.length();
+        String systemUuid = readSystemThemeUuid();
         ThemeState state = cachedTheme;
-        if (modified == state.modified() && length == state.length()) {
+        if (modified == state.modified() && length == state.length() && systemUuid.equals(state.systemUuid())) {
             return state;
         }
         if (length > 0) {
             try {
                 JSONObject data = new JSONObject(new String(
                         Files.readAllBytes(THEME_CONFIG.toPath()), StandardCharsets.UTF_8));
-                String lock = customThemeId(data.optJSONArray("lock"));
-                String other = customThemeId(data.optJSONArray("other"));
+                JSONArray lockArray = data.optJSONArray("lock");
+                JSONArray otherArray = data.optJSONArray("other");
+                String lock = customThemeId(lockArray);
+                String other = customThemeId(otherArray);
                 String wallpaper = customThemeId(data.optJSONArray("wallpaper"));
                 if (wallpaper.isEmpty()) wallpaper = lock.isEmpty() ? other : lock;
-                state = new ThemeState(modified, length, !lock.isEmpty() || !other.isEmpty(), wallpaper);
+                boolean applied = !lock.isEmpty() || !other.isEmpty();
+                // ColorOS ThemeApplyService writes empty lock/other arrays on whole-theme apply (applyType=3)
+                // while updating persist.sys.oppo.theme_uuid to the applied theme's UUID.
+                boolean configArraysEmpty = (lockArray == null || lockArray.length() == 0)
+                        && (otherArray == null || otherArray.length() == 0);
+                if (!applied && configArraysEmpty && CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
+                    applied = true;
+                    wallpaper = systemUuid;
+                }
+                state = new ThemeState(modified, length, applied, wallpaper, systemUuid);
                 cachedTheme = state;
                 return state;
             } catch (Exception unavailable) {
                 // ColorOS may still be replacing config. Retry on the next read.
-                return new ThemeState(modified, length, false, "");
+                return new ThemeState(modified, length, false, "", systemUuid);
             }
         }
-        return cachedTheme = new ThemeState(modified, length, false, "");
+        if (CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
+            return cachedTheme = new ThemeState(modified, length, true, systemUuid, systemUuid);
+        }
+        return cachedTheme = new ThemeState(modified, length, false, "", systemUuid);
     }
 
     private static String customThemeId(JSONArray entries) {
@@ -324,7 +361,9 @@ final class ThemePreferences {
     static boolean isIconPackFromCustomTheme() {
         long modified = THEME_CONFIG.lastModified();
         long length = THEME_CONFIG.length();
-        if (modified == cachedIconConfigModified && length == cachedIconConfigLength) {
+        String systemUuid = readSystemThemeUuid();
+        if (modified == cachedIconConfigModified && length == cachedIconConfigLength
+                && systemUuid.equals(cachedIconSystemUuid)) {
             return cachedIconPackFromCustomTheme;
         }
         boolean matched = false;
@@ -348,13 +387,18 @@ final class ThemePreferences {
                         }
                     }
                     matched = validCount > 0 && allCustom;
+                } else if (CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
+                    matched = true;
                 }
+            } else if (CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
+                matched = true;
             }
         } catch (Exception unavailable) {
             return false;
         }
         cachedIconConfigModified = modified;
         cachedIconConfigLength = length;
+        cachedIconSystemUuid = systemUuid;
         cachedIconPackFromCustomTheme = matched;
         return matched;
     }
@@ -555,7 +599,7 @@ final class ThemePreferences {
         try {
             float crop = Settings.Global.getFloat(
                     context.getContentResolver(), THIRD_PARTY_ICON_CROP, THIRD_PARTY_ICON_CROP_DEFAULT);
-            if (Float.isNaN(crop)) {
+            if (!Float.isFinite(crop)) {
                 return THIRD_PARTY_ICON_CROP_DEFAULT;
             }
             return Math.max(THIRD_PARTY_ICON_CROP_MIN, Math.min(THIRD_PARTY_ICON_CROP_MAX, crop));
@@ -565,7 +609,7 @@ final class ThemePreferences {
     }
 
     static boolean writeThirdPartyIconCrop(Context context, float crop) {
-        float clamped = Float.isNaN(crop)
+        float clamped = !Float.isFinite(crop)
                 ? THIRD_PARTY_ICON_CROP_DEFAULT
                 : Math.max(THIRD_PARTY_ICON_CROP_MIN, Math.min(THIRD_PARTY_ICON_CROP_MAX, crop));
         try {
@@ -587,7 +631,7 @@ final class ThemePreferences {
         try {
             float scale = Settings.Global.getFloat(
                     context.getContentResolver(), THIRD_PARTY_ICON_SCALE, THIRD_PARTY_ICON_SCALE_DEFAULT);
-            if (Float.isNaN(scale)) {
+            if (!Float.isFinite(scale)) {
                 return THIRD_PARTY_ICON_SCALE_DEFAULT;
             }
             return Math.max(THIRD_PARTY_ICON_SCALE_MIN, Math.min(THIRD_PARTY_ICON_SCALE_MAX, scale));
@@ -597,7 +641,7 @@ final class ThemePreferences {
     }
 
     static boolean writeThirdPartyIconScale(Context context, float scale) {
-        float clamped = Float.isNaN(scale)
+        float clamped = !Float.isFinite(scale)
                 ? THIRD_PARTY_ICON_SCALE_DEFAULT
                 : Math.max(THIRD_PARTY_ICON_SCALE_MIN, Math.min(THIRD_PARTY_ICON_SCALE_MAX, scale));
         try {
@@ -767,7 +811,8 @@ final class ThemePreferences {
             if (raw == null || raw.isBlank()) {
                 return true;
             }
-            return Float.parseFloat(raw.trim()) > 0.5f;
+            float value = Float.parseFloat(raw.trim());
+            return !Float.isFinite(value) || value > 0.5f;
         } catch (RuntimeException unavailable) {
             return true;
         }

@@ -637,6 +637,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         }
                         String status = handleControl(intent);
                         if (isOrderedBroadcast()) {
+                            if (intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_START)
+                                    || intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_END)) {
+                                respondToImportShortcuts(goAsync(), intent, receiverContext, status);
+                                return;
+                            }
                             setResult(Activity.RESULT_OK, status, null);
                         }
                     }
@@ -667,13 +672,40 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
         }
 
+        private static void finishPendingOnce(BroadcastReceiver.PendingResult pending, AtomicBoolean finished) {
+            if (pending != null && finished.compareAndSet(false, true)) {
+                pending.finish();
+            }
+        }
+
+        private static java.util.concurrent.Executor safeStyleExecutor(
+                java.util.concurrent.ExecutorService delegate,
+                BroadcastReceiver.PendingResult pending, AtomicBoolean finished) {
+            return task -> {
+                try {
+                    delegate.execute(task);
+                } catch (Throwable error) {
+                    XposedBridge.log(error);
+                    if (finished.compareAndSet(false, true)) {
+                        pending.setResult(Activity.RESULT_CANCELED, "系统锁屏样式读取或应用确认失败", null);
+                        pending.finish();
+                    }
+                }
+            };
+        }
+
         private void respondToShortcut(BroadcastReceiver.PendingResult pending, Intent intent, Context app) {
+            if (pending == null) {
+                return;
+            }
+            AtomicBoolean finished = new AtomicBoolean(false);
+            try {
             new Thread(() -> {
                 try {
                     boolean change = intent.hasExtra(ControlActivity.SHORTCUT_SIDE);
                     int side = intent.getIntExtra(ControlActivity.SHORTCUT_SIDE, -1);
                     String action = intent.getStringExtra(ControlActivity.SHORTCUT_ACTION);
-                    boolean accepted = !change || (systemUiModificationsEnabled()
+                    boolean accepted = !change || (action != null && systemUiModificationsEnabled()
                             && ThemePreferences.readLockShortcuts(app)
                             && LockScreenShortcuts.writeSelection(loader, app, side, action));
                     Bundle selections = LockScreenShortcuts.readSelection(loader, app);
@@ -681,11 +713,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         String key = side == 0 ? ControlActivity.SHORTCUT_START_VALUE
                                 : ControlActivity.SHORTCUT_END_VALUE;
                         // The stock store enqueues the write before its selection flow refreshes.
-                        for (int retry = 0; retry < 5 && !action.equals(selections.getString(key)); retry++) {
+                        for (int retry = 0; retry < 5 && action != null && !action.equals(selections.getString(key)); retry++) {
                             Thread.sleep(80);
                             selections = LockScreenShortcuts.readSelection(loader, app);
                         }
-                        accepted = action.equals(selections.getString(key));
+                        accepted = action != null && action.equals(selections.getString(key));
                     }
                     selections.putInt(ControlActivity.FRAMEWORK_API, XposedBridge.getXposedVersion());
                     if (loadedModulePath != null) {
@@ -698,7 +730,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                             accepted ? (change ? "已保存。从锁屏按钮向屏幕内侧滑动即可启动。" : status())
                                     : "未能保存锁屏快捷入口。",
                             selections);
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    pending.setResult(Activity.RESULT_CANCELED, "锁屏快捷入口保存中断。", null);
+                } catch (Throwable error) {
                     XposedBridge.log(error);
                     Bundle response = new Bundle();
                     response.putInt(ControlActivity.FRAMEWORK_API, XposedBridge.getXposedVersion());
@@ -709,22 +744,100 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     response.putBoolean(ControlActivity.CUSTOM_THEME_ACTIVE,
                             ThemePreferences.isCustomThemeApplied());
                     pending.setResult(Activity.RESULT_CANCELED, "当前系统无法读取锁屏快捷入口。", response);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
-                    pending.setResult(Activity.RESULT_CANCELED, "锁屏快捷入口保存中断。", null);
                 } finally {
-                    pending.finish();
+                    finishPendingOnce(pending, finished);
                 }
             }, "NotificationGlass shortcuts").start();
+            } catch (Throwable error) {
+                XposedBridge.log(error);
+                if (finished.compareAndSet(false, true)) {
+                    pending.setResult(Activity.RESULT_CANCELED, "当前系统无法读取锁屏快捷入口。", null);
+                    pending.finish();
+                }
+            }
+        }
+
+        private void respondToImportShortcuts(
+                BroadcastReceiver.PendingResult pending, Intent intent, Context app, String status) {
+            if (pending == null) {
+                return;
+            }
+            AtomicBoolean finished = new AtomicBoolean(false);
+            try {
+            new Thread(() -> {
+                Bundle extras = null;
+                try {
+                    String importStart = ConfigBackupPolicy.normalizeShortcutAction(
+                            intent.getStringExtra(ControlActivity.IMPORT_SHORTCUT_START),
+                            LockScreenShortcuts.ACTIONS);
+                    String importEnd = ConfigBackupPolicy.normalizeShortcutAction(
+                            intent.getStringExtra(ControlActivity.IMPORT_SHORTCUT_END),
+                            LockScreenShortcuts.ACTIONS);
+                    boolean wroteStart = false;
+                    boolean wroteEnd = false;
+                    if (systemUiModificationsEnabled() && ThemePreferences.readLockShortcuts(app)) {
+                        if (!importStart.isEmpty()) {
+                            try {
+                                wroteStart = LockScreenShortcuts.writeSelection(loader, app, 0, importStart);
+                            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                                XposedBridge.log(error);
+                            }
+                        }
+                        if (!importEnd.isEmpty()) {
+                            try {
+                                wroteEnd = LockScreenShortcuts.writeSelection(loader, app, 1, importEnd);
+                            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                                XposedBridge.log(error);
+                            }
+                        }
+                    }
+                    extras = LockScreenShortcuts.readSelection(loader, app);
+                    // The stock store enqueues the write before its selection flow refreshes.
+                    for (int retry = 0; retry < 5; retry++) {
+                        boolean startReady = !wroteStart
+                                || importStart.equals(extras.getString(ControlActivity.SHORTCUT_START_VALUE));
+                        boolean endReady = !wroteEnd
+                                || importEnd.equals(extras.getString(ControlActivity.SHORTCUT_END_VALUE));
+                        if (startReady && endReady) {
+                            break;
+                        }
+                        Thread.sleep(80);
+                        extras = LockScreenShortcuts.readSelection(loader, app);
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (Throwable error) {
+                    XposedBridge.log(error);
+                } finally {
+                    if (finished.compareAndSet(false, true)) {
+                        pending.setResult(Activity.RESULT_OK, status, extras);
+                        pending.finish();
+                    }
+                }
+            }, "NotificationGlass import shortcuts").start();
+            } catch (Throwable error) {
+                XposedBridge.log(error);
+                if (finished.compareAndSet(false, true)) {
+                    pending.setResult(Activity.RESULT_OK, status, null);
+                    pending.finish();
+                }
+            }
         }
 
         private void respondToBuiltInThemeApply(
                 BroadcastReceiver.PendingResult pending, Intent intent, Context app) {
+            if (pending == null) {
+                return;
+            }
+            AtomicBoolean finished = new AtomicBoolean(false);
+            try {
             new Thread(() -> {
                 Bundle response = new Bundle();
                 try {
-                    if (intent.getBooleanExtra(ControlActivity.LOCK_SYSTEM_APPLY_GUARD, false)) {
-                        ThemePreferences.writeLockSystemApplyGuard(context, true);
+                    if (intent.hasExtra(ControlActivity.LOCK_SYSTEM_APPLY_GUARD)) {
+                        Context prefContext = context != null ? context : app;
+                        ThemePreferences.writeLockSystemApplyGuard(prefContext,
+                                intent.getBooleanExtra(ControlActivity.LOCK_SYSTEM_APPLY_GUARD, false));
                     }
                     String themePath = intent.getStringExtra(ControlActivity.APPLY_BUILTIN_THEME_PATH);
                     boolean directStarted = false;
@@ -751,9 +864,20 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                             error.getClass().getSimpleName() + ": " + error.getMessage());
                     pending.setResult(Activity.RESULT_CANCELED, "内置主题切换失败", response);
                 } finally {
-                    pending.finish();
+                    finishPendingOnce(pending, finished);
                 }
             }, "NotificationGlass builtin theme").start();
+            } catch (Throwable error) {
+                XposedBridge.log(error);
+                if (finished.compareAndSet(false, true)) {
+                    Bundle response = new Bundle();
+                    response.putBoolean(ControlActivity.BUILTIN_THEME_DIRECT_STARTED, false);
+                    response.putString(ControlActivity.BUILTIN_THEME_ERROR,
+                            error.getClass().getSimpleName() + ": " + error.getMessage());
+                    pending.setResult(Activity.RESULT_CANCELED, "内置主题切换失败", response);
+                    pending.finish();
+                }
+            }
         }
 
         private final SystemLockStyleBridge lockStyles = new SystemLockStyleBridge(lockGlass);
@@ -796,6 +920,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private void respondToSystemLockStyle(BroadcastReceiver.PendingResult pending, Intent intent, Context app) {
+            if (pending == null) {
+                return;
+            }
+            AtomicBoolean finished = new AtomicBoolean(false);
+            java.util.concurrent.Executor styleWorker = safeStyleExecutor(this.styleWorker, pending, finished);
             styleWorker.execute(() -> {
                 try {
                     String action = intent.getStringExtra(ControlActivity.SYSTEM_LOCK_STYLE_ACTION);
@@ -847,11 +976,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         if (bytes == null || bytes.length > 48 * 1024) throw new IllegalStateException("Invalid thumbnail");
                         pending.setResult(Activity.RESULT_OK, "", reply);
                     }
-                } catch (Exception error) {
+                } catch (Throwable error) {
                     XposedBridge.log(error);
                     pending.setResult(Activity.RESULT_CANCELED, "系统锁屏样式读取或应用确认失败", null);
                 } finally {
-                    pending.finish();
+                    finishPendingOnce(pending, finished);
                 }
             });
         }
@@ -1033,9 +1162,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     shutdownAppearance.refresh();
                 }
             }
+            boolean qsCornerSaved = true;
             if (intent.hasExtra(ControlActivity.QS_CORNER_RADIUS)) {
                 int next = intent.getIntExtra(ControlActivity.QS_CORNER_RADIUS, ThemePreferences.QS_CORNER_DEFAULT);
-                if (ThemePreferences.writeQsCornerRadius(context, next)) {
+                qsCornerSaved = ThemePreferences.writeQsCornerRadius(context, next);
+                if (qsCornerSaved) {
                     qsCornerRadiusDp = ThemePreferences.readQsCornerRadius(context);
                     syncControlCenterModifiers();
                     if (controlCenterTheme != null) {
@@ -1082,9 +1213,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             boolean charactersSaved = !intent.hasExtra(ControlActivity.CHARACTER_ART)
                     || applyCharacterArt(intent.getBooleanExtra(ControlActivity.CHARACTER_ART, true));
+            boolean autoBrightnessDimSaved = true;
             if (intent.hasExtra(ControlActivity.AUTO_BRIGHTNESS_DIM)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.AUTO_BRIGHTNESS_DIM, false);
-                if (ThemePreferences.writeAutoBrightnessDim(context, next)) {
+                autoBrightnessDimSaved = ThemePreferences.writeAutoBrightnessDim(context, next);
+                if (autoBrightnessDimSaved) {
                     autoBrightnessDimEnabled = next;
                     syncControlCenterModifiers();
                     if (controlCenterTheme != null) {
@@ -1096,9 +1229,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                 }
             }
+            boolean muteVolumeDimSaved = true;
             if (intent.hasExtra(ControlActivity.MUTE_VOLUME_DIM)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.MUTE_VOLUME_DIM, false);
-                if (ThemePreferences.writeMuteVolumeDim(context, next)) {
+                muteVolumeDimSaved = ThemePreferences.writeMuteVolumeDim(context, next);
+                if (muteVolumeDimSaved) {
                     muteVolumeDimEnabled = next;
                     syncControlCenterModifiers();
                     if (controlCenterTheme != null) {
@@ -1111,9 +1246,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     volume.refresh();
                 }
             }
+            boolean largeTileGlowSaved = true;
             if (intent.hasExtra(ControlActivity.LARGE_TILE_GLOW)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.LARGE_TILE_GLOW, false);
-                if (ThemePreferences.writeLargeTileGlow(context, next)) {
+                largeTileGlowSaved = ThemePreferences.writeLargeTileGlow(context, next);
+                if (largeTileGlowSaved) {
                     largeTileGlowEnabled = next;
                     syncControlCenterModifiers();
                     if (controlCenterTheme != null) {
@@ -1125,9 +1262,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                 }
             }
+            boolean tileLiquidGlassSaved = true;
             if (intent.hasExtra(ControlActivity.TILE_LIQUID_GLASS)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.TILE_LIQUID_GLASS, false);
-                if (ThemePreferences.writeTileLiquidGlass(context, next)) {
+                tileLiquidGlassSaved = ThemePreferences.writeTileLiquidGlass(context, next);
+                if (tileLiquidGlassSaved) {
                     tileLiquidGlassEnabled = next;
                     syncControlCenterModifiers();
                     if (controlCenterTheme != null) {
@@ -1139,9 +1278,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                 }
             }
+            boolean sliderLiquidEffectSaved = true;
             if (intent.hasExtra(ControlActivity.SLIDER_LIQUID_EFFECT)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.SLIDER_LIQUID_EFFECT, false);
-                if (ThemePreferences.writeSliderLiquidEffect(context, next)) {
+                sliderLiquidEffectSaved = ThemePreferences.writeSliderLiquidEffect(context, next);
+                if (sliderLiquidEffectSaved) {
                     sliderLiquidEffectEnabled = next;
                     syncControlCenterModifiers();
                     if (controlCenterTheme != null) {
@@ -1153,9 +1294,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                 }
             }
+            boolean tileBlurStyleSaved = true;
             if (intent.hasExtra(ControlActivity.TILE_BLUR_STYLE)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.TILE_BLUR_STYLE, false);
-                if (ThemePreferences.writeTileBlurStyle(context, next)) {
+                tileBlurStyleSaved = ThemePreferences.writeTileBlurStyle(context, next);
+                if (tileBlurStyleSaved) {
                     tileBlurStyleEnabled = next;
                     try {
                         panelTint.refresh();
@@ -1662,6 +1805,18 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             if (!lockBlankTapSwitchSaved) {
                 result += "。未能保存锁屏空白切换设置。";
+            }
+            if (!lockHighRefreshRateSaved) {
+                result += "。未能保存锁屏高刷设置。";
+            }
+            if (!qsCornerSaved) {
+                result += "。未能保存控制中心圆角设置。";
+            }
+            if (!autoBrightnessDimSaved || !muteVolumeDimSaved) {
+                result += "。未能保存控制中心滑块变暗设置。";
+            }
+            if (!largeTileGlowSaved || !tileLiquidGlassSaved || !sliderLiquidEffectSaved || !tileBlurStyleSaved) {
+                result += "。未能保存控制中心磁贴特效设置。";
             }
             if (!lockCyclicSwipeSaved) {
                 result += "。未能保存锁屏循环滑动设置。";

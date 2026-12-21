@@ -53,11 +53,9 @@ import de.robv.android.xposed.XposedBridge;
 /**
  * Theme lock guard for ColorOS Wallpapers (com.oplus.wallpapers).
  *
- * When "启用锁定当前主题" is enabled on Home, editing and tapping Apply in Wallpapers
- * still persists the preset in InspirationTheme-db, while:
- * 1) Repository inUse hooks prevent the newly saved/edited preset from stealing inUse status;
- * 2) NormalWallpaperThemeApply.f is intercepted so external apply requests are blocked;
- * 3) Whitelist-based unlock package guards block unauthorized lockscreen/theme resets.
+ * Block applying a different theme and resetting the unlock package while locked.
+ * Leave repository writes to ColorOS. The theme manager needs an inUse row
+ * to populate the grid, including when the current theme is saved again.
  */
 final class WallpapersApplyGuard {
     static final String PACKAGE = "com.oplus.wallpapers";
@@ -83,6 +81,10 @@ final class WallpapersApplyGuard {
     static final String WARMUP = "io.github.themeenhancer.WARM_LOCK_STYLES";
     static final String OPEN_LOCK_EDIT = "io.github.themeenhancer.OPEN_LOCK_EDIT";
     static final String OPEN_LOCK_EDIT_ID = "io.github.themeenhancer.OPEN_LOCK_EDIT_ID";
+    static final String OPEN_THEME_MANAGER = "io.github.themeenhancer.OPEN_THEME_MANAGER";
+    private static final String THEME_MANAGER_ACTIVITY =
+            "com.oplus.wallpapers.themes.manager.ThemeManagerActivity";
+    private static final String THEME_MANAGER_ACTION = "android.intent.action.THEME_MANAGE";
     private static final String THEME_EDIT_ACTIVITY =
             "com.oplus.wallpapers.themes.edit.ThemeEditActivity";
     private static final String THEME_EDIT_ACTION = "com.oplus.wallpapers.action.THEME_EDIT";
@@ -106,12 +108,13 @@ final class WallpapersApplyGuard {
     private static volatile Map<Integer, WallpaperSources> thumbnails = Collections.emptyMap();
     private static volatile long lastToastMs;
     private static volatile String lastToastText = "";
+    private static final java.util.concurrent.atomic.AtomicBoolean primaryContextErrorLogged =
+            new java.util.concurrent.atomic.AtomicBoolean();
 
     private WallpapersApplyGuard() {}
 
     static void install(ClassLoader loader) {
         boolean primary = installPrimaryApplyHook(loader);
-        boolean repoInUse = installRepoInUseHooks(loader);
         boolean resetUnlock = installResetUnlockHook(loader);
         boolean settingsPut = installSettingsPutGuard();
         boolean providerBridge = installProviderBridge(loader);
@@ -134,6 +137,19 @@ final class WallpapersApplyGuard {
                         } else if (intent.getBooleanExtra(OPEN_LOCK_EDIT, false)) {
                             int targetId = intent.getIntExtra(OPEN_LOCK_EDIT_ID, -1);
                             openNativeLockEditor(loader, home, targetId);
+                        } else if (intent.getBooleanExtra(OPEN_THEME_MANAGER, false)) {
+                            Intent mgr = new Intent(THEME_MANAGER_ACTION);
+                            mgr.setClassName(home, THEME_MANAGER_ACTIVITY);
+                            try {
+                                home.startActivity(mgr);
+                                home.setResult(Activity.RESULT_OK);
+                            } catch (Throwable error) {
+                                XposedBridge.log(error);
+                                Toast.makeText(home.getApplicationContext(), "打开管理我的主题失败", Toast.LENGTH_SHORT).show();
+                                home.setResult(Activity.RESULT_CANCELED);
+                            }
+                            home.finish();
+                            home.overridePendingTransition(0, 0);
                         }
                     }
                 });
@@ -142,7 +158,7 @@ final class WallpapersApplyGuard {
             }
         }
         XposedBridge.log("NotificationGlass: WallpapersApplyGuard installed for " + PACKAGE
-                + " (primary=" + primary + ", repoInUse=" + repoInUse
+                + " (primary=" + primary + ", nativeInUse=true"
                 + ", resetUnlock=" + resetUnlock + ", settingsPut=" + settingsPut
                 + ", providerBridge=" + providerBridge + ")");
     }
@@ -210,10 +226,14 @@ final class WallpapersApplyGuard {
             XposedBridge.hookMethod(applyTheme, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    Context ctx = null;
+                    Context ctx;
                     try {
-                        ctx = resolveContext(getContext.invoke(param.args[0]));
-                    } catch (Throwable ignored) {
+                        Object target = (param.args != null && param.args.length > 0) ? param.args[0] : null;
+                        ctx = target != null ? resolveContext(getContext.invoke(target)) : resolveContext(null);
+                    } catch (Throwable error) {
+                        if (primaryContextErrorLogged.compareAndSet(false, true)) {
+                            XposedBridge.log("NotificationGlass: WallpapersApplyGuard failed to resolve primary apply context: " + error);
+                        }
                         ctx = resolveContext(null);
                     }
                     if (!isGuardActive(ctx)) {
@@ -232,74 +252,6 @@ final class WallpapersApplyGuard {
         }
     }
 
-    private static boolean installRepoInUseHooks(ClassLoader loader) {
-        boolean hooked = false;
-        try {
-            Class<?> repoClass = Class.forName(THEME_REPO_IMPL_CLASS, false, loader);
-            Class<?> themeDataClass = Class.forName(THEME_DATA_CLASS, false, loader);
-            Class<?> themeDataArrayClass = java.lang.reflect.Array.newInstance(themeDataClass, 0).getClass();
-            Class<?> continuationClass = Class.forName("kotlin.coroutines.Continuation", false, loader);
-            Method setInUse = themeDataClass.getMethod("setInUse", boolean.class);
-
-            try {
-                Method addTheme = repoClass.getDeclaredMethod(
-                        "addTheme", themeDataClass, boolean.class, continuationClass);
-                addTheme.setAccessible(true);
-                XposedBridge.hookMethod(addTheme, new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        Context ctx = resolveContext(null);
-                        if (!isGuardActive(ctx)) {
-                            return;
-                        }
-                        if (param.args[0] != null) {
-                            try {
-                                setInUse.invoke(param.args[0], Boolean.FALSE);
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                        param.args[1] = Boolean.FALSE;
-                        XposedBridge.log("NotificationGlass: WallpapersApplyGuard kept inUse=false on addTheme");
-                    }
-                });
-                hooked = true;
-            } catch (Throwable error) {
-                XposedBridge.log(error);
-            }
-
-            try {
-                Method updateTheme = repoClass.getDeclaredMethod(
-                        "updateInspirationTheme", themeDataArrayClass, continuationClass);
-                updateTheme.setAccessible(true);
-                XposedBridge.hookMethod(updateTheme, new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        Context ctx = resolveContext(null);
-                        if (!isGuardActive(ctx) || !(param.args[0] instanceof Object[] items)) {
-                            return;
-                        }
-                        for (Object item : items) {
-                            if (item != null) {
-                                try {
-                                    setInUse.invoke(item, Boolean.FALSE);
-                                } catch (Throwable ignored) {
-                                }
-                            }
-                        }
-                        XposedBridge.log("NotificationGlass: WallpapersApplyGuard kept inUse=false on updateInspirationTheme");
-                    }
-                });
-                hooked = true;
-            } catch (Throwable error) {
-                XposedBridge.log(error);
-            }
-        } catch (Throwable error) {
-            XposedBridge.log("NotificationGlass: WallpapersApplyGuard repo inUse hooks unavailable");
-            XposedBridge.log(error);
-        }
-        return hooked;
-    }
-
     private static boolean installResetUnlockHook(ClassLoader loader) {
         try {
             Class<?> utils = Class.forName(WALLPAPER_UTILS_CLASS, false, loader);
@@ -308,7 +260,7 @@ final class WallpapersApplyGuard {
             XposedBridge.hookMethod(resetUnlock, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    Context ctx = resolveContext(param.args[0]);
+                    Context ctx = resolveContext(param.args != null && param.args.length > 0 ? param.args[0] : null);
                     if (!isGuardActive(ctx)) {
                         return;
                     }

@@ -14,6 +14,8 @@ final class IconPackPolicy {
     static final int UX_THEME_ICON_PACK = 5;
     static final float MASK_MIN_NON_EMPTY_RATIO = 0.05f;
     static final float BACKDROP_MIN_SOLID_RATIO = 0.40f;
+    static final int MAX_PROBE_EDGE = 512;
+    static final long MAX_PROBE_PIXELS = (long) MAX_PROBE_EDGE * MAX_PROBE_EDGE;
 
     private static final String[] DRAWABLE_DIRS = {
             "res/drawable-xxhdpi/",
@@ -130,6 +132,22 @@ final class IconPackPolicy {
     }
 
     private IconPackPolicy() {
+    }
+
+    static int computeProbeSampleSize(int width, int height) {
+        if (width <= 0 || height <= 0) {
+            return 0;
+        }
+        long sample = 1L;
+        while (sample <= (1L << 30)) {
+            long sw = ((long) width + sample - 1L) / sample;
+            long sh = ((long) height + sample - 1L) / sample;
+            if (sw <= MAX_PROBE_EDGE && sh <= MAX_PROBE_EDGE && sw * sh <= MAX_PROBE_PIXELS) {
+                return (int) sample;
+            }
+            sample <<= 1;
+        }
+        return 0;
     }
 
     static AlphaStats analyzeArgbPixels(int[] pixels, int w, int h) {

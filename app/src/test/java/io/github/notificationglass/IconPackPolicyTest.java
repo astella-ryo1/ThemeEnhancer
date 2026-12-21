@@ -235,6 +235,57 @@ public final class IconPackPolicyTest {
             check(pExact.type == IconPackPolicy.IconPackType.CUSTOM_FULL_MASK,
                     "exact 5% mask and 40% backdrop coverage must pass");
 
+            // 13. Probe downsampling bounds, power-of-2 guarantee, and integer overflow resilience
+            check(IconPackPolicy.MAX_PROBE_EDGE == 512
+                    && IconPackPolicy.MAX_PROBE_PIXELS == 512L * 512L, "probe limits mismatch");
+            check(IconPackPolicy.computeProbeSampleSize(0, 0) == 0, "0x0 sample");
+            check(IconPackPolicy.computeProbeSampleSize(0, 100) == 0, "0x100 sample");
+            check(IconPackPolicy.computeProbeSampleSize(100, 0) == 0, "100x0 sample");
+            check(IconPackPolicy.computeProbeSampleSize(-1, 100) == 0, "negative width sample");
+            check(IconPackPolicy.computeProbeSampleSize(100, -1) == 0, "negative height sample");
+            check(IconPackPolicy.computeProbeSampleSize(Integer.MIN_VALUE, 100) == 0, "MIN_VALUE width sample");
+            check(IconPackPolicy.computeProbeSampleSize(Integer.MIN_VALUE, Integer.MIN_VALUE) == 0, "MIN_VALUE both");
+
+            int[][] sampleCases = {
+                    {1, 1, 1},
+                    {512, 512, 1},
+                    {513, 512, 2},
+                    {512, 513, 2},
+                    {1024, 1024, 2},
+                    {1025, 1024, 4},
+                    {2000, 1, 4},
+                    {Integer.MAX_VALUE, 1, 1 << 22},
+                    {1, Integer.MAX_VALUE, 1 << 22},
+                    {Integer.MAX_VALUE, Integer.MAX_VALUE, 1 << 22}
+            };
+            for (int[] c : sampleCases) {
+                int w = c[0], h = c[1], expected = c[2];
+                int sample = IconPackPolicy.computeProbeSampleSize(w, h);
+                check(sample == expected, "computeProbeSampleSize(" + w + "," + h + ") got " + sample + " want " + expected);
+                check(sample > 0 && (sample & (sample - 1)) == 0, "sample must be power of 2");
+                long sw = ((long) w + sample - 1L) / sample;
+                long sh = ((long) h + sample - 1L) / sample;
+                check(sw <= IconPackPolicy.MAX_PROBE_EDGE && sh <= IconPackPolicy.MAX_PROBE_EDGE
+                        && sw * sh <= IconPackPolicy.MAX_PROBE_PIXELS, "scaled probe dims must fit limits");
+            }
+
+            // 14. analyzeArgbPixels overflow, short-array, and long-array tail bounds
+            IconPackPolicy.AlphaStats negDims = IconPackPolicy.analyzeArgbPixels(px, -3, 2);
+            check(negDims.totalPixels == 0, "negative width must yield empty stats");
+            IconPackPolicy.AlphaStats emptyArr = IconPackPolicy.analyzeArgbPixels(new int[0], 2, 2);
+            check(emptyArr.totalPixels == 0 && emptyArr.nonEmptyRatio() == 0f, "empty array safe");
+            IconPackPolicy.AlphaStats shortArr = IconPackPolicy.analyzeArgbPixels(new int[]{0xffffffff, 0x00000000, 0xffffffff}, 10, 10);
+            check(shortArr.totalPixels == 3 && shortArr.nonEmptyPixels == 2 && shortArr.solidPixels == 2,
+                    "short array must clamp to pixels.length");
+            IconPackPolicy.AlphaStats hugeDims = IconPackPolicy.analyzeArgbPixels(
+                    new int[]{0xffffffff, 0x00000000}, Integer.MAX_VALUE, Integer.MAX_VALUE);
+            check(hugeDims.totalPixels == 2 && hugeDims.nonEmptyPixels == 1 && hugeDims.solidPixels == 1,
+                    "huge dimensions must not overflow");
+            IconPackPolicy.AlphaStats longArr = IconPackPolicy.analyzeArgbPixels(
+                    new int[]{0x00000000, 0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff}, 2, 1);
+            check(longArr.totalPixels == 2 && longArr.nonEmptyPixels == 1 && longArr.solidPixels == 1,
+                    "long array must ignore tail beyond w*h");
+
             System.out.println("IconPackPolicyTest: all cases passed");
         } finally {
             deleteRecursive(tmpDir);

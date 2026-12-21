@@ -4,9 +4,11 @@ import android.content.pm.ApplicationInfo;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.util.AtomicFile;
 
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.lang.reflect.Method;
@@ -130,7 +132,7 @@ final class SystemUiCrashGuard {
                     }
                     scheduled = true;
                     new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        if (guardFile.exists() && guardFile.delete()) {
+                        if (deleteAtomicFile(guardFile)) {
                             XposedBridge.log("NotificationGlass: " + process + " stable for "
                                     + (STABLE_MS / 1000L) + "s; host crash guard reset");
                         }
@@ -169,7 +171,7 @@ final class SystemUiCrashGuard {
                         return;
                     }
                     new Handler(Looper.getMainLooper()).postDelayed(() -> {
-                        if (guardFile.exists() && guardFile.delete()) {
+                        if (deleteAtomicFile(guardFile)) {
                             String message = "SystemUI stable for " + (STABLE_MS / 1000L)
                                     + "s; crash guard reset";
                             XposedBridge.log("NotificationGlass: " + message);
@@ -200,24 +202,59 @@ final class SystemUiCrashGuard {
         return parent.isDirectory() ? new File(parent, GUARD_FILE) : null;
     }
 
+    private static File atomicBackupFile(File file) {
+        return new File(file.getPath() + ".bak");
+    }
+
+    private static File atomicNewFile(File file) {
+        return new File(file.getPath() + ".new");
+    }
+
+    private static boolean atomicExists(File file) {
+        return file.exists() || atomicBackupFile(file).exists() || atomicNewFile(file).exists();
+    }
+
+    private static boolean deleteAtomicFile(File file) {
+        if (!atomicExists(file)) {
+            return false;
+        }
+        new AtomicFile(file).delete();
+        return !atomicExists(file);
+    }
+
     private static String readText(File file) {
-        if (!file.isFile()) {
+        if (!file.isFile() && !atomicBackupFile(file).isFile()) {
             return null;
         }
-        try (FileInputStream in = new FileInputStream(file)) {
+        AtomicFile atomic = new AtomicFile(file);
+        try (FileInputStream in = atomic.openRead()) {
             byte[] buf = new byte[64];
-            int n = in.read(buf);
-            return n > 0 ? new String(buf, 0, n, StandardCharsets.UTF_8) : null;
+            int total = 0;
+            int n;
+            while (total < buf.length && (n = in.read(buf, total, buf.length - total)) > 0) {
+                total += n;
+            }
+            return total > 0 ? new String(buf, 0, total, StandardCharsets.UTF_8) : null;
+        } catch (FileNotFoundException ignored) {
+            return null;
         } catch (IOException | RuntimeException ignored) {
             return null;
         }
     }
 
     private static void writeText(File file, String value) {
-        try (FileOutputStream out = new FileOutputStream(file, false)) {
+        AtomicFile atomic = new AtomicFile(file);
+        FileOutputStream out = null;
+        try {
+            out = atomic.startWrite();
             out.write(value.getBytes(StandardCharsets.UTF_8));
             out.flush();
+            atomic.finishWrite(out);
+            out = null;
         } catch (IOException | RuntimeException ignored) {
+            if (out != null) {
+                atomic.failWrite(out);
+            }
             // Never block SystemUI startup on sentinel I/O failure.
         }
     }

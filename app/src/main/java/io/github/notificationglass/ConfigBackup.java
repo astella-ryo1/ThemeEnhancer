@@ -14,9 +14,19 @@ import java.util.Locale;
 
 final class ConfigBackup {
     private static final String SCHEMA = "notification-glass-config";
-    private static final int SCHEMA_VERSION = 1;
+    private static final int SCHEMA_VERSION = 2;
 
     private ConfigBackup() {
+    }
+
+    record FallbackResult(
+            ConfigData data,
+            boolean pageWallpaperFallback,
+            boolean desktopWallpaperFallback
+    ) {
+        boolean anyFallback() {
+            return pageWallpaperFallback || desktopWallpaperFallback;
+        }
     }
 
     record ConfigData(
@@ -93,11 +103,22 @@ final class ConfigBackup {
             String materialParams,
             int uiThemeMode,
             int uiThemeColor,
-            int uiBgMode
+            int uiBgMode,
+            String lockShortcutStart,
+            String lockShortcutEnd,
+            boolean lockShowLogo,
+            boolean lockShowPhone,
+            String lockActiveLogo,
+            int scopeCount
     ) {}
 
     static ConfigData readCurrent(Context context, SharedPreferences uiPrefs, String uiModeKey, String uiColorKey,
             String uiBgKey) {
+        return readCurrent(context, uiPrefs, uiModeKey, uiColorKey, uiBgKey, false, "", "");
+    }
+
+    static ConfigData readCurrent(Context context, SharedPreferences uiPrefs, String uiModeKey, String uiColorKey,
+            String uiBgKey, boolean standaloneArtwork, String startShortcut, String endShortcut) {
         ThemePreferences.ModuleOptions module = ThemePreferences.readModule(context);
         RenderOptions render = RenderOptions.read(context);
         SurfaceOptions surface = SurfaceOptions.read(context, render);
@@ -105,8 +126,21 @@ final class ConfigBackup {
         Boolean ongoing = ThemePreferences.readNotificationOption(context, ControlActivity.ONGOING_SNOWFLAKES);
         Boolean darkSolid = ThemePreferences.readNotificationOption(context, ControlActivity.NOTIFICATION_DARK_SOLID);
         Boolean dark = ThemePreferences.read(context);
-        boolean signature = (LockArtworkProvider.flags(LockArtworkProvider.preferences(context))
-                & LockArtworkProvider.SIGNATURE) != 0;
+        boolean signature = false;
+        boolean showLogo = true;
+        boolean showPhone = true;
+        String activeLogo = "";
+        if (!standaloneArtwork) {
+            SharedPreferences artPrefs = LockArtworkProvider.preferences(context);
+            int artFlags = LockArtworkProvider.flags(artPrefs);
+            signature = (artFlags & LockArtworkProvider.SIGNATURE) != 0;
+            showLogo = (artFlags & LockArtworkProvider.SHOW_LOGO) != 0;
+            showPhone = (artFlags & LockArtworkProvider.SHOW_PHONE) != 0;
+            activeLogo = ConfigBackupPolicy.normalizeLockActiveLogo(
+                    LockArtworkProvider.activeLogo(artPrefs), LockArtworkProvider.BRANDS);
+        }
+        String normStart = ConfigBackupPolicy.normalizeShortcutAction(startShortcut, LockScreenShortcuts.ACTIONS);
+        String normEnd = ConfigBackupPolicy.normalizeShortcutAction(endShortcut, LockScreenShortcuts.ACTIONS);
 
         return new ConfigData(
                 module.enabled(),
@@ -182,7 +216,13 @@ final class ConfigBackup {
                 MaterialParams.read(context).encode(),
                 uiPrefs.getInt(uiModeKey, 0),
                 uiPrefs.getInt(uiColorKey, RenderOptions.DEFAULT_COLOR),
-                uiPrefs.getInt(uiBgKey, 0)
+                uiPrefs.getInt(uiBgKey, 0),
+                normStart,
+                normEnd,
+                showLogo,
+                showPhone,
+                activeLogo,
+                ThemePreferences.SCOPE_COUNT
         );
     }
 
@@ -230,7 +270,7 @@ final class ConfigBackup {
                 false, // lockPageBgSync
                 false, // lockCardShift
                 false, // lockBlankTapSwitch
-                ThemePreferences.LOCK_BLANK_TAP_ALL, // lockBlankTapPages
+                0, // lockBlankTapPages
                 false, // lockHighRefreshRate
                 false, // lockCyclicSwipe
                 false, // lockCustomPage
@@ -278,8 +318,224 @@ final class ConfigBackup {
                 MaterialParams.STANDARD.encode(),
                 0,
                 RenderOptions.DEFAULT_COLOR,
-                0
+                0,
+                "",
+                "",
+                true,
+                true,
+                "",
+                ThemePreferences.SCOPE_COUNT
         );
+    }
+
+    static ConfigData importFallback() {
+        RenderOptions defaultRender = new RenderOptions(
+                false,
+                false,
+                RenderOptions.SYSTEM,
+                RenderOptions.DEFAULT_COLOR,
+                false,
+                Collections.nCopies(ThemePreferences.SCOPE_COUNT,
+                        new RenderOptions.Override(RenderOptions.INHERIT, RenderOptions.DEFAULT_COLOR,
+                                RenderOptions.INHERIT))
+        );
+        SurfaceOptions defaultSurface = new SurfaceOptions(
+                SurfaceOptions.DEFAULT,
+                SurfaceOptions.DEFAULT,
+                Collections.nCopies(ThemePreferences.SCOPE_COUNT,
+                        new SurfaceOptions.Choice(SurfaceOptions.INHERIT, SurfaceOptions.INHERIT)),
+                SurfaceOptions.BackgroundParams.STANDARD
+        );
+        return new ConfigData(
+                true,
+                Style.OFF,
+                ThemePreferences.VOLUME_STYLE_GRADIENT,
+                ThemePreferences.POWER_SLIDER_GLASS,
+                ThemePreferences.QS_CORNER_DEFAULT,
+                true,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                true,
+                true,
+                true,
+                true,
+                false,
+                false,
+                false,
+                true,
+                false,
+                true,
+                true,
+                true,
+                ThemePreferences.LOCK_BLANK_TAP_ALL,
+                false,
+                true,
+                true,
+                true,
+                false,
+                true,
+                false,
+                false,
+                ThemePreferences.DEFAULT_LOCK_PAGE_ORDER,
+                ThemePreferences.FOLLOW_ALL,
+                LockWallpaper.ALL,
+                false,
+                true,
+                true,
+                false,
+                true,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                false,
+                ThemePreferences.ICON_STYLE_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT,
+                false,
+                "",
+                ThemePreferences.THIRD_PARTY_ICON_TINT_OFF,
+                ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT,
+                ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT,
+                ThemePreferences.WALLPAPER_EFFECT_DEFAULT,
+                true,
+                ThemePreferences.ALL_MODIFICATION_SCOPES,
+                defaultRender.encode(),
+                defaultSurface.encode(),
+                0,
+                "",
+                SurfaceOptions.DEFAULT,
+                0,
+                "",
+                MaterialParams.STANDARD.encode(),
+                0,
+                RenderOptions.DEFAULT_COLOR,
+                0,
+                "",
+                "",
+                true,
+                true,
+                "",
+                ThemePreferences.SCOPE_COUNT
+        );
+    }
+
+    static FallbackResult sanitizeMissingCustomWallpapers(Context context, ConfigData data) {
+        String pageId = data.pageCustomWallpaperId() == null ? "" : data.pageCustomWallpaperId().trim();
+        boolean pageUsesCustom = ConfigBackupPolicy.surfaceUsesCustomBackground(data.surfaceOptions());
+        boolean pageExists = !pageId.isEmpty() && CustomWallpaperStore.imageFile(context, pageId) != null;
+        boolean pageFallback = (!pageId.isEmpty() && !pageExists) || (pageUsesCustom && !pageExists);
+
+        String nextPageId = pageFallback ? "" : pageId;
+        String nextSurfaceOptions = pageFallback
+                ? ConfigBackupPolicy.stripCustomBackgroundFromSurfaceEncoded(data.surfaceOptions())
+                : data.surfaceOptions();
+
+        String desktopId = data.desktopBgCustomId() == null ? "" : data.desktopBgCustomId().trim();
+        boolean desktopUsesCustom = data.desktopBgMode() == SurfaceOptions.CUSTOM;
+        boolean desktopExists = !desktopId.isEmpty() && CustomWallpaperStore.imageFile(context, desktopId) != null;
+        boolean desktopFallback = (!desktopId.isEmpty() && !desktopExists) || (desktopUsesCustom && !desktopExists);
+
+        String nextDesktopId = desktopFallback ? "" : desktopId;
+        int nextDesktopMode = (desktopFallback && desktopUsesCustom)
+                ? SurfaceOptions.DEFAULT : data.desktopBgMode();
+
+        if (!pageFallback && !desktopFallback) {
+            return new FallbackResult(data, false, false);
+        }
+        ConfigData updated = new ConfigData(
+                data.moduleEnabled(),
+                data.style(),
+                data.volumeStyle(),
+                data.powerSliderStyle(),
+                data.qsCornerRadius(),
+                data.qsTheme(),
+                data.ongoingSnowflakes(),
+                data.notificationDarkSolid(),
+                data.largeTileGlow(),
+                data.tileLiquidGlass(),
+                data.sliderLiquidEffect(),
+                data.tileBlurStyle(),
+                data.darkTheme(),
+                data.bannerSync(),
+                data.fluidCloudGlass(),
+                data.lockNotificationGlass(),
+                data.characterArt(),
+                data.autoBrightnessDim(),
+                data.muteVolumeDim(),
+                data.lockShortcuts(),
+                data.lockThemeCharging(),
+                data.chibiCharge(),
+                data.lockPageBgSync(),
+                data.lockCardShift(),
+                data.lockBlankTapSwitch(),
+                data.lockBlankTapPages(),
+                data.lockHighRefreshRate(),
+                data.lockCyclicSwipe(),
+                data.lockCustomPage(),
+                data.lockCustomPageBgSync(),
+                data.lockPanoramicAod(),
+                data.lockEntryAnimation(),
+                data.lockWidgetStyleFollow(),
+                data.lockSystemApplyGuard(),
+                data.lockPageOrder(),
+                data.lockFollow(),
+                data.lockWallpaper(),
+                data.lockSignature(),
+                data.phoneArt(),
+                data.chibiWallpaperEnabled(),
+                data.chibiWallpaperFollow(),
+                data.globalAdaptation(),
+                data.disableFlagSecure(),
+                data.disableScreenRecordProtect(),
+                data.fingerprintTheme(),
+                data.fingerprintThemeStyle(),
+                data.fingerprintAccentFollow(),
+                data.otaCard(),
+                data.browserHideSearchCard(),
+                data.cardClockThemeGradient(),
+                data.iconStyle(),
+                data.thirdPartyIconRadius(),
+                data.thirdPartyIconCrop(),
+                data.thirdPartyIconScale(),
+                data.thirdPartyIconRemoveBg(),
+                data.iconRules(),
+                data.thirdPartyIconTint(),
+                data.thirdPartyIconGlossStrength(),
+                data.thirdPartyIconGradientStrength(),
+                data.thirdPartyIconGradientHue(),
+                data.wallpaperEffect(),
+                data.wallpaperEffectEnabled(),
+                data.moduleScopes(),
+                data.renderOptions(),
+                nextSurfaceOptions,
+                data.pagePresetWallpaper(),
+                nextPageId,
+                nextDesktopMode,
+                data.desktopBgPreset(),
+                nextDesktopId,
+                data.materialParams(),
+                data.uiThemeMode(),
+                data.uiThemeColor(),
+                data.uiBgMode(),
+                data.lockShortcutStart(),
+                data.lockShortcutEnd(),
+                data.lockShowLogo(),
+                data.lockShowPhone(),
+                data.lockActiveLogo(),
+                data.scopeCount()
+        );
+        return new FallbackResult(updated, pageFallback, desktopFallback);
     }
 
     static String toJson(ConfigData data, String appVersion) throws JSONException {
@@ -364,6 +620,15 @@ final class ConfigBackup {
         s.put("ui_theme_mode", data.uiThemeMode());
         s.put("ui_theme_color", data.uiThemeColor());
         s.put("ui_bg_mode", data.uiBgMode());
+        s.put("lock_shortcut_start",
+                ConfigBackupPolicy.normalizeShortcutAction(data.lockShortcutStart(), LockScreenShortcuts.ACTIONS));
+        s.put("lock_shortcut_end",
+                ConfigBackupPolicy.normalizeShortcutAction(data.lockShortcutEnd(), LockScreenShortcuts.ACTIONS));
+        s.put("lock_show_logo", data.lockShowLogo());
+        s.put("lock_show_phone", data.lockShowPhone());
+        s.put("lock_active_logo",
+                ConfigBackupPolicy.normalizeLockActiveLogo(data.lockActiveLogo(), LockArtworkProvider.BRANDS));
+        s.put("scope_count", data.scopeCount() > 0 ? data.scopeCount() : ThemePreferences.SCOPE_COUNT);
         root.put("settings", s);
         return root.toString(2);
     }
@@ -380,7 +645,7 @@ final class ConfigBackup {
         if (s == null) {
             throw new JSONException("配置文件缺少 settings 字段");
         }
-        ConfigData base = defaults(true);
+        ConfigData base = importFallback();
 
         Style style = base.style();
         String styleName = s.optString("style", style.name());
@@ -420,25 +685,58 @@ final class ConfigBackup {
                 ThemePreferences.ICON_STYLE_DEFAULT, ThemePreferences.ICON_STYLE_GLASS);
         int thirdPartyIconRadius = clamp(s.optInt("third_party_icon_radius", base.thirdPartyIconRadius()),
                 ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT, ThemePreferences.THIRD_PARTY_ICON_RADIUS_MAX);
-        float thirdPartyIconCrop = clampFloat((float) s.optDouble("third_party_icon_crop", base.thirdPartyIconCrop()),
-                ThemePreferences.THIRD_PARTY_ICON_CROP_MIN, ThemePreferences.THIRD_PARTY_ICON_CROP_MAX);
-        float thirdPartyIconScale = clampFloat((float) s.optDouble("third_party_icon_scale", base.thirdPartyIconScale()),
-                ThemePreferences.THIRD_PARTY_ICON_SCALE_MIN, ThemePreferences.THIRD_PARTY_ICON_SCALE_MAX);
+        float thirdPartyIconCrop = ConfigBackupPolicy.clampFloat(
+                (float) s.optDouble("third_party_icon_crop", base.thirdPartyIconCrop()),
+                ThemePreferences.THIRD_PARTY_ICON_CROP_MIN, ThemePreferences.THIRD_PARTY_ICON_CROP_MAX,
+                base.thirdPartyIconCrop());
+        float thirdPartyIconScale = ConfigBackupPolicy.clampFloat(
+                (float) s.optDouble("third_party_icon_scale", base.thirdPartyIconScale()),
+                ThemePreferences.THIRD_PARTY_ICON_SCALE_MIN, ThemePreferences.THIRD_PARTY_ICON_SCALE_MAX,
+                base.thirdPartyIconScale());
         int wallpaperEffect = clamp(s.optInt("wallpaper_effect", base.wallpaperEffect()),
                 ThemePreferences.WALLPAPER_EFFECT_DEFAULT, ThemePreferences.WALLPAPER_EFFECT_STARS);
         int pagePresetWallpaper = clamp(s.optInt("page_preset_wallpaper", base.pagePresetWallpaper()),
                 0, CustomWallpaperStore.PRESET_COUNT - 1);
-        String pageCustomWallpaperId = s.optString("page_custom_wallpaper_id", base.pageCustomWallpaperId());
+        String pageCustomWallpaperId = ConfigBackupPolicy.sanitizeCustomWallpaperId(s.optString("page_custom_wallpaper_id", base.pageCustomWallpaperId()));
         int desktopBgMode = clamp(s.optInt("desktop_bg_mode", base.desktopBgMode()),
                 SurfaceOptions.DEFAULT, SurfaceOptions.CUSTOM);
         int desktopBgPreset = clamp(s.optInt("desktop_bg_preset", base.desktopBgPreset()),
                 0, CustomWallpaperStore.PRESET_COUNT - 1);
-        String desktopBgCustomId = s.optString("desktop_bg_custom_id", base.desktopBgCustomId());
-        int moduleScopes = s.optInt("module_scopes", base.moduleScopes())
-                & ThemePreferences.ALL_MODIFICATION_SCOPES;
+        String desktopBgCustomId = ConfigBackupPolicy.sanitizeCustomWallpaperId(s.optString("desktop_bg_custom_id", base.desktopBgCustomId()));
+        int inferredScopeCount = ConfigBackupPolicy.inferScopeCountFromEncoded(surfaceEncoded, renderEncoded);
+        int rawScopeCount = s.optInt("scope_count", -1);
+        int savedScopeCount = rawScopeCount > 0
+                ? rawScopeCount
+                : (inferredScopeCount > 0 ? inferredScopeCount : ThemePreferences.SCOPE_COUNT);
+        int moduleScopes = s.has("module_scopes")
+                ? ConfigBackupPolicy.migrateModuleScopes(
+                        s.optInt("module_scopes", base.moduleScopes()),
+                        savedScopeCount,
+                        ThemePreferences.SCOPE_COUNT,
+                        ThemePreferences.ALL_MODIFICATION_SCOPES)
+                : base.moduleScopes();
         int uiThemeMode = clamp(s.optInt("ui_theme_mode", base.uiThemeMode()), 0, 2);
         int uiThemeColor = s.optInt("ui_theme_color", base.uiThemeColor()) & 0xffffff;
         int uiBgMode = clamp(s.optInt("ui_bg_mode", base.uiBgMode()), 0, 2);
+        boolean lockPageBgSync = ConfigBackupPolicy.resolveLockPageBgSync(
+                s.has("lock_page_bg_sync"), s.optBoolean("lock_page_bg_sync", base.lockPageBgSync()),
+                s.has("lock_bouncer_wallpaper"), s.optBoolean("lock_bouncer_wallpaper", base.lockPageBgSync()),
+                s.has("lock_custom_page_bg_sync"), s.optBoolean("lock_custom_page_bg_sync", base.lockCustomPageBgSync()),
+                base.lockPageBgSync());
+        int lockBlankTapPages = ConfigBackupPolicy.resolveBlankTapPages(
+                s.has("lock_blank_tap_pages"), s.optInt("lock_blank_tap_pages", base.lockBlankTapPages()),
+                s.has("lock_blank_tap_switch"), s.optBoolean("lock_blank_tap_switch", base.lockBlankTapSwitch()),
+                base.lockBlankTapPages(), ThemePreferences.LOCK_BLANK_TAP_ALL);
+        boolean lockBlankTapSwitch = lockBlankTapPages != 0;
+        String iconRules = ConfigBackupPolicy.sanitizeIconRules(s.optString("icon_rules", base.iconRules()));
+        String lockShortcutStart = ConfigBackupPolicy.normalizeShortcutAction(
+                s.optString("lock_shortcut_start", base.lockShortcutStart()), LockScreenShortcuts.ACTIONS);
+        String lockShortcutEnd = ConfigBackupPolicy.normalizeShortcutAction(
+                s.optString("lock_shortcut_end", base.lockShortcutEnd()), LockScreenShortcuts.ACTIONS);
+        boolean lockShowLogo = s.optBoolean("lock_show_logo", base.lockShowLogo());
+        boolean lockShowPhone = s.optBoolean("lock_show_phone", base.lockShowPhone());
+        String lockActiveLogo = ConfigBackupPolicy.normalizeLockActiveLogo(
+                s.optString("lock_active_logo", base.lockActiveLogo()), LockArtworkProvider.BRANDS);
 
         return new ConfigData(
                 s.optBoolean("module_enabled", base.moduleEnabled()),
@@ -463,21 +761,14 @@ final class ConfigBackup {
                 s.optBoolean("lock_shortcuts", base.lockShortcuts()),
                 s.optBoolean("lock_theme_charging", base.lockThemeCharging()),
                 s.optBoolean("chibi_charge", base.chibiCharge()),
-                s.has("lock_page_bg_sync")
-                        ? s.optBoolean("lock_page_bg_sync", base.lockPageBgSync())
-                        : s.optBoolean("lock_bouncer_wallpaper", base.lockPageBgSync()),
+                lockPageBgSync,
                 s.optBoolean("lock_card_shift", base.lockCardShift()),
-                s.optBoolean("lock_blank_tap_switch", base.lockBlankTapSwitch()),
-                (s.has("lock_blank_tap_pages")
-                        ? s.optInt("lock_blank_tap_pages", base.lockBlankTapPages())
-                        : (s.has("lock_blank_tap_switch")
-                                ? (s.optBoolean("lock_blank_tap_switch", true)
-                                        ? ThemePreferences.LOCK_BLANK_TAP_ALL : 0)
-                                : base.lockBlankTapPages())) & ThemePreferences.LOCK_BLANK_TAP_ALL,
+                lockBlankTapSwitch,
+                lockBlankTapPages,
                 s.optBoolean("lock_high_refresh_rate", base.lockHighRefreshRate()),
                 s.optBoolean("lock_cyclic_swipe", base.lockCyclicSwipe()),
                 s.optBoolean("lock_custom_page", base.lockCustomPage()),
-                s.optBoolean("lock_custom_page_bg_sync", base.lockCustomPageBgSync()),
+                lockPageBgSync,
                 s.optBoolean("lock_panoramic_aod", base.lockPanoramicAod()),
                 s.optBoolean("lock_entry_animation", base.lockEntryAnimation()),
                 s.optBoolean("lock_widget_style_follow", base.lockWidgetStyleFollow()),
@@ -506,7 +797,7 @@ final class ConfigBackup {
                 thirdPartyIconCrop,
                 thirdPartyIconScale,
                 s.optBoolean("third_party_icon_remove_bg", base.thirdPartyIconRemoveBg()),
-                s.optString("icon_rules", base.iconRules()),
+                iconRules,
                 clamp(s.optInt("third_party_icon_tint", base.thirdPartyIconTint()),
                         ThemePreferences.THIRD_PARTY_ICON_TINT_OFF, ThemePreferences.THIRD_PARTY_ICON_TINT_BOTH),
                 clamp(s.optInt("third_party_icon_gloss_strength", base.thirdPartyIconGlossStrength()),
@@ -531,12 +822,18 @@ final class ConfigBackup {
                 parsedMaterial.encode(),
                 uiThemeMode,
                 uiThemeColor,
-                uiBgMode
+                uiBgMode,
+                lockShortcutStart,
+                lockShortcutEnd,
+                lockShowLogo,
+                lockShowPhone,
+                lockActiveLogo,
+                ThemePreferences.SCOPE_COUNT
         );
     }
 
     static Intent applyToIntent(Intent intent, ConfigData data) {
-        return intent
+        intent
                 .putExtra(ControlActivity.MODULE_ENABLED, data.moduleEnabled())
                 .putExtra(ControlActivity.STYLE, data.style().name())
                 .putExtra(ControlActivity.VOLUME_STYLE, data.volumeStyle())
@@ -566,7 +863,7 @@ final class ConfigBackup {
                 .putExtra(ControlActivity.LOCK_HIGH_REFRESH_RATE, data.lockHighRefreshRate())
                 .putExtra(ControlActivity.LOCK_CYCLIC_SWIPE, data.lockCyclicSwipe())
                 .putExtra(ControlActivity.LOCK_CUSTOM_PAGE, data.lockCustomPage())
-                .putExtra(ControlActivity.LOCK_CUSTOM_PAGE_BG_SYNC, data.lockCustomPageBgSync())
+                .putExtra(ControlActivity.LOCK_CUSTOM_PAGE_BG_SYNC, data.lockPageBgSync())
                 .putExtra(ControlActivity.LOCK_PANORAMIC_AOD, data.lockPanoramicAod())
                 .putExtra(ControlActivity.LOCK_ENTRY_ANIMATION, data.lockEntryAnimation())
                 .putExtra(ControlActivity.LOCK_WIDGET_STYLE_FOLLOW, data.lockWidgetStyleFollow())
@@ -607,13 +904,18 @@ final class ConfigBackup {
                 .putExtra(ControlActivity.DESKTOP_BG_PRESET, data.desktopBgPreset())
                 .putExtra(ControlActivity.DESKTOP_BG_CUSTOM_ID, data.desktopBgCustomId())
                 .putExtra(ControlActivity.MATERIAL_PARAMS, data.materialParams());
+        if (data.lockShortcutStart() != null && !data.lockShortcutStart().isEmpty()) {
+            intent.putExtra(ControlActivity.IMPORT_SHORTCUT_START, data.lockShortcutStart());
+        }
+        if (data.lockShortcutEnd() != null && !data.lockShortcutEnd().isEmpty()) {
+            intent.putExtra(ControlActivity.IMPORT_SHORTCUT_END, data.lockShortcutEnd());
+        }
+        return intent;
     }
 
     private static int clamp(int value, int min, int max) {
-        return Math.max(min, Math.min(max, value));
+        return ConfigBackupPolicy.clampInt(value, min, max);
     }
 
-    private static float clampFloat(float value, float min, float max) {
-        return Float.isNaN(value) ? max : Math.max(min, Math.min(max, value));
-    }
+
 }

@@ -7,7 +7,7 @@ import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
-import android.graphics.drawable.ColorDrawable;
+
 import android.graphics.drawable.Drawable;
 import android.os.SystemClock;
 import android.util.Log;
@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
@@ -197,7 +198,7 @@ final class BusinessHallAppearance {
                     private void restoreBackground(WebView web) {
                         if (!backgrounds.containsKey(web)) return;
                         Drawable original = backgrounds.remove(web);
-                        web.setBackgroundColor(original instanceof ColorDrawable color ? color.getColor() : Color.WHITE);
+
                         web.setBackground(original);
                     }
 
@@ -295,15 +296,25 @@ final class BusinessHallAppearance {
         }
     }
 
+    private static final long SIM_PILL_NEGATIVE_TTL_MS = 1000L;
+    private static final int MAX_ENTRY_NAME_CACHE = 256;
+    private static final WeakHashMap<Resources, HashMap<Integer, String>> ENTRY_NAME_CACHE = new WeakHashMap<>();
+
+    private record NegativeEntry(int id, int textKey, long expiresAt) {}
+
     private static void installNativeSimPillHooks(Supplier<LockWallpaper> wallpaper) {
         try {
             XC_MethodHook tintBluePill = new XC_MethodHook() {
+                private final WeakHashMap<View, NegativeEntry> negativeCache = new WeakHashMap<>();
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     View view = (View) param.thisObject;
+                    if (view == null || view instanceof WebView || view.getWidth() <= 0 || view.getHeight() <= 0) {
+                        return;
+                    }
                     LockWallpaper follow = wallpaper.get();
                     int accent = ThemeColors.accent(follow);
-                    if (accent < 0 || !isBusinessHallSimPill(view) || view.getWidth() <= 0 || view.getHeight() <= 0) {
+                    if (accent < 0 || !isBusinessHallSimPillCached(view, negativeCache)) {
                         return;
                     }
                     follow.observeView(view);
@@ -331,18 +342,87 @@ final class BusinessHallAppearance {
         }
     }
 
+    private static boolean isBusinessHallSimPillCached(View view, WeakHashMap<View, NegativeEntry> negativeCache) {
+        int id = view.getId();
+        int textKey = view instanceof TextView tv ? carrierTextKey(tv.getText()) : 0;
+        long now = SystemClock.uptimeMillis();
+        synchronized (negativeCache) {
+            NegativeEntry cached = negativeCache.get(view);
+            if (cached != null && cached.id == id && cached.textKey == textKey && now < cached.expiresAt) {
+                return false;
+            }
+        }
+        if (isBusinessHallSimPill(view)) {
+            synchronized (negativeCache) {
+                negativeCache.remove(view);
+            }
+            return true;
+        }
+        synchronized (negativeCache) {
+            negativeCache.put(view, new NegativeEntry(id, textKey, now + SIM_PILL_NEGATIVE_TTL_MS));
+        }
+        return false;
+    }
+
+    private static int carrierTextKey(CharSequence cs) {
+        if (cs == null || cs.length() < 2 || cs.length() > 14) {
+            return 0;
+        }
+        return cs.toString().hashCode();
+    }
+
+    private static boolean looksLikeCarrierText(CharSequence cs) {
+        if (cs == null || cs.length() < 2 || cs.length() > 14) {
+            return false;
+        }
+        String text = cs.toString().replace(" ", "");
+        return text.startsWith("中国电信") || text.startsWith("中国移动")
+                || text.startsWith("中国联通") || text.startsWith("中国广电")
+                || text.startsWith("电信") || text.startsWith("移动")
+                || text.startsWith("联通") || text.startsWith("广电");
+    }
+
+    private static String cachedEntryName(View view) {
+        int id = view.getId();
+        if (id == View.NO_ID) {
+            return "";
+        }
+        Resources resources = view.getResources();
+        if (resources == null) {
+            return "";
+        }
+        synchronized (ENTRY_NAME_CACHE) {
+            HashMap<Integer, String> byId = ENTRY_NAME_CACHE.get(resources);
+            if (byId != null) {
+                String cached = byId.get(id);
+                if (cached != null) {
+                    return cached;
+                }
+            }
+        }
+        String name = entryName(view);
+        synchronized (ENTRY_NAME_CACHE) {
+            HashMap<Integer, String> byId = ENTRY_NAME_CACHE.computeIfAbsent(resources, ignored -> new HashMap<>());
+            if (byId.size() >= MAX_ENTRY_NAME_CACHE) {
+                byId.clear();
+            }
+            byId.put(id, name);
+        }
+        return name;
+    }
+
     private static boolean isBusinessHallSimPill(View view) {
         if (view == null || view instanceof WebView) {
             return false;
         }
         int id = view.getId();
-        if (id == BUSINESS_SIM_INFO || "business_sim_info".equals(entryName(view))) {
+        if (id == BUSINESS_SIM_INFO || "business_sim_info".equals(cachedEntryName(view))) {
             return true;
         }
         if (isInsideSimInfo(view)) {
             return true;
         }
-        if (view instanceof TextView tv && isInBusinessHall(view)) {
+        if (view instanceof TextView tv && looksLikeCarrierText(tv.getText()) && isInBusinessHall(view)) {
             CharSequence cs = tv.getText();
             if (cs != null && cs.length() >= 2 && cs.length() <= 14) {
                 String text = cs.toString().replace(" ", "");
@@ -359,7 +439,7 @@ final class BusinessHallAppearance {
 
     private static boolean isInsideSimInfo(View view) {
         for (ViewParent parent = view.getParent(); parent instanceof View p; parent = p.getParent()) {
-            if (p.getId() == BUSINESS_SIM_INFO || "business_sim_info".equals(entryName(p))) {
+            if (p.getId() == BUSINESS_SIM_INFO || "business_sim_info".equals(cachedEntryName(p))) {
                 return true;
             }
             if (p.getId() == ROOT_VIEW) {
@@ -375,7 +455,7 @@ final class BusinessHallAppearance {
             if (id == MAIN_WEB_CONTAINER || id == BUSINESS_HALL_SHELL || id == BUSINESS_SIM_INFO) {
                 return true;
             }
-            String entry = entryName(p);
+            String entry = cachedEntryName(p);
             if ("business_hall_shell_fragment_container".equals(entry)
                     || "business_hall_main_web_container".equals(entry)
                     || "business_sim_info".equals(entry)) {

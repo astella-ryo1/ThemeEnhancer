@@ -3,6 +3,7 @@ package io.github.notificationglass;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
@@ -263,6 +264,10 @@ final class WallpaperEffectRenderer {
 
     // Pre-allocated wing pearlescent gradients per palette & tint (normalized to unit wing box)
     private final LinearGradient[][] wingGradients = new LinearGradient[3][3];
+    // Pre-allocated unit-length shooting star gradients & reusable local matrix (zero per-frame allocations)
+    private final LinearGradient shootingStarDefaultGrad = makeShootingStarGradient(0xB8E6FF);
+    private final LinearGradient shootingStarVioletGrad = makeShootingStarGradient(0xD8CCFF);
+    private final Matrix shootingStarMatrix = new Matrix();
     private final long startTimeMs = SystemClock.uptimeMillis();
 
     WallpaperEffectRenderer() {
@@ -311,6 +316,18 @@ final class WallpaperEffectRenderer {
                         Shader.TileMode.CLAMP);
             }
         }
+    }
+
+    private static LinearGradient makeShootingStarGradient(int tailRgb) {
+        return new LinearGradient(
+                0f, 0f, 1f, 0f,
+                new int[]{
+                        argb(205, 0xFFFFFF),
+                        argb(72, tailRgb),
+                        0x00FFFFFF
+                },
+                new float[]{0f, 0.40f, 1f},
+                Shader.TileMode.CLAMP);
     }
 
     private static RadialGradient makeSoftGlowGradient(int rgb) {
@@ -773,17 +790,34 @@ final class WallpaperEffectRenderer {
         float tailX = startX + dx * tailP;
         float tailY = startY + dy * tailP;
 
-        int tailRgb = (variant == 2) ? 0xD8CCFF : 0xB8E6FF;
-        streakPaint.setShader(new LinearGradient(
-                headX, headY, tailX, tailY,
-                new int[]{argb(clampAlpha(205 * fade), 0xFFFFFF),
-                        argb(clampAlpha(72 * fade), tailRgb),
-                        0x00FFFFFF},
-                new float[]{0f, 0.40f, 1f},
-                Shader.TileMode.CLAMP));
+        float segDx = tailX - headX;
+        float segDy = tailY - headY;
+        float len = (float) Math.hypot(segDx, segDy);
+        if (len < 1e-3f || !Float.isFinite(len)) {
+            return;
+        }
+        LinearGradient grad = (variant == 2) ? shootingStarVioletGrad : shootingStarDefaultGrad;
+        shootingStarMatrix.reset();
+        shootingStarMatrix.setScale(len, 1f);
+        shootingStarMatrix.postRotate((float) Math.toDegrees(Math.atan2(segDy, segDx)));
+        shootingStarMatrix.postTranslate(headX, headY);
+        grad.setLocalMatrix(shootingStarMatrix);
+        streakPaint.setShader(grad);
+        streakPaint.setAlpha(clampAlpha(255f * fade));
+
+
+
+
+
+
+
         streakPaint.setStrokeWidth(Math.max(1.2f, w * 0.0016f));
-        canvas.drawLine(tailX, tailY, headX, headY, streakPaint);
-        streakPaint.setShader(null);
+        try {
+            canvas.drawLine(tailX, tailY, headX, headY, streakPaint);
+        } finally {
+            streakPaint.setShader(null);
+            streakPaint.setAlpha(255);
+        }
 
         drawSoftRadialGlow(canvas, headX, headY, Math.max(3.0f, w * 0.0045f), whiteCoreGrad, fade * 0.85f);
     }

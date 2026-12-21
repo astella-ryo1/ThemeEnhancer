@@ -19,10 +19,6 @@ android {
         assets.srcDir '../lock-artwork-shared/src/main/assets'
     }
 
-    androidResources {
-        noCompress += 'theme'
-    }
-
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

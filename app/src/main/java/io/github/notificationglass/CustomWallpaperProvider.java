@@ -3,6 +3,7 @@ package io.github.notificationglass;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.Bitmap;
@@ -16,9 +17,13 @@ import java.io.File;
 import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 
 public final class CustomWallpaperProvider extends ContentProvider {
+    private static final int MAX_CACHE_FILES = 16;
+    private static final long MAX_CACHE_BYTES = 16L * 1024L * 1024L;
     @Override
     public boolean onCreate() {
         return true;
@@ -30,10 +35,15 @@ public final class CustomWallpaperProvider extends ContentProvider {
             throw new SecurityException("CustomWallpaperProvider unavailable");
         }
         int uid = Binder.getCallingUid();
-        if (uid == context.getApplicationInfo().uid || uid == Process.SYSTEM_UID) {
+        ApplicationInfo appInfo = context.getApplicationInfo();
+        PackageManager pm = context.getPackageManager();
+        if (appInfo == null || pm == null) {
+            throw new SecurityException("CustomWallpaperProvider unavailable");
+        }
+        if (uid == appInfo.uid || uid == Process.SYSTEM_UID) {
             return;
         }
-        PackageManager pm = context.getPackageManager();
+
         String[] uidPackages = pm.getPackagesForUid(uid);
         String caller = getCallingPackage();
         if (uidPackages != null) {
@@ -63,11 +73,17 @@ public final class CustomWallpaperProvider extends ContentProvider {
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
         requireAuthorizedReader();
-        if (uri == null || (mode != null && !mode.contains("r"))) {
+        if (uri == null || (mode != null && !"r".equals(mode))) {
             throw new FileNotFoundException("Invalid mode or uri");
         }
         List<String> segments = uri.getPathSegments();
+        if (segments == null || segments.isEmpty()) {
+            throw new FileNotFoundException("Invalid custom wallpaper uri");
+        }
         Context context = getContext();
+        if (context == null) {
+            throw new FileNotFoundException("CustomWallpaperProvider unavailable");
+        }
         if (segments.size() == 2 && "image".equals(segments.get(0))) {
             File file = CustomWallpaperStore.imageFile(context, segments.get(1));
             if (file == null || !file.isFile()) {
@@ -115,6 +131,7 @@ public final class CustomWallpaperProvider extends ContentProvider {
         }
         File out = new File(dir, "preset_" + presetIndex + "_" + (phoneArt ? "1" : "0") + ".jpg");
         if (out.isFile() && out.length() > 0) {
+            out.setLastModified(System.currentTimeMillis());
             return out;
         }
         Bitmap bmp = CustomWallpaperStore.decodePreset(context, presetIndex, false, phoneArt);
@@ -122,7 +139,11 @@ public final class CustomWallpaperProvider extends ContentProvider {
             return null;
         }
         try {
-            return writeJpegAtomically(out, bmp);
+            File written = writeJpegAtomically(out, bmp);
+            if (written != null) {
+                trimCache(dir, written);
+            }
+            return written;
         } finally {
             if (!bmp.isRecycled()) {
                 bmp.recycle();
@@ -140,15 +161,53 @@ public final class CustomWallpaperProvider extends ContentProvider {
         }
         File out = new File(dir, "color_" + Integer.toHexString(argb) + ".jpg");
         if (out.isFile() && out.length() > 0) {
+            out.setLastModified(System.currentTimeMillis());
             return out;
         }
         Bitmap bmp = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888);
         bmp.eraseColor(argb);
         try {
-            return writeJpegAtomically(out, bmp);
+            File written = writeJpegAtomically(out, bmp);
+            if (written != null) {
+                trimCache(dir, written);
+            }
+            return written;
         } finally {
             if (!bmp.isRecycled()) {
                 bmp.recycle();
+            }
+        }
+    }
+
+    private static void trimCache(File dir, File keep) {
+        File[] files = dir.listFiles();
+        if (files == null || files.length == 0) {
+            return;
+        }
+        int count = 0;
+        long totalBytes = 0L;
+        for (File file : files) {
+            if (file.isFile()) {
+                count++;
+                totalBytes += file.length();
+            }
+        }
+        if (count <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) {
+            return;
+        }
+        Arrays.sort(files, Comparator.comparingLong(File::lastModified));
+        String keepPath = keep != null ? keep.getAbsolutePath() : null;
+        for (File file : files) {
+            if (count <= MAX_CACHE_FILES && totalBytes <= MAX_CACHE_BYTES) {
+                break;
+            }
+            if (!file.isFile() || (keepPath != null && keepPath.equals(file.getAbsolutePath()))) {
+                continue;
+            }
+            long size = file.length();
+            if (file.delete()) {
+                count--;
+                totalBytes -= size;
             }
         }
     }

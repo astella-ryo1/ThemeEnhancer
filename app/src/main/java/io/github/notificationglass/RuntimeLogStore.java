@@ -59,7 +59,11 @@ final class RuntimeLogStore {
         if (context == null) {
             return "";
         }
-        File file = new File(context.getFilesDir(), APP_LOG_FILE);
+        File dir = context.getFilesDir();
+        if (dir == null) {
+            return "";
+        }
+        File file = new File(dir, APP_LOG_FILE);
         return readFileUtf8(file);
     }
 
@@ -67,8 +71,12 @@ final class RuntimeLogStore {
         if (context == null) {
             return;
         }
+        File dir = context.getFilesDir();
+        if (dir == null) {
+            return;
+        }
         synchronized (LOCK) {
-            File file = new File(context.getFilesDir(), APP_LOG_FILE);
+            File file = new File(dir, APP_LOG_FILE);
             if (file.exists()) {
                 file.delete();
             }
@@ -91,6 +99,13 @@ final class RuntimeLogStore {
     }
 
     private static void appendLine(File file, String tag, String message) {
+        if (file == null) {
+            return;
+        }
+        File parent = file.getParentFile();
+        if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) {
+            return;
+        }
         String timestamp = new SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(new Date());
         String entry = timestamp + " [" + tag + "] " + (message == null ? "" : message) + "\n";
         synchronized (LOCK) {
@@ -109,6 +124,12 @@ final class RuntimeLogStore {
     }
 
     private static void trimFile(File file) {
+        File parent = file.getParentFile();
+        if (parent == null || !parent.isDirectory()) {
+            return;
+        }
+        File temp = new File(parent, "." + file.getName() + ".tmp");
+        boolean replaced = false;
         try {
             byte[] all = readBytes(file);
             if (all.length <= KEEP_BYTES) {
@@ -118,16 +139,38 @@ final class RuntimeLogStore {
             while (start < all.length && all[start] != '\n') {
                 start++;
             }
-            if (start < all.length) {
+            if (start < all.length - 1) {
                 start++;
             } else {
                 start = all.length - KEEP_BYTES;
+                int utf8Start = start;
+                while (utf8Start < all.length && (all[utf8Start] & 0xC0) == 0x80) {
+                    utf8Start++;
+                }
+                if (utf8Start < all.length) {
+                    start = utf8Start;
+                }
             }
-            try (FileOutputStream out = new FileOutputStream(file, false)) {
-                out.write(all, start, all.length - start);
+            int remaining = all.length - start;
+            if (remaining <= 0) {
+                return;
+            }
+            try (FileOutputStream out = new FileOutputStream(temp, false)) {
+                out.write(all, start, remaining);
                 out.flush();
+                try {
+                    out.getFD().sync();
+                } catch (IOException ignored) {
+                }
+            }
+            if (temp.isFile() && temp.length() > 0L) {
+                replaced = temp.renameTo(file);
             }
         } catch (IOException | RuntimeException ignored) {
+        } finally {
+            if (!replaced && temp.exists()) {
+                temp.delete();
+            }
         }
     }
 
@@ -145,8 +188,28 @@ final class RuntimeLogStore {
     }
 
     private static byte[] readBytes(File file) throws IOException {
+        long len = file.length();
+        if (len <= 0L) {
+            return new byte[0];
+        }
+        int limit = MAX_BYTES + 4096;
         try (FileInputStream in = new FileInputStream(file)) {
-            return in.readNBytes(MAX_BYTES + 4096);
+            if (len > limit) {
+                long toSkip = len - limit;
+                long skipped = 0L;
+                while (skipped < toSkip) {
+                    long s = in.skip(toSkip - skipped);
+                    if (s <= 0L) {
+                        if (in.read() < 0) {
+                            break;
+                        }
+                        skipped++;
+                    } else {
+                        skipped += s;
+                    }
+                }
+            }
+            return in.readNBytes(limit);
         }
     }
 }

@@ -19,6 +19,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -28,6 +29,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -91,7 +93,7 @@ final class SystemLockStyleBridge {
     private final LockWidgetBackdrop widgets;
     private final ThreadLocal<Boolean> pushingWallpaperBitmap = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-    private record Delivery(Object plugin, String key, CountDownLatch done) {}
+    private record Delivery(Object plugin, String key, CountDownLatch done, AtomicBoolean cancelled) {}
 
     SystemLockStyleBridge(LockScreenGlass lockGlass) {
         this.widgets = new LockWidgetBackdrop(lockGlass);
@@ -149,7 +151,8 @@ final class SystemLockStyleBridge {
                 new XC_MethodHook() {
                     @Override protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                         Delivery request = pending;
-                        if (request != null && param.thisObject == request.plugin() && !param.hasThrowable()
+                        if (request != null && !request.cancelled().get()
+                                && param.thisObject == request.plugin() && !param.hasThrowable()
                                 && instance.get(param.thisObject) != null
                                 && request.key().equals(styleKey((String) param.args[0]))) {
                             request.done().countDown();
@@ -289,50 +292,82 @@ final class SystemLockStyleBridge {
         data.put("isDefaultConfig", false);
         data.put("lastModifyTime", System.currentTimeMillis());
 
-        boolean wantVerticalDepth = preset.getBoolean("vertical_depth", false);
-        boolean wantHorizontalDepth = preset.getBoolean("horizontal_depth", false);
-        String aiCoreUri = preset.getString("ai_unit_core_uri");
-        // A preset cutout and its crop matrix describe the preset photo, not the moving theme.
-        boolean depthCopied = !engineForeground && (wantVerticalDepth || wantHorizontalDepth)
-                && copyUriToPath(context, aiCoreUri, resolveAssetPath(context, getDeepSceneryPath, "/data/oplus/os/deep_scenery_image0"));
-        if (depthCopied) {
-            data.put("deepSceneryState", 1);
-            data.put("isVerticalShowDepth", wantVerticalDepth);
-            data.put("isHorizontalShowDepth", wantHorizontalDepth);
-        } else {
-            if (!engineForeground) clearAssetFile(resolveAssetPath(context, getDeepSceneryPath, "/data/oplus/os/deep_scenery_image0"));
-            data.put("deepSceneryState", 0);
-            data.put("isVerticalShowDepth", false);
-            data.put("isHorizontalShowDepth", false);
-        }
-
-        String stickyUri = preset.getString("sticky_uri");
-        boolean materialCopied = copyUriToPath(context, stickyUri,
-                resolveAssetPath(context, getMaterialPath, "/data/oplus/os/material_image0"));
-        if (materialCopied) {
-            data.put("materialState", MATERIAL_STATE_VALID);
-        } else {
-            clearAssetFile(resolveAssetPath(context, getMaterialPath, "/data/oplus/os/material_image0"));
-            data.put("materialState", MATERIAL_STATE_INVALID);
-        }
-
-        String landStickyUri = preset.getString("land_sticky_uri");
-        boolean landMaterialCopied = copyUriToPath(context, landStickyUri,
-                resolveAssetPath(context, getLandMaterialPath, "/data/oplus/os/material_image_secondaryDisplay0"));
-        data.put("landMaterialState", landMaterialCopied ? MATERIAL_STATE_VALID : MATERIAL_STATE_INVALID);
-
-        data.put("isBlurOrFiltered", !engineForeground && preset.getBoolean("blur_or_filtered", false));
-        String matrix = preset.getString("lock_wallpaper_matrix");
-        if (!engineForeground && matrix != null && !matrix.isEmpty()) {
-            data.put("lockWallpaperMatrix", matrix);
-        }
-
-        Delivery request = new Delivery(plugin.get(clock), key, new CountDownLatch(1));
-        pending = request;
+        AssetBackup deepBackup = null;
+        AssetBackup materialBackup = null;
+        AssetBackup landMaterialBackup = null;
+        Delivery request = null;
+        boolean saveSucceeded = false;
+        boolean committed = false;
         try {
+            boolean wantVerticalDepth = preset.getBoolean("vertical_depth", false);
+            boolean wantHorizontalDepth = preset.getBoolean("horizontal_depth", false);
+            String aiCoreUri = preset.getString("ai_unit_core_uri");
+            boolean depthCopied = false;
+            // A preset cutout and its crop matrix describe the preset photo, not the moving theme.
+            if (!engineForeground) {
+                String deepPath = resolveAssetPath(context, getDeepSceneryPath, "/data/oplus/os/deep_scenery_image0");
+                deepBackup = AssetBackup.capture(context, deepPath);
+                if (wantVerticalDepth || wantHorizontalDepth) {
+                    depthCopied = copyUriToPath(context, aiCoreUri, deepPath);
+                    if (depthCopied) {
+                        deepBackup.markMutated();
+                    }
+                }
+            }
+            if (depthCopied) {
+                data.put("deepSceneryState", 1);
+                data.put("isVerticalShowDepth", wantVerticalDepth);
+                data.put("isHorizontalShowDepth", wantHorizontalDepth);
+            } else {
+                if (!engineForeground && deepBackup != null) {
+                    if (clearAssetFile(deepBackup.targetPath)) {
+                        deepBackup.markMutated();
+                    }
+                }
+                data.put("deepSceneryState", 0);
+                data.put("isVerticalShowDepth", false);
+                data.put("isHorizontalShowDepth", false);
+            }
+
+            String stickyUri = preset.getString("sticky_uri");
+            String materialPath = resolveAssetPath(context, getMaterialPath, "/data/oplus/os/material_image0");
+            materialBackup = AssetBackup.capture(context, materialPath);
+            boolean materialCopied = copyUriToPath(context, stickyUri, materialPath);
+            if (materialCopied) {
+                materialBackup.markMutated();
+                data.put("materialState", MATERIAL_STATE_VALID);
+            } else {
+                if (clearAssetFile(materialPath)) {
+                    materialBackup.markMutated();
+                }
+                data.put("materialState", MATERIAL_STATE_INVALID);
+            }
+
+            String landStickyUri = preset.getString("land_sticky_uri");
+            boolean landMaterialCopied = false;
+            if (landStickyUri != null && !landStickyUri.isEmpty()) {
+                String landMaterialPath = resolveAssetPath(context, getLandMaterialPath,
+                        "/data/oplus/os/material_image_secondaryDisplay0");
+                landMaterialBackup = AssetBackup.capture(context, landMaterialPath);
+                landMaterialCopied = copyUriToPath(context, landStickyUri, landMaterialPath);
+                if (landMaterialCopied) {
+                    landMaterialBackup.markMutated();
+                }
+            }
+            data.put("landMaterialState", landMaterialCopied ? MATERIAL_STATE_VALID : MATERIAL_STATE_INVALID);
+
+            data.put("isBlurOrFiltered", !engineForeground && preset.getBoolean("blur_or_filtered", false));
+            String matrix = preset.getString("lock_wallpaper_matrix");
+            if (!engineForeground && matrix != null && !matrix.isEmpty()) {
+                data.put("lockWallpaperMatrix", matrix);
+            }
+
+            request = new Delivery(plugin.get(clock), key, new CountDownLatch(1), new AtomicBoolean(false));
+            pending = request;
             if (!Boolean.TRUE.equals(save.invoke(null, context, data.toString(), manager, false))) {
                 throw new IllegalStateException("Style file save failed");
             }
+            saveSucceeded = true;
             if (!request.done().await(450, TimeUnit.MILLISECONDS)) {
                 JSONObject persisted = read(manager);
                 String saved = persisted.toString();
@@ -341,18 +376,25 @@ final class SystemLockStyleBridge {
                     throw new IllegalStateException("Style file mismatch");
                 }
                 Handler main = new Handler(Looper.getMainLooper());
+                final Delivery activeRequest = request;
                 main.post(() -> {
-                    if (pending != request || request.done().getCount() == 0) return;
+                    if (pending != activeRequest || activeRequest.cancelled().get()
+                            || activeRequest.done().getCount() == 0) {
+                        return;
+                    }
                     try {
                         record.invoke(clock, saved);
                         reload.invoke(clock);
                         // tryApplyRecord skips a record already marked applied. Re-send only
                         // if the posted plugin reload did not deliver this selection.
                         main.post(() -> {
-                            if (pending != request || request.done().getCount() == 0) return;
+                            if (pending != activeRequest || activeRequest.cancelled().get()
+                                    || activeRequest.done().getCount() == 0) {
+                                return;
+                            }
                             try {
-                                if (instance.get(request.plugin()) != null) {
-                                    setStyle.invoke(request.plugin(), payload);
+                                if (instance.get(activeRequest.plugin()) != null) {
+                                    setStyle.invoke(activeRequest.plugin(), payload);
                                 }
                             } catch (Exception error) {
                                 XposedBridge.log(error);
@@ -365,22 +407,44 @@ final class SystemLockStyleBridge {
             }
             if (!request.done().await(2, TimeUnit.SECONDS)
                     || !key.equals(styleKey(read(manager).optString("styleData")))) {
+                request.cancelled().set(true);
                 throw new IllegalStateException("Clock plugin delivery or style readback failed");
             }
             savePresetWallpaper(context, preset);
-            refreshVisualLayers(clock, depthCopied);
+            refreshVisualLayers(clock, depthCopied, request);
             syncClockWallpaperBitmap();
+            committed = true;
         } catch (Exception failure) {
-            pending = null;
-            // Do not undo a newer system update or leave an unconfirmed selection on disk.
-            if (!"{}".equals(previous) && data.toString().equals(read(manager).toString())) {
-                if (!Boolean.TRUE.equals(save.invoke(null, context, previous, manager, false))) {
-                    XposedBridge.log("NotificationGlass: could not restore previous clock style");
+            if (request != null) {
+                request.cancelled().set(true);
+                if (pending == request) {
+                    pending = null;
                 }
+            }
+            try {
+                if (!saveSucceeded) {
+                    rollbackAssets(deepBackup, materialBackup, landMaterialBackup);
+                } else if (!"{}".equals(previous) && data.toString().equals(read(manager).toString())) {
+                    // Do not undo a newer system update or leave an unconfirmed selection on disk.
+                    if (!Boolean.TRUE.equals(save.invoke(null, context, previous, manager, false))) {
+                        XposedBridge.log("NotificationGlass: could not restore previous clock style");
+                    }
+                    rollbackAssets(deepBackup, materialBackup, landMaterialBackup);
+                }
+            } catch (Exception rollbackError) {
+                XposedBridge.log(rollbackError);
             }
             throw failure;
         } finally {
-            pending = null;
+            if (!committed && request != null) {
+                request.cancelled().set(true);
+            }
+            if (request != null && pending == request) {
+                pending = null;
+            }
+            cleanupAssetBackup(deepBackup);
+            cleanupAssetBackup(materialBackup);
+            cleanupAssetBackup(landMaterialBackup);
         }
     }
 
@@ -579,9 +643,12 @@ final class SystemLockStyleBridge {
         return Color.argb(255, r, g, b);
     }
 
-    private void refreshVisualLayers(Object clock, boolean hasDepth) {
+    private void refreshVisualLayers(Object clock, boolean hasDepth, Delivery request) {
         Handler main = new Handler(Looper.getMainLooper());
         main.post(() -> {
+            if (request != null && request.cancelled().get()) {
+                return;
+            }
             try {
                 if (hasDepth) {
                     if (loadDeepScenery != null) {
@@ -616,44 +683,230 @@ final class SystemLockStyleBridge {
         if (context == null || uriString == null || uriString.isEmpty() || targetPath == null || targetPath.isEmpty()) {
             return false;
         }
-        try (ParcelFileDescriptor pfd = context.getContentResolver()
-                .openFileDescriptor(Uri.parse(uriString), "r")) {
-            if (pfd == null) {
-                return false;
-            }
-            File target = new File(targetPath);
-            File parent = target.getParentFile();
-            if (parent != null && !parent.exists()) {
-                parent.mkdirs();
-            }
+        File target = new File(targetPath);
+        File parent = target.getParentFile();
+        if (parent == null || (!parent.exists() && !parent.mkdirs())) {
+            return false;
+        }
+        File temp = new File(parent, "." + target.getName() + ".ngtmp");
+        boolean replaced = false;
+        try {
             long copied = 0L;
-            try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
-                 FileOutputStream out = new FileOutputStream(target)) {
-                byte[] buf = new byte[16 * 1024];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    copied += n;
+            try (ParcelFileDescriptor pfd = context.getContentResolver()
+                    .openFileDescriptor(Uri.parse(uriString), "r")) {
+                if (pfd == null) {
+                    return false;
                 }
-                out.flush();
+                try (FileInputStream in = new FileInputStream(pfd.getFileDescriptor());
+                     FileOutputStream out = new FileOutputStream(temp, false)) {
+                    byte[] buf = new byte[16 * 1024];
+                    int n;
+                    while ((n = in.read(buf)) > 0) {
+                        out.write(buf, 0, n);
+                        copied += n;
+                    }
+                    out.flush();
+                    try {
+                        out.getFD().sync();
+                    } catch (IOException ignored) {
+                    }
+                }
             }
-            return copied > 0L;
+            if (copied > 0L && temp.isFile() && temp.length() > 0L) {
+                replaced = temp.renameTo(target);
+            }
+            return replaced;
         } catch (Throwable error) {
             XposedBridge.log(error);
             return false;
+        } finally {
+            if (!replaced && temp.exists()) {
+                try {
+                    temp.delete();
+                } catch (Throwable ignored) {
+                }
+            }
         }
     }
 
-    private static void clearAssetFile(String path) {
+    private static boolean clearAssetFile(String path) {
         if (path == null || path.isEmpty()) {
-            return;
+            return false;
         }
         try {
             File file = new File(path);
             if (file.exists()) {
-                file.delete();
+                return file.delete();
             }
         } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void rollbackAssets(AssetBackup... backups) {
+        if (backups == null) {
+            return;
+        }
+        for (AssetBackup backup : backups) {
+            if (backup != null) {
+                backup.restore();
+            }
+        }
+    }
+
+    private static void cleanupAssetBackup(AssetBackup backup) {
+        if (backup != null) {
+            backup.cleanup();
+        }
+    }
+
+    private static boolean copyFileContents(File source, File dest) {
+        boolean ok = false;
+        try (FileInputStream in = new FileInputStream(source);
+             FileOutputStream out = new FileOutputStream(dest, false)) {
+            byte[] buf = new byte[16 * 1024];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                out.write(buf, 0, n);
+            }
+            out.flush();
+            try {
+                out.getFD().sync();
+            } catch (IOException ignored) {
+            }
+            ok = true;
+        } catch (Throwable ignored) {
+            ok = false;
+            return false;
+        } finally {
+            if (!ok && dest.exists()) {
+                try {
+                    dest.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return dest.isFile();
+    }
+
+    private static boolean copyFileAtomically(File source, File target) {
+        File parent = target.getParentFile();
+        if (parent == null || (!parent.isDirectory() && !parent.mkdirs())) {
+            return false;
+        }
+        File temp = new File(parent, "." + target.getName() + ".ngtmp");
+        boolean replaced = false;
+        try {
+            if (!copyFileContents(source, temp)) {
+                return false;
+            }
+            replaced = temp.renameTo(target);
+            return replaced;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (!replaced && temp.exists()) {
+                try {
+                    temp.delete();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+    }
+
+    private static final class AssetBackup {
+        final String targetPath;
+        private final File target;
+        private final boolean captured;
+        private final boolean existed;
+        private File backupFile;
+        private final boolean sameDir;
+        private boolean mutated;
+
+        private AssetBackup(String targetPath, File target, boolean captured,
+                boolean existed, File backupFile, boolean sameDir) {
+            this.targetPath = targetPath;
+            this.target = target;
+            this.captured = captured;
+            this.existed = existed;
+            this.backupFile = backupFile;
+            this.sameDir = sameDir;
+        }
+
+        static AssetBackup capture(Context context, String targetPath) {
+            if (targetPath == null || targetPath.isEmpty()) {
+                return new AssetBackup(targetPath, null, false, false, null, false);
+            }
+            File target = new File(targetPath);
+            if (!target.exists()) {
+                return new AssetBackup(targetPath, target, true, false, null, false);
+            }
+            if (!target.isFile()) {
+                return new AssetBackup(targetPath, target, false, true, null, false);
+            }
+            String suffix = ".ngbak." + System.nanoTime();
+            File parent = target.getParentFile();
+            if (parent != null && parent.isDirectory()) {
+                File local = new File(parent, "." + target.getName() + suffix);
+                if (copyFileContents(target, local)) {
+                    return new AssetBackup(targetPath, target, true, true, local, true);
+                }
+            }
+            if (context != null) {
+                File cacheDir = context.getCacheDir();
+                if (cacheDir != null && (cacheDir.isDirectory() || cacheDir.mkdirs())) {
+                    File cached = new File(cacheDir, "." + target.getName() + suffix);
+                    if (copyFileContents(target, cached)) {
+                        return new AssetBackup(targetPath, target, true, true, cached, false);
+                    }
+                }
+            }
+            XposedBridge.log("NotificationGlass: asset backup skipped for " + targetPath
+                    + " (insufficient permission or I/O error)");
+            return new AssetBackup(targetPath, target, false, true, null, false);
+        }
+
+        void markMutated() {
+            this.mutated = true;
+        }
+
+        void restore() {
+            if (!captured || !mutated || target == null) {
+                return;
+            }
+            try {
+                if (!existed) {
+                    if (target.exists()) {
+                        target.delete();
+                    }
+                    return;
+                }
+                if (backupFile == null || !backupFile.isFile()) {
+                    return;
+                }
+                if (sameDir && backupFile.renameTo(target)) {
+                    backupFile = null;
+                    return;
+                }
+                if (copyFileAtomically(backupFile, target)) {
+                    return;
+                }
+                XposedBridge.log("NotificationGlass: failed to restore asset " + targetPath);
+            } catch (Throwable error) {
+                XposedBridge.log(error);
+            }
+        }
+
+        void cleanup() {
+            if (backupFile != null) {
+                try {
+                    if (backupFile.exists()) {
+                        backupFile.delete();
+                    }
+                } catch (Throwable ignored) {
+                }
+                backupFile = null;
+            }
         }
     }
 

@@ -5,6 +5,7 @@ import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.graphics.BitmapFactory;
@@ -70,10 +71,13 @@ public final class LockArtworkProvider extends ContentProvider {
             if (LockArtworkOwner.isInstalled(context, LockArtworkOwner.MAIN_PACKAGE)) {
                 Uri source = LockArtworkOwner.uri(LockArtworkOwner.MAIN_PACKAGE);
                 ContentResolver resolver = context.getContentResolver();
-                Bundle prior = resolver.call(source, OPTIONS, null, null);
+                Bundle prior = resolver != null ? resolver.call(source, OPTIONS, null, null) : null;
                 if (prior != null) {
                     int selected = prior.getInt(FLAGS) & (SHOW_LOGO | SHOW_PHONE | CUSTOM_PHONE | FLAT_PHONE_ART);
                     String logo = prior.getString(LOGO, "");
+                    if (logo == null) {
+                        logo = "";
+                    }
                     if (UPLOAD.equals(logo) && !copyCrop(context, resolver, source, LOGO, LOGO_WIDTH, LOGO_HEIGHT)) {
                         logo = "";
                     }
@@ -96,6 +100,9 @@ public final class LockArtworkProvider extends ContentProvider {
 
     private static boolean copyCrop(Context context, ContentResolver resolver, Uri source, String slot,
             int width, int height) {
+        if (context == null || resolver == null || source == null || slot == null || width <= 0 || height <= 0) {
+            return false;
+        }
         AtomicFile target = new AtomicFile(artwork(context, slot));
         FileOutputStream output = null;
         try (InputStream input = resolver.openInputStream(Uri.withAppendedPath(source, slot))) {
@@ -103,15 +110,19 @@ public final class LockArtworkProvider extends ContentProvider {
                 return false;
             }
             byte[] png = input.readNBytes(2 * 1024 * 1024 + 1);
+            if (png.length == 0 || png.length > 2 * 1024 * 1024) {
+                return false;
+            }
             BitmapFactory.Options bounds = new BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
             BitmapFactory.decodeByteArray(png, 0, png.length, bounds);
-            if (png.length > 2 * 1024 * 1024 || bounds.outWidth != width || bounds.outHeight != height) {
+            if (bounds.outWidth != width || bounds.outHeight != height) {
                 return false;
             }
             output = target.startWrite();
             output.write(png);
             target.finishWrite(output);
+            output = null;
             return true;
         } catch (IOException | RuntimeException unavailable) {
             if (output != null) {
@@ -151,24 +162,31 @@ public final class LockArtworkProvider extends ContentProvider {
 
     @Override public boolean onCreate() { return true; }
 
-    private void requireArtworkReader() {
+    private Context requireArtworkReader() {
         Context context = getContext();
+        if (context == null) {
+            throw new SecurityException("Lock artwork reader is not authorized");
+        }
+        ApplicationInfo appInfo = context.getApplicationInfo();
+        PackageManager packages = context.getPackageManager();
+        if (appInfo == null || packages == null) {
+            throw new SecurityException("Lock artwork reader is not authorized");
+        }
         int uid = Binder.getCallingUid();
-        if (uid == context.getApplicationInfo().uid) {
-            return;
+        if (uid == appInfo.uid) {
+            return context;
         }
         String caller = getCallingPackage();
-        PackageManager packages = context.getPackageManager();
         try {
             if (LockArtworkOwner.SYSTEM_UI.equals(caller)
                     && packages.getPackageUid(caller, 0) == uid) {
-                return;
+                return context;
             }
             if (LockArtworkOwner.MAIN_PACKAGE.equals(context.getPackageName())
                     && LockArtworkOwner.STANDALONE_PACKAGE.equals(caller)
                     && packages.getPackageUid(caller, 0) == uid
-                    && packages.checkSignatures(context.getApplicationInfo().uid, uid) == PackageManager.SIGNATURE_MATCH) {
-                return;
+                    && packages.checkSignatures(appInfo.uid, uid) == PackageManager.SIGNATURE_MATCH) {
+                return context;
             }
         } catch (PackageManager.NameNotFoundException unavailable) {
             // Access stays denied if the calling package cannot be identified.
@@ -178,11 +196,11 @@ public final class LockArtworkProvider extends ContentProvider {
 
     @Override
     public Bundle call(String method, String arg, Bundle extras) {
-        requireArtworkReader();
+        Context context = requireArtworkReader();
         if (!OPTIONS.equals(method)) {
             return super.call(method, arg, extras);
         }
-        SharedPreferences preferences = preferences(getContext());
+        SharedPreferences preferences = preferences(context);
         Bundle values = new Bundle();
         values.putInt(FLAGS, flags(preferences));
         values.putString(LOGO, activeLogo(preferences));
@@ -191,13 +209,17 @@ public final class LockArtworkProvider extends ContentProvider {
 
     @Override
     public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
-        requireArtworkReader();
+        Context context = requireArtworkReader();
+        if (uri == null || !"r".equals(mode)) {
+            throw new FileNotFoundException();
+        }
+        List<String> segments = uri.getPathSegments();
         String slot = uri.getLastPathSegment();
-        if (!"r".equals(mode) || uri.getPathSegments().size() != 1
+        if (segments == null || segments.size() != 1
                 || (!LOGO.equals(slot) && !PHONE.equals(slot) && !FREE_IMAGE.equals(slot))) {
             throw new FileNotFoundException();
         }
-        return ParcelFileDescriptor.open(artwork(getContext(), slot), ParcelFileDescriptor.MODE_READ_ONLY);
+        return ParcelFileDescriptor.open(artwork(context, slot), ParcelFileDescriptor.MODE_READ_ONLY);
     }
 
     @Override public String getType(Uri uri) { return "image/png"; }

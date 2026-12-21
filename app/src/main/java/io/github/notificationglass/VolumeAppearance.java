@@ -76,6 +76,10 @@ final class VolumeAppearance {
     private final RectF roundedBounds = new RectF();
     private final float[] glassCorners = new float[4];
     private Field panelExpanded;
+    private volatile Class<?> sliderClass;
+    private volatile Class<?> accessoryClass;
+    private volatile Class<?> settingsClass;
+    private XC_MethodHook.Unhook drawBackgroundHook;
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
     private final LiveScreenBackdrop liveScreen = new LiveScreenBackdrop();
     private final VolumeLiquidEngine liquidEngine = new VolumeLiquidEngine();
@@ -104,8 +108,15 @@ final class VolumeAppearance {
         int settingsIconId = resources.getIdentifier("systemui_icon_volume_settings_panel", "drawable",
                 ControlActivity.SYSTEM_UI);
         if (settingsIconId != 0) {
-            settingsIcon = resources.getDrawable(settingsIconId, null).mutate();
-            settingsIcon.setTint(Color.WHITE);
+            Drawable icon = resources.getDrawable(settingsIconId, null);
+            if (icon != null) {
+                settingsIcon = icon.mutate();
+                settingsIcon.setTint(Color.WHITE);
+            } else {
+                settingsIcon = null;
+            }
+        } else {
+            settingsIcon = null;
         }
     }
 
@@ -132,8 +143,9 @@ final class VolumeAppearance {
 
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.getObjectExtra("volumeTrackLayer") instanceof Integer saved) {
-                        ((Canvas) param.args[0]).restoreToCount(saved);
+                    if (param.getObjectExtra("volumeTrackLayer") instanceof Integer saved
+                            && param.args[0] instanceof Canvas canvas) {
+                        canvas.restoreToCount(saved);
                     }
                 }
             });
@@ -151,8 +163,9 @@ final class VolumeAppearance {
                 if (mode == VOLUME_STYLE_DEFAULT || view.getWidth() <= 0 || view.getHeight() <= 0) {
                     return;
                 }
-                hideNativeTrack(param, view);
-                param.setObjectExtra("volumeTrackStyle", mode);
+                if (hideNativeTrack(param, view)) {
+                    param.setObjectExtra("volumeTrackStyle", mode);
+                }
             }
 
             @Override
@@ -160,13 +173,17 @@ final class VolumeAppearance {
                 if (!(param.getObjectExtra("volumeTrackLayer") instanceof Integer saved)) {
                     return;
                 }
-                Canvas canvas = (Canvas) param.args[0];
+                if (!(param.args[0] instanceof Canvas canvas)) {
+                    return;
+                }
                 canvas.restoreToCount(saved);
                 if (param.hasThrowable()) {
                     return;
                 }
                 ProgressBar view = (ProgressBar) param.thisObject;
-                int mode = (Integer) param.getObjectExtra("volumeTrackStyle");
+                if (!(param.getObjectExtra("volumeTrackStyle") instanceof Integer mode)) {
+                    return;
+                }
                 try {
                     getTrack.invoke(view, track);
                     if (track.isEmpty()) {
@@ -175,20 +192,73 @@ final class VolumeAppearance {
                     getProgress.invoke(view, progress);
                     boolean expanded = Boolean.TRUE.equals(isExpanded.invoke(view));
                     boolean sideThin = Integer.valueOf(THIN_TRACK).equals(getThickness.invoke(view)) && !expanded;
-                    drawSlider(view, canvas, (Float) getRadius.invoke(view), sideThin, expanded, mode);
+                    Object rawRadius = getRadius.invoke(view);
+                    float radius = rawRadius instanceof Float r && Float.isFinite(r) ? r : 0f;
+                    drawSlider(view, canvas, radius, sideThin, expanded, mode);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                     report("slider", error);
                 }
             }
         });
-        GlassModule.addHook(hooks, GlassModule.exact(View.class, "drawBackground", Canvas.class), new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                if (slider.isInstance(param.thisObject) && volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT) {
-                    param.setResult(null);
-                }
-            }
-        });
+        sliderClass = slider;
+        ensureDrawBackgroundHook(hooks);
+    }
+
+    private void ensureDrawBackgroundHook(List<XC_MethodHook.Unhook> hooks)
+            throws ReflectiveOperationException {
+        if (drawBackgroundHook != null && hooks.contains(drawBackgroundHook)) {
+            return;
+        }
+        int beforeSize = hooks.size();
+        GlassModule.addHook(hooks,
+                GlassModule.exact(View.class, "drawBackground", Canvas.class), new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        Object target = param.thisObject;
+                        Class<?> slider = sliderClass;
+                        if (slider != null && slider.isInstance(target)) {
+                            if (volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT) {
+                                param.setResult(null);
+                            }
+                            return;
+                        }
+                        Class<?> settings = settingsClass;
+                        if (settings != null && settings.isInstance(target)) {
+                            View view = (View) target;
+                            int mode = volumeStyle.getAsInt();
+                            buttons.putIfAbsent(view, true);
+                            if (stylesSettingsButton(view, mode)
+                                    && param.args != null && param.args.length > 0
+                                    && param.args[0] instanceof Canvas canvas) {
+                                int size = Math.min(view.getWidth(), view.getHeight());
+                                centerButton(view, size);
+                                if (mode == VOLUME_STYLE_GRADIENT) {
+                                    Bitmap tile = settingsTile(view);
+                                    if (tile == null) {
+                                        return;
+                                    }
+                                    paint.setAlpha(view.isPressed() ? 227 : 255);
+                                    canvas.drawBitmap(tile, null, buttonBounds, paint);
+                                } else {
+                                    drawButtonSurface(view, canvas, mode, size * .5f, true);
+                                }
+                                param.setResult(null);
+                            }
+                            return;
+                        }
+                        Class<?> accessory = accessoryClass;
+                        if (accessory != null && accessory.isInstance(target)) {
+                            View view = (View) target;
+                            int mode = volumeStyle.getAsInt();
+                            if (isStyledAccessory(view) && (mode == VOLUME_STYLE_COLOR || isGlassMode(mode))) {
+                                param.setResult(null);
+                            }
+                        }
+                    }
+                });
+        if (hooks.size() > beforeSize) {
+            drawBackgroundHook = hooks.get(hooks.size() - 1);
+        }
         GlassModule.deoptimizeIfAvailable(GlassModule.exact(View.class, "draw", Canvas.class));
     }
 
@@ -203,10 +273,13 @@ final class VolumeAppearance {
         return null;
     }
 
-    private static void hideNativeTrack(XC_MethodHook.MethodHookParam param, View view) {
-        Canvas canvas = (Canvas) param.args[0];
+    private static boolean hideNativeTrack(XC_MethodHook.MethodHookParam param, View view) {
+        if (!(param.args[0] instanceof Canvas canvas)) {
+            return false;
+        }
         int saved = canvas.saveLayerAlpha(0, 0, view.getWidth(), view.getHeight(), 0);
         param.setObjectExtra("volumeTrackLayer", saved);
+        return true;
     }
 
     private static boolean isGlassMode(int mode) {
@@ -323,9 +396,14 @@ final class VolumeAppearance {
                     paint.setShader(new LinearGradient(0, fillTop, 0, track.bottom,
                             liquidTop, liquidBottom, Shader.TileMode.CLAMP));
                 }
-                canvas.drawRect(track.left, fillTop, track.right, track.bottom, paint);
+                try {
+                    canvas.drawRect(track.left, fillTop, track.right, track.bottom, paint);
+                } finally {
+                    if (glass) {
+                        paint.setShader(null);
+                    }
+                }
                 if (glass) {
-                    paint.setShader(null);
                     // Crisp top meniscus highlight separating the active level from the glass track.
                     float edgeH = Math.max(1.5f * density, 2f);
                     paint.setColor(night ? 0x90ffffff : 0xb0ffffff);
@@ -348,8 +426,11 @@ final class VolumeAppearance {
                     paint.setStyle(Paint.Style.STROKE);
                     paint.setStrokeWidth(2f * density);
                     paint.setColor((strokeAlpha << 24) | 0x00ffffff);
-                    canvas.drawRoundRect(track.left, track.top, track.right, track.bottom, corner, corner, paint);
-                    paint.setStyle(Paint.Style.FILL);
+                    try {
+                        canvas.drawRoundRect(track.left, track.top, track.right, track.bottom, corner, corner, paint);
+                    } finally {
+                        paint.setStyle(Paint.Style.FILL);
+                    }
                 }
             }
         } finally {
@@ -368,48 +449,28 @@ final class VolumeAppearance {
             throws ReflectiveOperationException {
         Class<?> accessory = GlassModule.load(loader, VOLUME + "view.OplusVolumeSideAccessoryButton");
         Class<?> settings = GlassModule.load(loader, VOLUME + "view.OplusVolumeSettingsButton");
+        accessoryClass = accessory;
+        settingsClass = settings;
         GlassModule.addHook(hooks, GlassModule.exact(accessory, "dispatchDraw", Canvas.class), accessoryBackdrop());
-        GlassModule.addHook(hooks, GlassModule.exact(View.class, "drawBackground", Canvas.class), new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                View view = (View) param.thisObject;
-                int mode = volumeStyle.getAsInt();
-                if (settings.isInstance(view)) {
-                    buttons.putIfAbsent(view, true);
-                    if (stylesSettingsButton(view, mode)) {
-                        Canvas canvas = (Canvas) param.args[0];
-                        int size = Math.min(view.getWidth(), view.getHeight());
-                        centerButton(view, size);
-                        if (mode == VOLUME_STYLE_GRADIENT) {
-                            Bitmap tile = settingsTile(view);
-                            paint.setAlpha(view.isPressed() ? 227 : 255);
-                            canvas.drawBitmap(tile, null, buttonBounds, paint);
-                        } else {
-                            drawButtonSurface(view, canvas, mode, size * .5f, true);
-                        }
-                        param.setResult(null);
-                    }
-                } else if (accessory.isInstance(view) && isStyledAccessory(view)
-                        && (mode == VOLUME_STYLE_COLOR || isGlassMode(mode))) {
-                    param.setResult(null);
-                }
-            }
-        });
+        ensureDrawBackgroundHook(hooks);
         GlassModule.addHook(hooks, GlassModule.exact(settings, "onDraw", Canvas.class), new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 View view = (View) param.thisObject;
-                if (stylesSettingsButton(view, volumeStyle.getAsInt())) {
+                Drawable icon = settingsIcon;
+                if (icon != null && stylesSettingsButton(view, volumeStyle.getAsInt())
+                        && param.args[0] instanceof Canvas canvas) {
                     int size = Math.min(Math.min(view.getWidth(), view.getHeight()),
                             Math.round(24 * view.getResources().getDisplayMetrics().density));
-                    centerButton(view, size);
-                    settingsIcon.setBounds(buttonBounds);
-                    settingsIcon.draw((Canvas) param.args[0]);
+                    if (size > 0) {
+                        centerButton(view, size);
+                        icon.setBounds(buttonBounds);
+                        icon.draw(canvas);
+                    }
                     param.setResult(null);
                 }
             }
         });
-        GlassModule.deoptimizeIfAvailable(GlassModule.exact(View.class, "draw", Canvas.class));
     }
 
     private boolean stylesSettingsButton(View view, int mode) {
@@ -446,7 +507,9 @@ final class VolumeAppearance {
                     return;
                 }
                 try {
-                    drawAccessory(view, (Canvas) param.args[0], mode);
+                    if (param.args[0] instanceof Canvas canvas) {
+                        drawAccessory(view, canvas, mode);
+                    }
                 } catch (RuntimeException | LinkageError error) {
                     report("button", error);
                 }
@@ -522,12 +585,12 @@ final class VolumeAppearance {
         int sh;
         if (srcAspect > dstAspect) {
             sh = bh;
-            sw = Math.max(1, Math.round(bh * dstAspect));
+            sw = Math.min(bw, Math.max(1, Math.round(bh * dstAspect)));
             sx = (bw - sw) / 2;
             sy = 0;
         } else {
             sw = bw;
-            sh = Math.max(1, Math.round(bw / dstAspect));
+            sh = Math.min(bh, Math.max(1, Math.round(bw / dstAspect)));
             sx = 0;
             sy = (bh - sh) / 2;
         }
@@ -561,7 +624,8 @@ final class VolumeAppearance {
             boolean dim = ThemeBackgrounds.systemNight(view.getResources());
             Panel state = panels.get(panel);
             int alpha = expanded
-                    ? (state == null || Float.isNaN(state.amount) ? 255 : Math.round(255 * state.amount))
+                    ? (state == null || !Float.isFinite(state.amount)
+                            ? 255 : Math.max(0, Math.min(255, Math.round(255 * state.amount))))
                     : 255;
             LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, alpha,
                     (recording, padded) -> {
@@ -612,7 +676,8 @@ final class VolumeAppearance {
             boolean dim = ThemeBackgrounds.systemNight(view.getResources());
             Panel state = panels.get(panel);
             int alpha = expanded
-                    ? (state == null || Float.isNaN(state.amount) ? 255 : Math.round(255 * state.amount))
+                    ? (state == null || !Float.isFinite(state.amount)
+                            ? 255 : Math.max(0, Math.min(255, Math.round(255 * state.amount))))
                     : 255;
             return LiquidGlass.drawRefractedBackdrop(canvas, view, bounds, glassCorners, trackPath,
                     settings ? 4f : 3.5f, settings ? 10f : 12f, settings ? 10f : 14f,
@@ -685,10 +750,13 @@ final class VolumeAppearance {
                     return;
                 }
                 Object owner = param.thisObject;
-                if (dialogRoot.get(owner) instanceof View view) {
+                if (owner != null && dialogRoot.get(owner) instanceof View view) {
                     Panel panel = panels.computeIfAbsent(view, ignored -> new Panel());
                     if (panel.owner.get() == null) {
-                        panel.owner = new WeakReference<>(interactor.invoke(owner));
+                        Object volumeInteractor = interactor.invoke(owner);
+                        if (volumeInteractor != null) {
+                            panel.owner = new WeakReference<>(volumeInteractor);
+                        }
                     }
                     if (prepare.equals(param.method)) {
                         panel.amount = Float.NaN;
@@ -708,14 +776,20 @@ final class VolumeAppearance {
                     return;
                 }
                 Object host = runtimeHost.get(param.thisObject);
-                if (!hostType.isInstance(host) || !(dialogRoot.get(hostDialog.get(host)) instanceof View view)) {
+                if (!hostType.isInstance(host)) {
+                    return;
+                }
+                Object dialogOwner = hostDialog.get(host);
+                if (dialogOwner == null || !(dialogRoot.get(dialogOwner) instanceof View view)) {
                     return;
                 }
                 Panel panel = panels.get(view);
                 if (panel == null) {
                     return;
                 }
-                float requested = (Float) param.args[0];
+                if (!(param.args[0] instanceof Float requested)) {
+                    return;
+                }
                 float amount = Float.isFinite(requested) ? Math.max(0, Math.min(1, requested)) : 0;
                 if (amount != panel.amount) {
                     panel.amount = amount;
@@ -739,15 +813,16 @@ final class VolumeAppearance {
                 }
                 try {
                     Object owner = panel.owner.get();
-                    float amount = Float.isNaN(panel.amount)
-                            ? owner != null && expanded.getBoolean(owner) ? 1 : 0 : panel.amount;
+                    float amount = !Float.isFinite(panel.amount)
+                            ? owner != null && expanded.getBoolean(owner) ? 1 : 0
+                            : Math.max(0f, Math.min(1f, panel.amount));
                     LockWallpaper follow = wallpaper.get();
                     if (follow != null) {
                         follow.observeView(view);
-                        if (follow.enabled() && amount > 0) {
+                        if (follow.enabled() && amount > 0 && param.args[0] instanceof Canvas canvas) {
                             window.set(view.getScrollX(), view.getScrollY(),
                                     view.getScrollX() + view.getWidth(), view.getScrollY() + view.getHeight());
-                            follow.drawPanel((Canvas) param.args[0], window,
+                            follow.drawPanel(canvas, window,
                                     ThemeBackgrounds.systemNight(view.getResources()), Math.round(255 * amount));
                         }
                     }
@@ -775,7 +850,7 @@ final class VolumeAppearance {
         }
         Object owner = state.owner.get();
         try {
-            return state.amount > 0f || owner != null && panelExpanded.getBoolean(owner);
+            return state.amount > 0f || owner != null && panelExpanded != null && panelExpanded.getBoolean(owner);
         } catch (ReflectiveOperationException | RuntimeException error) {
             report("expanded state", error);
             return false;
@@ -1026,6 +1101,7 @@ final class VolumeAppearance {
 
         @Override
         public void onSensorChanged(SensorEvent event) {
+            if (event == null || event.values == null || event.values.length < 2) return;
             long now = event.timestamp;
             if (!running || event.sensor != listening || now < started || now <= sample) return;
             update();
@@ -1054,6 +1130,7 @@ final class VolumeAppearance {
                 };
                 shake = ((x - gx) * gy - (y - gy) * gx)
                         / (rho * SensorManager.GRAVITY_EARTH * SensorManager.GRAVITY_EARTH);
+                if (!Float.isFinite(shake)) shake = 0f;
             }
             for (Map.Entry<View, VolumeLiquidState> e : states.entrySet()) {
                 if (exposed(e.getKey())) {

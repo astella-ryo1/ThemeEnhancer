@@ -15,6 +15,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
@@ -24,7 +26,7 @@ final class ScopeRestarter extends BroadcastReceiver {
     private final Method stopApp;
     private final Method killApp;
     private final Method sendingUserId;
-    private boolean restartPending;
+    private final AtomicBoolean restartPending = new AtomicBoolean();
 
     private static Method findKillApplication(Class<?> serviceClass) {
         Method fourArg = null;
@@ -74,7 +76,7 @@ final class ScopeRestarter extends BroadcastReceiver {
                         app.registerReceiver(new ScopeRestarter(app, getService, stopApp, killApp, sendingUserId),
                                 new IntentFilter(ControlActivity.RESTART), ControlActivity.PERMISSION,
                                 null, Context.RECEIVER_EXPORTED);
-                    } catch (RuntimeException | LinkageError error) {
+                    } catch (Throwable error) {
                         XposedBridge.log(error);
                     }
                 }
@@ -92,7 +94,7 @@ final class ScopeRestarter extends BroadcastReceiver {
         if (!isOrderedBroadcast() || !ControlActivity.RESTART.equals(intent.getAction())) {
             return;
         }
-        if (restartPending) {
+        if (restartPending.get()) {
             setResultData("正在处理上一条重启请求。");
             return;
         }
@@ -123,16 +125,50 @@ final class ScopeRestarter extends BroadcastReceiver {
         }
 
         boolean restartSystemUi = packages.remove(ControlActivity.SYSTEM_UI);
-        restartPending = true;
-        PendingResult result = goAsync();
+        if (!restartPending.compareAndSet(false, true)) {
+            setResultData("正在处理上一条重启请求。");
+            return;
+        }
+        final PendingResult result;
+        try {
+            result = goAsync();
+        } catch (Throwable error) {
+            restartPending.set(false);
+            throw error;
+        }
+        if (result == null) {
+            restartPending.set(false);
+            setResultData("无法开始处理重启请求。");
+            return;
+        }
+        AtomicBoolean finished = new AtomicBoolean();
         try {
             new Thread(() -> {
-                String message = stopApps(packages, user, restartSystemUi);
-                main.post(() -> finish(result, message, restartSystemUi));
+                String message = "处理重启请求时发生异常。";
+                boolean doRestart = false;
+                try {
+                    message = stopApps(packages, user, restartSystemUi);
+                    doRestart = restartSystemUi;
+                } catch (Throwable error) {
+                    XposedBridge.log(error);
+                } finally {
+                    final String finalMessage = message;
+                    final boolean finalRestart = doRestart;
+                    boolean posted = false;
+                    try {
+                        posted = main.post(() -> finish(result, finished, finalMessage, finalRestart));
+                    } catch (Throwable error) {
+                        XposedBridge.log(error);
+                    }
+                    if (!posted) {
+                        finish(result, finished, finalMessage, finalRestart);
+                    }
+                }
+
             }, "NotificationGlassScopeRestart").start();
-        } catch (RuntimeException | LinkageError error) {
+        } catch (Throwable error) {
             XposedBridge.log(error);
-            finish(result, "无法开始处理重启请求。", false);
+            finish(result, finished, "无法开始处理重启请求。", false);
         }
     }
 
@@ -171,14 +207,33 @@ final class ScopeRestarter extends BroadcastReceiver {
         return String.join("\n", messages);
     }
 
-    private void finish(PendingResult result, String message, boolean restartSystemUi) {
-        result.setResult(Activity.RESULT_OK, message, null);
-        result.finish();
+    private void finish(PendingResult result, AtomicBoolean finished, String message, boolean restartSystemUi) {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            result.setResult(Activity.RESULT_OK, message, null);
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
+        try {
+            result.finish();
+        } catch (Throwable error) {
+            XposedBridge.log(error);
+        }
         if (restartSystemUi) {
             // Deliver the ordered broadcast result before Android restarts its persistent UI process.
-            main.postDelayed(() -> Process.killProcess(Process.myPid()), 800);
+            boolean scheduled = false;
+            try {
+                scheduled = main.postDelayed(() -> Process.killProcess(Process.myPid()), 800);
+            } catch (Throwable error) {
+                XposedBridge.log(error);
+            }
+            if (!scheduled) {
+                restartPending.set(false);
+            }
         } else {
-            restartPending = false;
+            restartPending.set(false);
         }
     }
 }

@@ -146,5 +146,74 @@ public final class IconMatteTest {
         int[] noShift = IconMatte.shiftPaletteHue(stops, 360);
         check(noShift == stops, "360deg hue shift returns original palette");
         System.out.println("glossy crystal & params: 14 cases passed");
+
+        // Boundary, null, overflow, short-array, long-array tail protection, and palette validation.
+        check(!IconMatte.plainLayer(null, 16), "plainLayer null");
+        check(!IconMatte.plainLayer(new int[0], 0), "plainLayer zero size");
+        check(!IconMatte.plainLayer(new int[49], 7), "plainLayer size < 8");
+        check(!IconMatte.plainLayer(new int[4], Integer.MAX_VALUE), "plainLayer overflow size");
+        check(!IconMatte.plainLayer(new int[63], 8), "plainLayer short array");
+        check(!IconMatte.plainLayer(new int[65], 8), "plainLayer long array");
+
+        check(IconMatte.enclosedGlyph(null, 8, 8) == null, "enclosedGlyph null");
+        check(IconMatte.enclosedGlyph(new int[4], 0, 4) == null, "enclosedGlyph zero w");
+        check(IconMatte.enclosedGlyph(new int[4], 4, -1) == null, "enclosedGlyph negative h");
+        check(IconMatte.enclosedGlyph(new int[4], Integer.MAX_VALUE, Integer.MAX_VALUE) == null, "enclosedGlyph overflow");
+        check(IconMatte.enclosedGlyph(new int[3], 2, 2) == null, "enclosedGlyph short array");
+        check(IconMatte.enclosedGlyph(new int[5], 2, 2) == null, "enclosedGlyph long array");
+
+        check(IconMatte.separate(null, 16, 16) == null, "separate null");
+        check(IconMatte.separate(new int[64], 8, 7) == null, "separate h < 8");
+        check(IconMatte.separate(new int[513 * 8], 513, 8) == null, "separate w > 512");
+        check(IconMatte.separate(new int[4], Integer.MAX_VALUE, 16) == null, "separate overflow");
+        check(IconMatte.separate(new int[63], 8, 8) == null, "separate short array");
+        check(IconMatte.separate(new int[65], 8, 8) == null, "separate long array");
+
+        int[] unchanged = {0xff224466, 0xff88aa00};
+        IconMatte.applyThemeGradient(null, 2, 1, stops, false);
+        IconMatte.applyThemeGradient(unchanged, 0, 1, stops, false);
+        IconMatte.applyThemeGradient(unchanged, 2, -1, stops, false);
+        IconMatte.applyThemeGradient(unchanged, 2, 1, null, false);
+        IconMatte.applyThemeGradient(unchanged, 2, 1, new int[]{0xffffffff, 0xffffffff, 0xffffffff, 0xffffffff}, false);
+        check(unchanged[0] == 0xff224466 && unchanged[1] == 0xff88aa00, "applyThemeGradient invalid args leave pixels untouched");
+
+        int[] gradShort = {0xff112233, 0xff445566, 0xff778899};
+        IconMatte.applyThemeGradient(gradShort, 4, 4, stops, false);
+        int[] gradOverflow = {0xff112233, 0xff445566, 0xff778899, 0xffaabbcc};
+        IconMatte.applyThemeGradient(gradOverflow, Integer.MAX_VALUE, Integer.MAX_VALUE, stops, false);
+
+        int[] gradExact = {0xff0000ff, 0xff0000ff, 0xff00ff00, 0xff0000ff};
+        int[] gradWithTail = new int[gradExact.length + 6];
+        System.arraycopy(gradExact, 0, gradWithTail, 0, gradExact.length);
+        for (int i = gradExact.length; i < gradWithTail.length; i++) {
+            gradWithTail[i] = 0xffff0000;
+        }
+        IconMatte.applyThemeGradient(gradExact, 2, 2, stops, false);
+        IconMatte.applyThemeGradient(gradWithTail, 2, 2, stops, false);
+        for (int i = 0; i < gradExact.length; i++) {
+            check(gradWithTail[i] == gradExact[i], "applyThemeGradient tail must not affect dominant/histogram at " + i);
+        }
+        for (int i = gradExact.length; i < gradWithTail.length; i++) {
+            check(gradWithTail[i] == 0xffff0000, "applyThemeGradient must not modify tail at " + i);
+        }
+
+        int[] glossGuard = {0xff2266aa, 0xffcc4422};
+        IconMatte.applyFrostedMist(null, 2, 1);
+        IconMatte.applyFrostedMist(glossGuard, 0, 1);
+        IconMatte.applyFrostedMist(glossGuard, 2, -2);
+        check(glossGuard[0] == 0xff2266aa && glossGuard[1] == 0xffcc4422, "applyFrostedMist invalid dims untouched");
+        // 65536 * 65537 overflows 32-bit int to 65536.
+        int[] glossOverflow = {0xff2266aa, 0xffcc4422, 0xff112233};
+        IconMatte.applyGlossOverlay(glossOverflow, 65536, 65537);
+        IconMatte.applyFrostedMist(glossOverflow, Integer.MAX_VALUE, Integer.MAX_VALUE);
+        int[] glossShort = {0xff2266aa, 0xffcc4422, 0xff112233};
+        IconMatte.applyFrostedMist(glossShort, 4, 4);
+        int[] glossTail = {0xff2266aa, 0xffcc4422, 0xff112233, 0xff445566, 0xdeadbeef};
+        IconMatte.applyFrostedMist(glossTail, 2, 2);
+        check(glossTail[4] == 0xdeadbeef, "applyFrostedMist must not touch tail");
+        int[] overlayTail = {0xff2266aa, 0xffcc4422, 0xff112233, 0xff445566, 0xcafebabe};
+        IconMatte.applyGlossOverlay(overlayTail, 2, 2);
+        check(overlayTail[4] == 0xcafebabe, "applyGlossOverlay must not touch tail");
+        System.out.println("bounds, overflow & tail guards: passed");
     }
 }

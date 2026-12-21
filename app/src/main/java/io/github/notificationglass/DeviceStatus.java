@@ -24,7 +24,43 @@ final class DeviceStatus {
             version += " / ColorOS " + colorOs;
         }
         String build = property("ro.build.version.ota");
-        return new Device(model, version, build.isBlank() ? Build.DISPLAY : build, command(2, "su", "-v"));
+        String displayId = Build.DISPLAY == null ? "" : Build.DISPLAY.trim();
+        String baseband = property("gsm.version.baseband");
+        if (baseband.isBlank()) {
+            String radio = Build.getRadioVersion();
+            baseband = radio == null ? "" : radio.trim();
+        }
+        String kernel = System.getProperty("os.version", "");
+        if (kernel == null || kernel.isBlank()) {
+            kernel = command(1, "/system/bin/uname", "-r");
+        }
+        String securityPatch = Build.VERSION.SECURITY_PATCH;
+        if (securityPatch == null || securityPatch.isBlank()) {
+            securityPatch = property("ro.build.version.security_patch");
+        }
+        String hardware = property("ro.soc.model");
+        if (hardware.isBlank()) {
+            hardware = Build.HARDWARE == null ? "" : Build.HARDWARE.trim();
+        }
+        String shortModel = !marketName.isBlank() ? marketName : model;
+        String compactColorOs = colorOs;
+        int parenIndex = compactColorOs.indexOf('(');
+        if (parenIndex > 0) {
+            compactColorOs = compactColorOs.substring(0, parenIndex).trim();
+        }
+        String shortOs = compactColorOs.isBlank() ? ("Android " + Build.VERSION.RELEASE) : ("ColorOS " + compactColorOs);
+        String summary = shortModel + " · " + shortOs;
+        return new Device(
+                model,
+                version,
+                build.isBlank() ? displayId : build,
+                displayId,
+                baseband.isBlank() ? "未知" : baseband,
+                kernel.isBlank() ? "未知" : kernel.trim(),
+                securityPatch == null || securityPatch.isBlank() ? "未知" : securityPatch.trim(),
+                hardware.isBlank() ? "未知" : hardware,
+                summary,
+                command(2, "su", "-v"));
     }
 
     private static String readColorOsVersion() {
@@ -139,5 +175,16 @@ final class DeviceStatus {
         }
     }
 
-    record Device(String model, String version, String build, String rootBackend) {}
+    record Device(
+            String model,
+            String version,
+            String build,
+            String displayId,
+            String baseband,
+            String kernel,
+            String securityPatch,
+            String hardware,
+            String summary,
+            String rootBackend
+    ) {}
 }

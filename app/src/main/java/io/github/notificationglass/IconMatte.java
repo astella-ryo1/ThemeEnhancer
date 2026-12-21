@@ -55,6 +55,7 @@ final class IconMatte {
     private boolean useQuad;
 
     private boolean fitQuad(int[] px, int w, int h) {
+        if (px == null || w < 2 || h < 2 || (long) w * h > px.length) return false;
         int[] rim = new int[2 * (w + h)];
         int count = 0;
         for (int row = 0; row < w + h; row++) {
@@ -91,7 +92,11 @@ final class IconMatte {
         for (int c = 0; c < 3; c++) {
             double[] sol = solve6(a, b[c]);
             if (sol == null) return false;
-            for (int k = 0; k < 6; k++) quad[c][k] = (float) sol[k];
+            for (int k = 0; k < 6; k++) {
+                float v = (float) sol[k];
+                if (!Double.isFinite(sol[k]) || !Float.isFinite(v)) return false;
+                quad[c][k] = v;
+            }
         }
         useQuad = true;
         int bad = 0;
@@ -115,7 +120,7 @@ final class IconMatte {
             for (int r = i + 1; r < 6; r++) {
                 if (Math.abs(m[r][i]) > Math.abs(m[piv][i])) piv = r;
             }
-            if (Math.abs(m[piv][i]) < 1e-9) return null;
+            if (!(Math.abs(m[piv][i]) >= 1e-9) || !Double.isFinite(m[piv][i])) return null;
             double[] tmp = m[i];
             m[i] = m[piv];
             m[piv] = tmp;
@@ -128,7 +133,10 @@ final class IconMatte {
             }
         }
         double[] sol = new double[6];
-        for (int i = 0; i < 6; i++) sol[i] = m[i][6];
+        for (int i = 0; i < 6; i++) {
+            if (!Double.isFinite(m[i][6])) return null;
+            sol[i] = m[i][6];
+        }
         return sol;
     }
 
@@ -146,6 +154,7 @@ final class IconMatte {
     }
 
     private boolean fit(int[] px, int w, int h) {
+        if (px == null || w < 2 || h < 2 || (long) w * h > px.length) return false;
         int[] rim = new int[2 * (w + h)];
         int count = 0;
         for (int row = 0; row < w + h; row++) {
@@ -165,9 +174,9 @@ final class IconMatte {
             int u = rim[i] % w, v = rim[i] / w;
             x += u;
             y += v;
-            xx += u * u;
-            yy += v * v;
-            xy += u * v;
+            xx += (double) u * u;
+            yy += (double) v * v;
+            xy += (double) u * v;
         }
         x /= count;
         y /= count;
@@ -175,7 +184,8 @@ final class IconMatte {
         yy -= count * y * y;
         xy -= count * x * y;
         double det = xx * yy - xy * xy;
-        if (det < 1) return false;
+        if (!(det >= 1) || !Double.isFinite(det)) return false;
+        float[] nextOrigin = new float[3], nextDx = new float[3], nextDy = new float[3];
         for (int c = 0; c < 3; c++) {
             double sum = 0, sx = 0, sy = 0;
             for (int i = 0; i < count; i++) {
@@ -184,10 +194,18 @@ final class IconMatte {
                 sx += value * (idx % w - x);
                 sy += value * (idx / w - y);
             }
-            dx[c] = (float) ((sx * yy - sy * xy) / det);
-            dy[c] = (float) ((sy * xx - sx * xy) / det);
-            origin[c] = (float) (sum / count - dx[c] * x - dy[c] * y);
+            double dxc = (sx * yy - sy * xy) / det;
+            double dyc = (sy * xx - sx * xy) / det;
+            double oc = sum / count - dxc * x - dyc * y;
+            if (!Double.isFinite(dxc) || !Double.isFinite(dyc) || !Double.isFinite(oc)) return false;
+            nextDx[c] = (float) dxc;
+            nextDy[c] = (float) dyc;
+            nextOrigin[c] = (float) oc;
+            if (!Float.isFinite(nextDx[c]) || !Float.isFinite(nextDy[c]) || !Float.isFinite(nextOrigin[c])) return false;
         }
+        System.arraycopy(nextOrigin, 0, origin, 0, 3);
+        System.arraycopy(nextDx, 0, dx, 0, 3);
+        System.arraycopy(nextDy, 0, dy, 0, 3);
         int bad = 0;
         for (int i = 0; i < count; i++) {
             int j = rim[i];
@@ -199,6 +217,7 @@ final class IconMatte {
     // A logo may touch the tile boundary. Require the same flat colour on
     // every side before allowing ink at the edge (never infer it from a corner).
     private boolean flatSides(int[] pixels, int w, int h) {
+        if (pixels == null || w < 2 || h < 2 || (long) w * h > pixels.length) return false;
         int candidate = 0, votes = 0;
         for (int i = 0; i < 2 * (w + h); i++) {
             int p = pixels[edgeIndex(i, w, h)];
@@ -253,8 +272,8 @@ final class IconMatte {
     }
 
     static boolean plainLayer(int[] pixels, int size) {
+        if (pixels == null || size < 8 || (long) size * size != pixels.length) return false;
         IconMatte model = new IconMatte();
-        if (size < 8 || pixels.length != size * size) return false;
         boolean planarRim = model.fit(pixels, size, size);
         int changed = 0, jumps = 0, radius = 0;
         int center = size / 2;
@@ -276,8 +295,8 @@ final class IconMatte {
             double r = Math.hypot(x + .5 - size * .5, y + .5 - size * .5);
             if (r > radius + 1.5 && model.error(pixels[i], x, y) > 14) return false;
             if (r < radius - 1.5 && (model.error(pixels[i], x, y) < 24
-                    || distance(pixels[i], pixels[i - 1]) > 16
-                    || distance(pixels[i], pixels[i - size]) > 16)) return false;
+                    || (x > 0 && distance(pixels[i], pixels[i - 1]) > 16)
+                    || (y > 0 && distance(pixels[i], pixels[i - size]) > 16))) return false;
         }
         return true;
     }
@@ -289,6 +308,7 @@ final class IconMatte {
 
     // Explicit force mode only. Recover a white glyph enclosed by a multicolour badge.
     static int[] enclosedGlyph(int[] pixels, int w, int h) {
+        if (pixels == null || w <= 0 || h <= 0 || (long) w * h != pixels.length) return null;
         int[] out = new int[pixels.length];
         int[] queue = new int[pixels.length];
         int tail = 0;
@@ -319,7 +339,7 @@ final class IconMatte {
     }
 
     static int[] separate(int[] pixels, int w, int h) {
-        if (w < 8 || h < 8 || w > 512 || h > 512 || pixels.length != w * h) return null;
+        if (pixels == null || w < 8 || h < 8 || w > 512 || h > 512 || (long) w * h != pixels.length) return null;
         IconMatte model = new IconMatte();
         if (model.flatSides(pixels, w, h)) return model.extract(pixels, w, h, true);
         if (model.fit(pixels, w, h)) {
@@ -330,6 +350,7 @@ final class IconMatte {
     }
 
     private int[] extract(int[] pixels, int w, int h, boolean flat) {
+        if (pixels == null || w <= 0 || h <= 0 || (long) w * h != pixels.length) return null;
         int left = w, top = h, right = -1, bottom = -1, solid = 0;
         int count = 0, minX = w, minY = h, maxX = -1, maxY = -1, edgeHits = 0;
         int bgTol = useQuad ? 12 : 9;
@@ -357,13 +378,14 @@ final class IconMatte {
                 if (alpha >= 235 && (x == 0 || y == 0 || x == w - 1 || y == h - 1)) edgeHits++;
             }
         }
+        if (solid == 0) return null;
         int bw = right - left + 1, bh = bottom - top + 1;
-        if (solid < w * h * .24f || solid < bw * bh * .73f || bw < bh * .85f || bh < bw * .85f
+        if (solid < (long) w * h * .24f || solid < (long) bw * bh * .73f || bw < bh * .85f || bh < bw * .85f
                 || count < solid * .035f || count > solid * .62f
                 || (!flat && edgeHits > (w + h) / 16)) return null;
         // Avoid converting a ring into a featureless disc or a frame into a square.
         int fw = maxX - minX + 1, fh = maxY - minY + 1;
-        if (fw >= fh * .85f && fh >= fw * .85f && count >= fw * fh * .72f) {
+        if (fw >= fh * .85f && fh >= fw * .85f && count >= (long) fw * fh * .72f) {
             int first = 0, similar = 0;
             for (int p : out) {
                 if ((p >>> 24) < 24) continue;
@@ -448,15 +470,20 @@ final class IconMatte {
 
     static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass,
             int strengthPct, int hueShiftDeg) {
+        if (px == null || w <= 0 || h <= 0 || palette == null || palette.length < 5) return;
         int clampedStrength = Math.max(0, Math.min(150, strengthPct));
         if (clampedStrength == 0) return;
+        long total = (long) w * h;
+        int len = total > px.length ? px.length : (int) total;
+        if (len <= 0) return;
         int[] activePalette = hueShiftDeg != 0 ? shiftPaletteHue(palette, hueShiftDeg) : palette;
+        if (activePalette == null || activePalette.length < 5) return;
         int top = h, bottom = -1, left = w, right = -1, count = 0;
         // Find the dominant foreground colour independently of its brightness.
         // A dark glyph and a white glyph should both get a white body.
         int[] bins = new int[512];
         int peak = 0, dominant = 0;
-        for (int i = 0; i < px.length; i++) {
+        for (int i = 0; i < len; i++) {
             int p = px[i];
             if ((p >>> 24) < 128) continue;
             top = Math.min(top, i / w);
@@ -472,7 +499,8 @@ final class IconMatte {
         }
         if (count == 0) return;
         int[] histogram = new int[256];
-        for (int p : px) {
+        for (int i = 0; i < len; i++) {
+            int p = px[i];
             if ((p >>> 24) >= 128) histogram[structureDistance(p, dominant)]++;
         }
         // Reserve stronger tones for minority shapes, even on complex artwork.
@@ -486,11 +514,13 @@ final class IconMatte {
         float boost = Math.max(0f, (clampedStrength - 100) / 50f);
         float invWidth = 1f / Math.max(1, right - left);
         float invHeight = 1f / Math.max(1, bottom - top);
-        for (int y = 0; y < h; y++) {
+        for (int i = 0; i < len; ) {
+            int y = i / w;
+            int rowEnd = i + Math.min(w, len - i);
             float pos = clamp01((y - top) * invHeight);
             float wash = clamp01(1f - pos / (glass ? .50f : .55f));
             int base = blend(activePalette[1], activePalette[0], wash);
-            for (int i = y * w; i < (y + 1) * w; i++) {
+            for (; i < rowEnd; i++) {
                 int p = px[i];
                 if ((p >>> 24) == 0) continue;
                 float x = clamp01((i % w - left) * invWidth);
@@ -556,12 +586,14 @@ final class IconMatte {
     }
 
     private static void applyGlossInternal(int[] px, int w, int h, boolean adjustHsl, int glossPct) {
+        if (px == null || w <= 0 || h <= 0) return;
         int clampedGloss = Math.max(0, Math.min(150, glossPct));
         if (clampedGloss == 0) return;
+        long total = (long) w * h;
+        int len = total > px.length ? px.length : (int) total;
+        if (len <= 0) return;
         float gScale = clampedGloss / 100f;
         float hslBlend = Math.min(1f, gScale);
-        int len = Math.min(px.length, w * h);
-        if (len <= 0 || w <= 0 || h <= 0) return;
         int top = h, bottom = -1, left = w, right = -1;
         int[] alpha = new int[len];
         for (int i = 0; i < len; i++) {

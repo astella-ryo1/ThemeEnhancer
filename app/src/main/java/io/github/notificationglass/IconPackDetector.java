@@ -34,8 +34,29 @@ final class IconPackDetector {
                 return null;
             }
             boolean prev = GlobalIconStyle.beginInternalRead();
-            try (InputStream is = zip.getInputStream(entry)) {
-                Bitmap bmp = BitmapFactory.decodeStream(is);
+            try {
+                BitmapFactory.Options bounds = new BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (InputStream boundsStream = zip.getInputStream(entry)) {
+                    if (boundsStream == null) {
+                        return null;
+                    }
+                    BitmapFactory.decodeStream(boundsStream, null, bounds);
+                }
+                int sampleSize = IconPackPolicy.computeProbeSampleSize(bounds.outWidth, bounds.outHeight);
+                if (sampleSize <= 0) {
+                    return null;
+                }
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = sampleSize;
+                opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+                Bitmap bmp;
+                try (InputStream decodeStream = zip.getInputStream(entry)) {
+                    if (decodeStream == null) {
+                        return null;
+                    }
+                    bmp = BitmapFactory.decodeStream(decodeStream, null, opts);
+                }
                 if (bmp == null) {
                     return null;
                 }
@@ -45,7 +66,11 @@ final class IconPackDetector {
                     if (w <= 0 || h <= 0) {
                         return null;
                     }
-                    int[] px = new int[w * h];
+                    long totalPixels = (long) w * (long) h;
+                    if (totalPixels > IconPackPolicy.MAX_PROBE_PIXELS) {
+                        return null;
+                    }
+                    int[] px = new int[(int) totalPixels];
                     bmp.getPixels(px, 0, w, 0, 0, w, h);
                     return IconPackPolicy.analyzeArgbPixels(px, w, h);
                 } finally {

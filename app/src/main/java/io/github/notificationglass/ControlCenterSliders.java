@@ -19,6 +19,7 @@ import android.widget.ProgressBar;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -271,7 +272,12 @@ final class ControlCenterSliders {
         private final Field text = optional(base, "mShowText");
         private final Field stroke = optional(sliderType, "showBackgroundStroke");
         private final Object[] noArgs = new Object[0];
-        private XC_MethodHook.MethodHookParam scope;
+        private final ThreadLocal<ArrayDeque<XC_MethodHook.MethodHookParam>> scopes = new ThreadLocal<>();
+
+        private XC_MethodHook.MethodHookParam currentScope() {
+            ArrayDeque<XC_MethodHook.MethodHookParam> stack = scopes.get();
+            return stack == null ? null : stack.peek();
+        }
 
         private Field optional(Class<?> owner, String name) {
             try {
@@ -313,12 +319,13 @@ final class ControlCenterSliders {
                 Method method = GlassModule.exact(owner, name, Canvas.class);
                 GlassModule.addHook(hooks, method, new XC_MethodHook() {
                     @Override protected void beforeHookedMethod(MethodHookParam param) {
+                        MethodHookParam scope = currentScope();
                         if (scope == null || scope.thisObject != param.thisObject
                                 || !sliderType.isInstance(param.thisObject)
                                 || !(param.thisObject instanceof ProgressBar view)
                                 || !(param.args[0] instanceof Canvas canvas)) return;
                         try {
-                            if (render(view, canvas)) {
+                            if (render(scope, view, canvas)) {
                                 param.setResult(null);
                             }
                         } catch (ReflectiveOperationException | RuntimeException | LinkageError failure) {
@@ -333,19 +340,36 @@ final class ControlCenterSliders {
 
         void begin(XC_MethodHook.MethodHookParam param, View view) {
             if (backgrounds.sliderLiquidEffect() && param.getObjectExtra("ng_slider_glass_layer") != null) {
-                if (scope != null) param.setObjectExtra("ng_liquid_parent", scope);
-                scope = param;
+                ArrayDeque<XC_MethodHook.MethodHookParam> stack = scopes.get();
+                if (stack == null) {
+                    stack = new ArrayDeque<>();
+                    scopes.set(stack);
+                }
+                stack.push(param);
+
             } else {
                 controller.remove(view);
             }
         }
 
         void finish(XC_MethodHook.MethodHookParam param) {
-            if (scope != param) return;
-            restore(param);
-            scope = (XC_MethodHook.MethodHookParam) param.getObjectExtra("ng_liquid_parent");
-            if (param.getObjectExtra("ng_slider_liquid") == null && param.getObjectExtra("ng_liquid_idle") == null) {
-                controller.remove((View) param.thisObject);
+            ArrayDeque<XC_MethodHook.MethodHookParam> stack = scopes.get();
+            if (stack == null || !stack.contains(param)) return;
+            while (!stack.isEmpty()) {
+                XC_MethodHook.MethodHookParam top = stack.pop();
+                restore(top);
+                if (top == param) {
+                    break;
+                }
+            }
+            if (stack.isEmpty()) {
+                scopes.remove();
+            }
+
+
+            if (param.getObjectExtra("ng_slider_liquid") == null && param.getObjectExtra("ng_liquid_idle") == null
+                    && param.thisObject instanceof View view) {
+                controller.remove(view);
             }
         }
 
@@ -357,7 +381,7 @@ final class ControlCenterSliders {
             }
         }
 
-        private boolean render(ProgressBar view, Canvas canvas) throws ReflectiveOperationException {
+        private boolean render(XC_MethodHook.MethodHookParam scope, ProgressBar view, Canvas canvas) throws ReflectiveOperationException {
             if (!show.getBoolean(view) || (thumb != null && thumb.getBoolean(view))
                     || (text != null && text.getBoolean(view))
                     || !(bounds.get(view) instanceof Rect rect) || rect.isEmpty()) return false;

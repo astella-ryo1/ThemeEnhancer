@@ -6,7 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Matrix;
+import android.os.SystemClock;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
@@ -36,6 +36,7 @@ final class SideGestureAppearance {
     private static final String EXTRA_CHIBI = "te_side_chibi";
     private static final float CHIBI_TARGET_DP = 46f;
     private static final float EDGE_MARGIN_DP = 2f;
+    private static final long CHIBI_RETRY_COOLDOWN_MS = 5000L;
 
     private final BooleanSupplier enabled;
     private final BooleanSupplier characterArt;
@@ -44,8 +45,9 @@ final class SideGestureAppearance {
 
     private final WeakHashMap<View, SavedColors> savedColors = new WeakHashMap<>();
     private final Map<String, Artwork> artCache = new HashMap<>();
+    private final Map<String, Long> artRetryAfter = new HashMap<>();
     private final Paint chibiPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-    private final RectF iconRect = new RectF();
+
     private final RectF pathBounds = new RectF();
     private final RectF drawRect = new RectF();
 
@@ -68,7 +70,7 @@ final class SideGestureAppearance {
         Field positionField = GlassModule.field(navView, "position");
         Method getBezierCalculator = GlassModule.exact(navView, "getBezierCalculator");
         Method getPath = GlassModule.exact(bezierCalc, "getPath");
-        Method getBackIconMatrix = GlassModule.exact(bezierCalc, "getBackIconMatrix");
+
         Method onDraw = GlassModule.exact(navView, "onDraw", Canvas.class);
 
         GlassModule.addHook(hooks, onDraw, new XC_MethodHook() {
@@ -131,11 +133,11 @@ final class SideGestureAppearance {
                     if (calc == null) {
                         return;
                     }
-                    Matrix matrix = (Matrix) getBackIconMatrix.invoke(calc);
+
                     Path path = (Path) getPath.invoke(calc);
                     Paint iconPaint = (Paint) iconPaintField.get(view);
                     int position = positionField.getInt(view);
-                    drawChibi(view, canvas, nativeIcon, chibi, matrix, path, iconPaint, position);
+                    drawChibi(view, canvas, chibi, path, iconPaint, position);
                 } catch (ReflectiveOperationException | RuntimeException error) {
                     XposedBridge.log(error);
                 }
@@ -176,8 +178,8 @@ final class SideGestureAppearance {
         }
     }
 
-    private void drawChibi(View view, Canvas canvas, Bitmap nativeIcon, Artwork chibi,
-            Matrix iconMatrix, Path path, Paint iconPaint, int position) {
+    private void drawChibi(View view, Canvas canvas, Artwork chibi,
+            Path path, Paint iconPaint, int position) {
         if (path == null) {
             return;
         }
@@ -231,8 +233,13 @@ final class SideGestureAppearance {
         String prefix = phoneArt.getAsBoolean() ? "" : "no-phone/";
         String key = prefix + baseName;
         synchronized (artCache) {
-            if (artCache.containsKey(key)) {
-                return artCache.get(key);
+            Artwork cached = artCache.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            Long retryAfter = artRetryAfter.get(key);
+            if (retryAfter != null && SystemClock.uptimeMillis() < retryAfter) {
+                return null;
             }
         }
         Artwork loaded = loadArtwork(context, key);
@@ -240,7 +247,12 @@ final class SideGestureAppearance {
             loaded = loadArtwork(context, baseName);
         }
         synchronized (artCache) {
-            artCache.put(key, loaded);
+            if (loaded != null) {
+                artCache.put(key, loaded);
+                artRetryAfter.remove(key);
+            } else {
+                artRetryAfter.put(key, SystemClock.uptimeMillis() + CHIBI_RETRY_COOLDOWN_MS);
+            }
         }
         return loaded;
     }
