@@ -405,6 +405,16 @@ final class DarkOverlayAppearance {
                                 && (secondaryText(text) || appList && secondaryAppListText(text))
                                 ? SECONDARY : PRIMARY;
                         textColor.setInt(text, target);
+                    } else if (textColor != null && !disabled(text) && Color.alpha(color) >= 0x40) {
+                        LockWallpaper follow = activeWallpaper;
+                        if (follow != null && follow.cardMode() == SurfaceOptions.COLOR) {
+                            SurfacePalette palette = follow.surfacePalette(
+                                    ThemeBackgrounds.systemNight(text.getResources()));
+                            if (SurfacePalette.contrastRatio(color, palette.cardComposite()) < 3.5) {
+                                param.setObjectExtra("overlayText", color);
+                                textColor.setInt(text, palette.textAccent());
+                            }
+                        }
                     }
                     int hint = text.getCurrentHintTextColor();
                     if (hintColor != null && neutralText(hint, false)) {

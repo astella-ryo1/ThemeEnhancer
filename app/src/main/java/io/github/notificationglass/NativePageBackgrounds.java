@@ -739,7 +739,7 @@ final class NativePageBackgrounds {
                     return;
                 }
                 if (transparent.test(view.getContext()) && usesDialpadGlass(follow)) {
-                    if (follow != null && follow.pageWallpaperReady()
+                    if (follow != null && follow.supportsGlassSampling()
                             && view.getWidth() > 0 && view.getHeight() > 0) {
                         if (drawPanel.equals(param.method)) {
                             drawGlassDialpad((Canvas) param.args[0], view, follow);
@@ -833,12 +833,9 @@ final class NativePageBackgrounds {
 
                 boolean glass = SurfaceOptions.isGlass(follow.cardMode());
                 boolean night = ThemeBackgrounds.systemNight(view.getResources());
-                int color = follow.surfaceColor();
-                float strength = night ? (glass ? .42f : .30f) : (glass ? .52f : .38f);
+                SurfacePalette palette = follow.surfacePalette(night);
                 panelPaint.setStyle(Paint.Style.FILL);
-                panelPaint.setColor(Color.rgb(Math.round(Color.red(color) * strength),
-                        Math.round(Color.green(color) * strength), Math.round(Color.blue(color) * strength)));
-                panelPaint.setAlpha(glass ? 0xb8 : 255);
+                panelPaint.setColor(glass ? palette.dialpadGlassFill() : palette.dialpadFill());
                 canvas.drawPath(panelShape, panelPaint);
                 if (glass) {
                     panelPaint.setColor(0x0effffff);
@@ -850,7 +847,7 @@ final class NativePageBackgrounds {
                     canvas.clipRect(left, top, panelArea.right, panelArea.bottom - 2f * density);
                     panelPaint.setStyle(Paint.Style.STROKE);
                     panelPaint.setStrokeWidth(2f * (glass ? 1.2f : 1f) * density);
-                    panelPaint.setColor(glass ? 0x38ffffff : 0x22ffffff);
+                    panelPaint.setColor(glass ? 0x38ffffff : palette.dialpadStroke());
                     canvas.drawPath(panelShape, panelPaint);
                 } finally {
                     canvas.restoreToCount(save);

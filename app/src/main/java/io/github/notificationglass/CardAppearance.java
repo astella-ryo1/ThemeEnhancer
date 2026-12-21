@@ -7,6 +7,7 @@ import android.content.res.Resources;
 import android.util.TypedValue;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Outline;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -16,6 +17,7 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Region;
+import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
 import android.graphics.drawable.GradientDrawable;
@@ -714,21 +716,18 @@ final class CardAppearance {
                 }
             }
         } else {
-            MaterialParams mp = MaterialParams.current();
-            int base = mp.applySolidArgb(follow.surfaceColor(), 255);
-            if (view.isPressed()) {
-                base = Color.argb(Color.alpha(base), Color.red(base) * 9 / 10,
-                        Color.green(base) * 9 / 10, Color.blue(base) * 9 / 10);
-            }
+            boolean night = ThemeBackgrounds.systemNight(view.getResources());
+            SurfacePalette palette = follow.surfacePalette(night);
+            int base = view.isPressed() ? palette.cardPressed() : palette.cardFill();
             fill.setColor(base);
             canvas.drawRect(bounds, fill);
-            int borderAlpha = mp.scaleBorderAlpha(0x28);
-            if (borderAlpha > 0 && clipShape != null) {
+            int borderColor = palette.cardBorder();
+            if (Color.alpha(borderColor) > 0 && clipShape != null) {
                 Paint.Style priorStyle = fill.getStyle();
                 float priorStroke = fill.getStrokeWidth();
                 fill.setStyle(Paint.Style.STROKE);
                 fill.setStrokeWidth(view.getResources().getDisplayMetrics().density * 1.2f);
-                fill.setColor((borderAlpha << 24) | 0x00ffffff);
+                fill.setColor(borderColor);
                 canvas.drawPath(clipShape, fill);
                 fill.setStyle(priorStyle);
                 fill.setStrokeWidth(priorStroke);
@@ -1268,11 +1267,11 @@ final class CardAppearance {
             radius = Math.min(radius, Math.min(BOUNDS.width(), BOUNDS.height()) / 2f);
             Path shape = roundedPath(radius, radius);
             follow.observeView(view);
-            if (follow.cardMode() == SurfaceOptions.GLASS && follow.pageWallpaperReady()) {
+            if (follow.cardMode() == SurfaceOptions.GLASS && follow.supportsGlassSampling()) {
                 drawLiquidCard(view, canvas, follow, BOUNDS, shape, radius, true, true, view.isPressed());
                 return;
             }
-            if (follow.cardMode() == SurfaceOptions.FLAT_GLASS && follow.pageWallpaperReady()) {
+            if (follow.cardMode() == SurfaceOptions.FLAT_GLASS && follow.supportsGlassSampling()) {
                 boolean dim = follow.isWindowDimmed(view);
                 LiquidGlass.drawFlatGlassBackdrop(canvas, view, BOUNDS, shape,
                         follow.shadeGlassOpacity(255),
@@ -1280,7 +1279,7 @@ final class CardAppearance {
                 LiquidGlass.drawFlatGlassOverlay(canvas, view, BOUNDS, shape, 255, view.isPressed());
                 return;
             }
-            drawFlatFill(canvas, shape, (follow.cardMode() == SurfaceOptions.COLOR || !follow.pageWallpaperReady())
+            drawFlatFill(canvas, shape, (follow.cardMode() == SurfaceOptions.COLOR || !follow.hasCustomPageBackdrop())
                     ? cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL)
                     : view.isPressed() ? SETTINGS_CARD_PRESSED_FILL : SETTINGS_CARD_FILL,
                     SurfaceOptions.isGlass(follow.cardMode()));
@@ -1431,11 +1430,11 @@ final class CardAppearance {
 
         private static int cardFillColor(View view, LockWallpaper follow, int glassFill, int glassPressedFill) {
             if (follow.cardMode() == SurfaceOptions.COLOR) {
-                int base = MaterialParams.current().applySolidArgb(follow.surfaceColor(), 255);
-                return view.isPressed() ? Color.argb(Color.alpha(base), Color.red(base) * 9 / 10,
-                        Color.green(base) * 9 / 10, Color.blue(base) * 9 / 10) : base;
+                boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                SurfacePalette palette = follow.surfacePalette(night);
+                return view.isPressed() ? palette.cardPressed() : palette.cardFill();
             }
-            if (!follow.pageWallpaperReady()) {
+            if (!follow.hasCustomPageBackdrop()) {
                 float[] hsv = new float[3];
                 Color.colorToHSV(follow.surfaceColor(), hsv);
                 if (hsv[1] >= 0.05f) {
@@ -1665,17 +1664,55 @@ final class CardAppearance {
 
     private static final class CardFooter extends DrawableWrapper {
         private final LockWallpaper wallpaper;
+        private final boolean gradient;
+        private final Paint gradientPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private int lastColor;
+        private int lastTop = Integer.MIN_VALUE;
+        private int lastBottom = Integer.MIN_VALUE;
 
         CardFooter(Drawable original, LockWallpaper wallpaper, boolean gradient) {
             super(original);
             this.wallpaper = wallpaper;
+            this.gradient = gradient;
         }
 
         @Override
         public void draw(Canvas canvas) {
-            if (!SurfaceOptions.isGlass(wallpaper.cardMode())) {
-                super.draw(canvas);
+            int mode = wallpaper.cardMode();
+            if (SurfaceOptions.isGlass(mode)) {
+                return;
             }
+            if (mode == SurfaceOptions.COLOR) {
+                Rect bounds = getBounds();
+                if (bounds.isEmpty()) {
+                    return;
+                }
+                boolean night = getCallback() instanceof View view
+                        && ThemeBackgrounds.systemNight(view.getResources());
+                int surfaceColor = wallpaper.surfacePalette(night).cardComposite();
+                if (gradient) {
+                    if (surfaceColor != lastColor || bounds.top != lastTop || bounds.bottom != lastBottom) {
+                        lastColor = surfaceColor;
+                        lastTop = bounds.top;
+                        lastBottom = bounds.bottom;
+                        gradientPaint.setShader(new LinearGradient(0f, bounds.top, 0f, bounds.bottom,
+                                surfaceColor & 0x00ffffff, surfaceColor, Shader.TileMode.CLAMP));
+                    }
+                    canvas.drawRect(bounds, gradientPaint);
+                } else {
+                    Drawable wrapped = getDrawable();
+                    if (wrapped != null) {
+                        wrapped.setColorFilter(new PorterDuffColorFilter(surfaceColor, PorterDuff.Mode.SRC_IN));
+                        try {
+                            super.draw(canvas);
+                        } finally {
+                            wrapped.clearColorFilter();
+                        }
+                    }
+                }
+                return;
+            }
+            super.draw(canvas);
         }
 
         @Override

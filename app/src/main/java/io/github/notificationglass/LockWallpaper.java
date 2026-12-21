@@ -910,12 +910,24 @@ final class LockWallpaper {
         canvas.drawRect(bounds, paint);
     }
 
-    synchronized boolean pageWallpaperReady() {
+    synchronized boolean hasCustomPageBackdrop() {
         return enabled && (backgroundMode == SurfaceOptions.COLOR || prepareBitmap(selected));
     }
 
+    synchronized boolean hasBitmapWallpaper() {
+        return enabled && backgroundMode != SurfaceOptions.COLOR && prepareBitmap(selected);
+    }
+
+    synchronized boolean supportsGlassSampling() {
+        return hasBitmapWallpaper();
+    }
+
+    synchronized boolean pageWallpaperReady() {
+        return hasCustomPageBackdrop();
+    }
+
     synchronized String webViewBlurredWallpaperDataUri(View webView, boolean dim, int blurPct) {
-        if (!pageWallpaperReady() || webView == null) {
+        if (!hasBitmapWallpaper() || webView == null) {
             return "";
         }
         View root = webView.getRootView();
@@ -1181,6 +1193,11 @@ final class LockWallpaper {
         canvas.restoreToCount(save);
     }
 
+    SurfacePalette surfacePalette(boolean nightDim) {
+        return SurfacePalette.resolve(surfaceColor(), nightDim, publish || protectWhiteText,
+                MaterialParams.current());
+    }
+
     private int pageColor(boolean dim) {
         int color = surfaceColor();
         boolean dark = publish || protectWhiteText || dim;
@@ -1192,60 +1209,7 @@ final class LockWallpaper {
     }
 
     static int resolvePageColor(int baseColor, boolean dark, boolean nightDim) {
-        int r = Color.red(baseColor);
-        int g = Color.green(baseColor);
-        int b = Color.blue(baseColor);
-        int max = Math.max(r, Math.max(g, b));
-        int min = Math.min(r, Math.min(g, b));
-        int range = max - min;
-        if (range < 8) {
-            int lum = Math.round(0.299f * r + 0.587f * g + 0.114f * b);
-            int out;
-            if (!dark) {
-                out = Math.min(242, Math.max(216, 160 + Math.round(lum * 0.28f)));
-            } else if (!nightDim) {
-                out = Math.min(118, Math.max(92, Math.round(lum * 0.56f)));
-            } else {
-                out = Math.round(lum * 0.44f);
-            }
-            return Color.rgb(out, out, out);
-        }
-        float[] hsv = new float[3];
-        Color.colorToHSV(baseColor, hsv);
-        float s = hsv[1];
-        float v = hsv[2];
-        if (dark && !nightDim) {
-            // Light mode with white-text protection (e.g. Settings): keep surface airy while ensuring >= 4.5:1 contrast.
-            if (s < 0.42f && v > 0.72f) {
-                hsv[1] = Math.min(0.42f, Math.max(0.28f, 0.25f + s * 0.55f));
-            } else {
-                hsv[1] = Math.min(0.75f, s * 0.85f);
-            }
-            hsv[2] = Math.max(0.54f, Math.min(0.64f, v * 0.62f));
-        } else if (dark) {
-            // Recover saturation on pale pastel theme colors so dark mode preserves hue instead of turning grey.
-            if (s < 0.42f && v > 0.72f) {
-                hsv[1] = Math.min(0.48f, Math.max(0.32f, 0.28f + s * 0.60f));
-            } else {
-                hsv[1] = Math.min(0.85f, s * 0.90f);
-            }
-            hsv[2] = Math.max(0.28f, Math.min(0.45f, v * 0.44f));
-        } else {
-            // Keep a soft, clear light theme surface without washing pale pastels to near-white.
-            if (s < 0.35f && v > 0.80f) {
-                hsv[1] = Math.min(0.22f, Math.max(0.13f, s * 1.15f + 0.04f));
-                hsv[2] = Math.min(0.96f, Math.max(0.92f, v * 0.97f));
-            } else {
-                hsv[1] = Math.min(0.25f, s * 0.35f);
-                hsv[2] = Math.max(0.88f, Math.min(0.96f, 0.80f + v * 0.16f));
-            }
-        }
-        if (dark) {
-            while (hsv[2] > 0.20f && relativeLuminance(Color.HSVToColor(hsv)) > 0.183f) {
-                hsv[2] = Math.max(0.20f, hsv[2] - 0.015f);
-            }
-        }
-        return Color.HSVToColor(hsv);
+        return SurfacePalette.resolvePageColor(baseColor, dark, nightDim);
     }
 
     private static float relativeLuminance(int rgb) {

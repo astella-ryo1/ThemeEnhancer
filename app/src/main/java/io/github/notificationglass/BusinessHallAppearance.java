@@ -23,6 +23,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.WeakHashMap;
 import java.util.function.Supplier;
 
@@ -59,7 +60,7 @@ final class BusinessHallAppearance {
                         if (layout == null || !web.isShown()) return;
                         LockWallpaper follow = wallpaper.get();
                         if (follow == null || follow.cardMode() != SurfaceOptions.FLAT_GLASS
-                                || !follow.pageWallpaperReady() || pageHost(web) == null) return;
+                                || !follow.supportsGlassSampling() || pageHost(web) == null) return;
                         layout.draw((Canvas) param.args[0], web, follow);
                     }
 
@@ -86,17 +87,18 @@ final class BusinessHallAppearance {
                         long now = SystemClock.uptimeMillis();
                         if (page == null || before == null && cards == SurfaceOptions.DEFAULT
                                 && background == SurfaceOptions.DEFAULT) return;
-                        boolean useNativeBackground = host != null && follow.pageWallpaperReady();
-                        if (useNativeBackground && cards == SurfaceOptions.FLAT_GLASS) {
+                        boolean useNativeBackground = host != null && follow.hasCustomPageBackdrop();
+                        boolean supportsGlass = host != null && follow.supportsGlassSampling();
+                        if (supportsGlass && cards == SurfaceOptions.FLAT_GLASS) {
                             if (before != null && !page.equals(before.page())) panels.remove(web);
                             panels.computeIfAbsent(web, ignored -> new FlatPanels()).measure(web);
                         } else {
                             panels.remove(web);
                         }
                         boolean dim = follow.isWindowDimmed(web);
-                        String wpUri = useNativeBackground && cards == SurfaceOptions.GLASS && glassBlur > 0
+                        String wpUri = supportsGlass && cards == SurfaceOptions.GLASS && glassBlur > 0
                                 ? follow.webViewBlurredWallpaperDataUri(web, dim, glassBlur) : "";
-                        float[] geo = useNativeBackground
+                        float[] geo = supportsGlass
                                 ? LockWallpaper.webViewBackdropGeometry(web)
                                 : new float[]{0f, 0f, 0f, 0f};
                         int wpHash = wpUri.hashCode();
@@ -104,8 +106,12 @@ final class BusinessHallAppearance {
                         int wpOffYInt = Math.round(geo[1]);
                         int wpWInt = Math.round(geo[2]);
                         int wpHInt = Math.round(geo[3]);
+                        SurfacePalette palette = follow.surfacePalette(ThemeBackgrounds.systemNight(web.getResources()));
+                        String paletteJson = buildPaletteJson(palette);
+                        int paletteHash = paletteJson.hashCode();
                         if (before != null && page.equals(before.page()) && cards == before.cards()
                                 && background == before.background() && accent == before.accent()
+                                && paletteHash == before.paletteHash()
                                 && glassBlur == before.glassBlur() && glassSpecular == before.glassSpecular()
                                 && glassTint == before.glassTint() && glassGrain == before.glassGrain()
                                 && transparency == before.transparency()
@@ -148,7 +154,7 @@ final class BusinessHallAppearance {
                             Drawable wrapped = follow.wrap(original, false, () -> ThemeBackgrounds.systemNight(host.getResources()));
                             if (original != wrapped) host.setBackground(wrapped);
                         }
-                        State request = new State(page, cards, background, accent, glassBlur, glassSpecular,
+                        State request = new State(page, cards, background, accent, paletteHash, glassBlur, glassSpecular,
                                 glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt, now);
                         states.put(web, request);
                         int pageBackground = useNativeBackground ? background : SurfaceOptions.DEFAULT;
@@ -156,7 +162,8 @@ final class BusinessHallAppearance {
                                 + glassBlur + "," + glassSpecular + "," + glassTint + "," + glassGrain + ","
                                 + transparency + "," + org.json.JSONObject.quote(wpUri) + ","
                                 + wpOffXInt + "," + wpOffYInt + ","
-                                + wpWInt + "," + wpHInt + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER) + ")";
+                                + wpWInt + "," + wpHInt + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER)
+                                + "," + paletteJson + ")";
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                     || !page.equals(web.getUrl()) || pageHost(web) != host) return;
@@ -521,7 +528,29 @@ final class BusinessHallAppearance {
         return null;
     }
 
-    private record State(String page, int cards, int background, int accent,
+    private static String buildPaletteJson(SurfacePalette palette) {
+        return "{\"outer\":\"" + rgbTriplet(palette.cardComposite())
+                + "\",\"inner\":\"" + rgbTriplet(palette.subCardComposite())
+                + "\",\"pillActive\":\"" + rgbTriplet(palette.cardComposite())
+                + "\",\"border\":\"" + cssRgba(palette.cardBorder())
+                + "\",\"textPrimary\":\"" + cssRgba(palette.textPrimary())
+                + "\",\"textSecondary\":\"" + cssRgba(palette.textSecondary())
+                + "\",\"textAccent\":\"" + cssRgba(palette.textAccent())
+                + "\",\"iconPrimary\":\"" + cssRgba(palette.iconPrimary())
+                + "\"}";
+    }
+
+    private static String rgbTriplet(int color) {
+        return ((color >>> 16) & 0xff) + "," + ((color >>> 8) & 0xff) + "," + (color & 0xff);
+    }
+
+    private static String cssRgba(int color) {
+        int a = (color >>> 24) & 0xff;
+        return String.format(Locale.US, "rgba(%d,%d,%d,%.2f)",
+                (color >>> 16) & 0xff, (color >>> 8) & 0xff, color & 0xff, a / 255.0);
+    }
+
+    private record State(String page, int cards, int background, int accent, int paletteHash,
             int glassBlur, int glassSpecular, int glassTint, int glassGrain, int transparency,
             int wpHash, int wpOffX, int wpOffY, int wpW, int wpH, long at) {}
 

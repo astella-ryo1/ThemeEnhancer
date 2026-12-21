@@ -1,5 +1,5 @@
 (function (cards, background, accent, glassBlur, glassSpecular, glassTint, glassGrain, transparency,
-        wpUri, wpOffX, wpOffY, wpW, wpH, detail) {
+        wpUri, wpOffX, wpOffY, wpW, wpH, detail, palette) {
     const key = "__notificationGlassBusinessHall";
     const previous = window[key];
     const blurPct = typeof glassBlur === "number" ? glassBlur : 100;
@@ -9,7 +9,9 @@
     const transPct = typeof transparency === "number" ? transparency : 30;
     const hasWp = typeof wpUri === "string" && wpUri.length > 0 && wpW > 0 && wpH > 0;
     const wpSig = hasWp ? (wpUri.length + ":" + wpUri.slice(-24) + ":" + wpOffX + "," + wpOffY + "," + wpW + "x" + wpH) : "";
-    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig, detail]);
+    const pal = palette && typeof palette === "object" ? palette : null;
+    const palSig = pal ? JSON.stringify(pal) : "";
+    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig, detail, palSig]);
     if (previous && previous.signature === signature) {
         previous.refresh();
         return previous.report;
@@ -54,6 +56,8 @@
     const assigned = new Set();
     const simPills = new Set();
     const blueFixed = new Set();
+    const iconMasks = new Set();
+    const iconImgs = new Set();
     const changes = new Set();
     const detailNavs = new Set();
     const detailNavPseudos = new Set();
@@ -67,12 +71,15 @@
         document.documentElement.style.setProperty("--ng-ww", wpW + "px");
         document.documentElement.style.setProperty("--ng-wh", wpH + "px");
     }
-    const rgb = [(accent >>> 16) & 255, (accent >>> 8) & 255, accent & 255];
-    const rgbLum = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
-    const colorScale = rgbLum > 0.58 ? 0.68 : 1.0;
-    const outer = rgb.map(value => Math.round(value * colorScale)).join(",");
-    const inner = rgb.map(value => Math.round(value * colorScale * .79)).join(",");
-    const pillActive = rgb.map(value => Math.min(255, Math.round(value * 1.12 + 24))).join(",");
+    const fallbackRgb = [(accent >>> 16) & 255, (accent >>> 8) & 255, accent & 255].join(",");
+    const outer = (pal && pal.outer) || fallbackRgb;
+    const inner = (pal && pal.inner) || outer;
+    const pillActive = (pal && pal.pillActive) || outer;
+    const cardBorder = (pal && pal.border) || "rgba(255,255,255,.22)";
+    const textPrimary = (pal && pal.textPrimary) || "rgba(255,255,255,.96)";
+    const textSecondary = (pal && pal.textSecondary) || "rgba(255,255,255,.88)";
+    const textAccent = (pal && pal.textAccent) || `rgb(${pillActive})`;
+    const iconPrimary = (pal && pal.iconPrimary) || "rgba(255,255,255,.92)";
     const blurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(10 * blurPct / 100)));
     const specScale = Math.max(0, Math.min(2.0, specPct / 100));
     const tintScale = Math.max(0, Math.min(2.0, tintPct / 100));
@@ -188,18 +195,21 @@
             background-color:transparent !important;
             background-image:none !important;
         }
-        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix]) {
+        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix]):not([data-ng-icon-mask]):not([data-ng-icon-img]) {
             background-color:transparent !important;
             background-image:none !important;
-            color:rgba(255,255,255,.96) !important;
+            color:${textPrimary} !important;
         }
-        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix])::before,
-        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix])::after {
+        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix]):not([data-ng-icon-mask]):not([data-ng-icon-img])::before,
+        [data-ng-group][data-ng-card] *:not([data-ng-sim-pill]):not([data-ng-blue-fix]):not([data-ng-icon-mask]):not([data-ng-icon-img])::after {
             background-color:transparent !important;
             background-image:none !important;
+        }
+        [data-ng-card] .service_row_icon[data-ng-icon-mask] {
+            background-color:${iconPrimary} !important;
         }
         [data-ng-card="native-flat"] { background:transparent !important; box-shadow:none !important; }
-        [data-ng-card="color"] { background:rgb(${outer}) !important; }
+        [data-ng-card="color"] { background:rgb(${outer}) !important; box-shadow:inset 0 0 0 1px ${cardBorder} !important; }
         [data-ng-card="inner"] { background:rgb(${inner}) !important; }
         [data-ng-card="glass"] {
             background-color:transparent !important;
@@ -248,7 +258,7 @@
             pointer-events:none !important;
             z-index:0 !important;
         }
-        [data-ng-group-clip][data-ng-card="color"]::before { background:rgb(${outer}) !important; }
+        [data-ng-group-clip][data-ng-card="color"]::before { background:rgb(${outer}) !important; box-shadow:inset 0 0 0 1px ${cardBorder} !important; }
         [data-ng-group-clip][data-ng-card="glass"]::before {
             background-color:transparent !important;
             background-image:${glassBgImg} !important;
@@ -275,7 +285,7 @@
         [data-ng-sim-pill="active"] {
             background:rgba(${pillActive},.62) !important;
             background-image:none !important;
-            color:#ffffff !important;
+            color:${textPrimary} !important;
             border-color:rgba(255,255,255,.42) !important;
             -webkit-backdrop-filter:blur(16px) !important;
             backdrop-filter:blur(16px) !important;
@@ -284,13 +294,13 @@
         [data-ng-sim-pill="active"] * {
             background:transparent !important;
             background-image:none !important;
-            color:#ffffff !important;
+            color:${textPrimary} !important;
             border-color:transparent !important;
         }
         [data-ng-sim-pill="inactive"] {
             background:rgba(${inner},.38) !important;
             background-image:none !important;
-            color:rgba(255,255,255,.88) !important;
+            color:${textSecondary} !important;
             border-color:rgba(255,255,255,.22) !important;
             -webkit-backdrop-filter:blur(14px) !important;
             backdrop-filter:blur(14px) !important;
@@ -299,16 +309,18 @@
         [data-ng-sim-pill="inactive"] * {
             background:transparent !important;
             background-image:none !important;
-            color:rgba(255,255,255,.88) !important;
+            color:${textSecondary} !important;
             border-color:transparent !important;
         }
         [data-ng-blue-fix="fill"] {
-            background-color:rgba(${outer},.58) !important;
-            background-image:none !important;
-            border-color:rgba(255,255,255,.28) !important;
+            background-color:rgb(${outer}) !important;
+            background-image:linear-gradient(180deg,rgba(255,255,255,.20),rgba(255,255,255,.12)) !important;
+            color:${textPrimary} !important;
+            border-color:rgba(255,255,255,.32) !important;
+            box-shadow:inset 0 0 0 1px rgba(255,255,255,.30) !important;
         }
         [data-ng-blue-fix="text"] {
-            color:rgb(${pillActive}) !important;
+            color:${textAccent} !important;
         }
     `;
     document.head.append(style);
@@ -402,6 +414,51 @@
         return (0.2126 * rgba[0] + 0.7152 * rgba[1] + 0.0722 * rgba[2]) * rgba[3];
     }
 
+    function isMaskIcon(el, css) {
+        const mask = css.webkitMaskImage || css.maskImage || "";
+        if (mask && mask !== "none") return true;
+        const cls = String(el.className || "");
+        return cls.includes("service_row_icon")
+            || Boolean(el.parentElement && String(el.parentElement.className || "").includes("has-icon"));
+    }
+
+    function isImageIcon(el, css) {
+        const tag = el.tagName;
+        if (tag === "IMG" || tag === "SVG" || tag === "CANVAS") return true;
+        const bgImg = css.backgroundImage || "";
+        if (!bgImg.includes("url(")) return false;
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0 && r.width <= 96 && r.height <= 96;
+    }
+
+    function protectIcons(panels) {
+        const nextMasks = new Set();
+        const nextImgs = new Set();
+        for (const panel of panels) {
+            for (const el of panel.querySelectorAll("div,span,i,img,svg,canvas")) {
+                if (panels.has(el)) continue;
+                const css = getComputedStyle(el);
+                if (isMaskIcon(el, css)) {
+                    el.setAttribute("data-ng-icon-mask", "");
+                    nextMasks.add(el);
+                } else if (isImageIcon(el, css)) {
+                    el.setAttribute("data-ng-icon-img", "");
+                    nextImgs.add(el);
+                }
+            }
+        }
+        for (const el of iconMasks) {
+            if (!nextMasks.has(el)) el.removeAttribute("data-ng-icon-mask");
+        }
+        iconMasks.clear();
+        nextMasks.forEach(el => iconMasks.add(el));
+        for (const el of iconImgs) {
+            if (!nextImgs.has(el)) el.removeAttribute("data-ng-icon-img");
+        }
+        iconImgs.clear();
+        nextImgs.forEach(el => iconImgs.add(el));
+    }
+
     function styleSimPillsAndBlueTags(panels) {
         const nextPills = new Set();
         const nextBlue = new Set();
@@ -448,10 +505,16 @@
         // Neutralize any remaining blue-tinted pill/tag/tab/chip background or blue highlight text.
         for (const el of document.querySelectorAll("div,span,button,a,li,label")) {
             if (nextPills.has(el) || panels.has(el)
+                    || el.hasAttribute("data-ng-icon-mask") || el.hasAttribute("data-ng-icon-img")
                     || el.hasAttribute("data-ng-detail-nav") || el.closest("[data-ng-detail-nav]")) continue;
             const rect = el.getBoundingClientRect();
             if (rect.width < 18 || rect.height < 14 || rect.width > innerWidth * 0.65 || rect.height > 88) continue;
             const css = getComputedStyle(el);
+            if (isMaskIcon(el, css) || isImageIcon(el, css)) continue;
+            if (blueFixed.has(el) && el.getAttribute("data-ng-blue-fix") === "fill") {
+                nextBlue.add(el);
+                continue;
+            }
             const bg = parseRgba(css.backgroundColor);
             if (isBlueRgba(bg)) {
                 el.setAttribute("data-ng-blue-fix", "fill");
@@ -639,6 +702,7 @@
         if (services) panels.add(services);
         collectExtraCards(panels, recharge);
         collectDetailNavs(panels);
+        protectIcons(panels);
         styleSimPillsAndBlueTags(panels);
         const detailPage = Boolean(detail && background);
         window[key].report = [panels.size, services !== null, detailPage];
@@ -786,6 +850,8 @@
             assigned.forEach(clearCard);
             simPills.forEach(el => el.removeAttribute("data-ng-sim-pill"));
             blueFixed.forEach(el => el.removeAttribute("data-ng-blue-fix"));
+            iconMasks.forEach(el => el.removeAttribute("data-ng-icon-mask"));
+            iconImgs.forEach(el => el.removeAttribute("data-ng-icon-img"));
             detailNavs.forEach(el => {
                 el.removeAttribute("data-ng-detail-nav");
                 el.style.removeProperty("background");

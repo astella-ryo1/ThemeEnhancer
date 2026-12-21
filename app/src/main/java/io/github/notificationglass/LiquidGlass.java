@@ -794,7 +794,7 @@ final class LiquidGlass {
         int backdropAlpha = Math.round(follow.shadeGlassOpacity(255) * 0.42f);
         if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
             follow.observeView(view);
-            if (backdropAlpha > 0 && follow.pageWallpaperReady()) {
+            if (backdropAlpha > 0 && follow.supportsGlassSampling()) {
                 boolean dim = follow.isWindowDimmed(view);
                 drawFlatGlassBackdrop(canvas, view, bounds, shape, backdropAlpha,
                         (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
