@@ -141,6 +141,17 @@ public final class IconMatteTest {
         int[] halfGrad = {0xff00ff00, 0xff00ff00};
         IconMatte.applyThemeGradient(halfGrad, 2, 1, stops, false, 50, 0);
         check(halfGrad[0] != 0xff00ff00 && halfGrad[0] != stops[0], "50% gradient blends original and palette");
+        for (int[] palette : new int[][] {IconMatte.themePalette(), IconMatte.accentPalette(0x62a8ec), IconMatte.glassPalette()}) {
+            for (int angle : new int[] {0, 120, 240, 360}) {
+                check(IconMatte.shiftSubjectHue(0x7ffafbfe, angle, 1f) == 0x7ffafbfe, "white body");
+                check(IconMatte.shiftSubjectHue(0xff578abc, angle, 0f) == 0xff578abc, "protected base");
+                int[] sample = {0x80223344, 0xff223344, 0xffaa0022, 0};
+                IconMatte.applyThemeGradient(sample, 2, 2, palette, palette[0] == 0xffe0e5ff, 150, angle);
+                check((sample[0] >>> 24) == 128 && sample[3] == 0, "gradient alpha");
+                check((sample[0] == (palette[0] & 0xffffff | 0x80000000)) == (angle % 360 == 0), "top hue");
+            }
+        }
+        System.out.println("subject hue: 3 palettes x 4 angles passed");
         int[] shifted = IconMatte.shiftPaletteHue(stops, 120);
         check(shifted[3] != stops[3] && (shifted[3] >>> 24) == 255, "hue shift rotates palette stop and keeps alpha");
         int[] noShift = IconMatte.shiftPaletteHue(stops, 360);

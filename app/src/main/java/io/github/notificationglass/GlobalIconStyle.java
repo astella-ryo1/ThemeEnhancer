@@ -1648,8 +1648,8 @@ final class GlobalIconStyle {
                 ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
-        String globalSig = "|ge12:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
-        String tintSig = "|cs13:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
+        String globalSig = "|ge13:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
+        String tintSig = "|cs14:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
         return "v15|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
                 + "|" + gOrnament + "|" + gContrast + "|" + gSaturation + globalSig
                 + (removeBg ? "|rb6:" + ThemePreferences.iconRules(ctx).hashCode() + tintSig : "")
@@ -2578,12 +2578,10 @@ final class GlobalIconStyle {
                     ensureBaseBackdropLoaded(profile);
                 }
 
-                int effectiveAccent = (isAppIcon && accent >= 0 && gradientHue != 0)
-                        ? shiftRgbHue(accent, gradientHue)
-                        : accent;
+                int[] original = isAppIcon && gradientHue % 360 != 0 && gradientStrength > 0 ? pixels.clone() : null;
                 if (style == ThemePreferences.ICON_STYLE_DEFAULT) {
                     if (isAppIcon && (gradientHue != 0 || gradientStrength != 100)) {
-                        applyDefaultAdaptedIconColor(pixels, w, h, gradientStrength, gradientHue);
+                        applyDefaultAdaptedIconColor(pixels, w, h, gradientStrength);
                     }
                 } else if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
                     if (profile.supportsCustomOrnaments() && (ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE || gOrnament < 100)) {
@@ -2598,23 +2596,24 @@ final class GlobalIconStyle {
                             }
                         }
                     }
-                    if (effectiveAccent >= 0 || gContrast != 100) {
+                    if (accent >= 0 || gContrast != 100) {
                         int[] beforeTint = (isAppIcon && gradientStrength != 100) ? pixels.clone() : null;
-                        applyTileTint(pixels, w, h, effectiveAccent, isAppIcon, mp, profile.supportsCustomOrnaments());
+                        applyTileTint(pixels, w, h, accent, isAppIcon, mp, profile.supportsCustomOrnaments());
                         if (beforeTint != null) {
                             blendStrengthPixels(beforeTint, pixels, gradientStrength);
                         }
                     }
                 } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
                     applyLiquidGlass(pixels, w, h, isAppIcon);
-                    if (isAppIcon && effectiveAccent >= 0 && profile.supportsCustomOrnaments()) {
+                    if (isAppIcon && accent >= 0 && profile.supportsCustomOrnaments()) {
                         int[] beforeTint = gradientStrength != 100 ? pixels.clone() : null;
-                        applyIconInnerPinkGradientTint(pixels, w, h, effectiveAccent);
+                        applyIconInnerPinkGradientTint(pixels, w, h, accent);
                         if (beforeTint != null) {
                             blendStrengthPixels(beforeTint, pixels, gradientStrength);
                         }
                     }
                 }
+                if (original != null) shiftIconSubject(pixels, original, w, h, gradientHue);
                 if (isAppIcon && glossStrength > 0) {
                     if (style == ThemePreferences.ICON_STYLE_DEFAULT) {
                         applySubjectOnlyGloss(pixels, w, h, glossStrength);
@@ -3591,15 +3590,15 @@ final class GlobalIconStyle {
         int[] pixels = new int[w * h];
         src.getPixels(pixels, 0, w, 0, 0, w, h);
         int accent = ctx != null ? resolveTileAccent(ctx) : -1;
-        int effectiveAccent = (accent >= 0 && effGradHue != 0) ? shiftRgbHue(accent, effGradHue) : accent;
+        int[] original = effGradHue % 360 != 0 && effGradStrength > 0 ? pixels.clone() : null;
         int ornament = (style == ThemePreferences.ICON_STYLE_GRADIENT && ctx != null)
                 ? LockWallpaper.resolveControlCenterOrnament(ctx)
                 : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
         if (style == ThemePreferences.ICON_STYLE_DEFAULT) {
             if (effGradHue != 0 || effGradStrength != 100) {
-                applyDefaultAdaptedIconColor(pixels, w, h, effGradStrength, effGradHue);
+                applyDefaultAdaptedIconColor(pixels, w, h, effGradStrength);
             }
-        } else if (style == ThemePreferences.ICON_STYLE_GRADIENT && effectiveAccent >= 0) {
+        } else if (style == ThemePreferences.ICON_STYLE_GRADIENT && accent >= 0) {
             if (profile.supportsCustomOrnaments() && ornament != ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE && assets != null && assets.rawBackdrop != null
                     && !assets.rawBackdrop.isRecycled()) {
                 int bw = assets.rawBackdrop.getWidth();
@@ -3613,24 +3612,25 @@ final class GlobalIconStyle {
                 }
             }
             int[] beforeTint = effGradStrength != 100 ? pixels.clone() : null;
-            applyTileTint(pixels, w, h, effectiveAccent, true, MaterialParams.current(), profile.supportsCustomOrnaments());
+            applyTileTint(pixels, w, h, accent, true, MaterialParams.current(), profile.supportsCustomOrnaments());
             if (beforeTint != null) {
                 blendStrengthPixels(beforeTint, pixels, effGradStrength);
             }
         } else if (style == ThemePreferences.ICON_STYLE_GRADIENT) {
             if (effGradHue != 0 || effGradStrength != 100) {
-                applyDefaultAdaptedIconColor(pixels, w, h, effGradStrength, effGradHue);
+                applyDefaultAdaptedIconColor(pixels, w, h, effGradStrength);
             }
         } else if (style == ThemePreferences.ICON_STYLE_GLASS) {
             applyLiquidGlass(pixels, w, h, true);
-            if (effectiveAccent >= 0 && profile.supportsCustomOrnaments()) {
+            if (accent >= 0 && profile.supportsCustomOrnaments()) {
                 int[] beforeTint = effGradStrength != 100 ? pixels.clone() : null;
-                applyIconInnerPinkGradientTint(pixels, w, h, effectiveAccent);
+                applyIconInnerPinkGradientTint(pixels, w, h, accent);
                 if (beforeTint != null) {
                     blendStrengthPixels(beforeTint, pixels, effGradStrength);
                 }
             }
         }
+        if (original != null) shiftIconSubject(pixels, original, w, h, effGradHue);
         if (effGloss > 0) {
             if (style == ThemePreferences.ICON_STYLE_DEFAULT) {
                 applySubjectOnlyGloss(pixels, w, h, effGloss);
@@ -3701,9 +3701,8 @@ final class GlobalIconStyle {
     }
 
     private static void applyDefaultAdaptedIconColor(
-            int[] pixels, int w, int h, int gradientStrength, int gradientHue) {
-        int hueShift = ((gradientHue % 360) + 360) % 360;
-        if (hueShift == 0 && gradientStrength == 100) {
+            int[] pixels, int w, int h, int gradientStrength) {
+        if (gradientStrength == 100) {
             return;
         }
         int[] base = baseBackdropPixels;
@@ -3736,7 +3735,7 @@ final class GlobalIconStyle {
             float effectiveK = (k > 1f && origL > 0.88f)
                     ? 1f + (k - 1f) * clamp01((0.98f - origL) / 0.10f)
                     : k;
-            float newH = (hsl[0] + hueShift) % 360f;
+            float newH = hsl[0];
             float newS = Math.max(0f, Math.min(1f, origS * effectiveK));
             int recolored = hslToArgb(a, newH, newS, origL);
             if (iw >= 0.995f) {
@@ -3753,14 +3752,17 @@ final class GlobalIconStyle {
         }
     }
 
-    private static int shiftRgbHue(int rgb, int hueShiftDeg) {
-        if (hueShiftDeg == 0) {
-            return rgb;
+    private static void shiftIconSubject(int[] pixels, int[] original, int w, int h, int hue) {
+        int[] base = baseBackdropPixels;
+        int bw = baseBackdropWidth, bh = baseBackdropHeight;
+        if (base == null || bw <= 0 || bh <= 0 || base.length != bw * bh) return;
+        for (int i = 0; i < pixels.length; i++) {
+            int source = original[i];
+            if ((source >>> 24) < 16) continue;
+            int r = source >> 16 & 255, g = source >> 8 & 255, b = source & 255;
+            float weight = computeAdaptedInnerWeight(i % w, i / w, w, h, r, g, b, base, bw, bh);
+            if (weight > 0f) pixels[i] = IconMatte.shiftSubjectHue(pixels[i], hue, weight);
         }
-        float[] hsv = new float[3];
-        Color.RGBToHSV(Color.red(rgb), Color.green(rgb), Color.blue(rgb), hsv);
-        hsv[0] = (hsv[0] + (hueShiftDeg % 360) + 360f) % 360f;
-        return Color.HSVToColor(hsv) & 0x00ffffff;
     }
 
     private static void blendStrengthPixels(int[] basePx, int[] tintedPx, int strengthPct) {

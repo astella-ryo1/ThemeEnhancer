@@ -427,41 +427,43 @@ final class IconMatte {
         if (palette == null) return null;
         int deg = ((hueShiftDeg % 360) + 360) % 360;
         if (deg == 0) return palette;
-        float shift = deg / 360f;
-        int[] out = new int[palette.length];
+        int[] out = palette.clone();
         for (int i = 0; i < palette.length; i++) {
-            int p = palette[i];
-            int a = p & 0xff000000;
-            float r = ((p >>> 16) & 255) / 255f;
-            float g = ((p >>> 8) & 255) / 255f;
-            float b = (p & 255) / 255f;
-            float max = Math.max(r, Math.max(g, b));
-            float min = Math.min(r, Math.min(g, b));
-            float l = (max + min) * 0.5f;
-            float d = max - min;
-            if (d <= 1e-6f) {
-                out[i] = p;
-                continue;
-            }
-            float s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
-            float h;
-            if (max == r) {
-                h = ((g - b) / d + (g < b ? 6f : 0f)) / 6f;
-            } else if (max == g) {
-                h = ((b - r) / d + 2f) / 6f;
-            } else {
-                h = ((r - g) / d + 4f) / 6f;
-            }
-            float nh = h + shift;
-            if (nh >= 1f) nh -= 1f;
-            float q = l < 0.5f ? l * (1f + s) : l + s - l * s;
-            float p2 = 2f * l - q;
-            int outR = clampByte(Math.round(hueToRgb(p2, q, nh + 1f / 3f) * 255f));
-            int outG = clampByte(Math.round(hueToRgb(p2, q, nh) * 255f));
-            int outB = clampByte(Math.round(hueToRgb(p2, q, nh - 1f / 3f) * 255f));
-            out[i] = a | (outR << 16) | (outG << 8) | outB;
+            out[i] = shiftSubjectHue(palette[i], deg, 1f);
         }
         return out;
+    }
+
+    static int shiftSubjectHue(int p, int degrees, float weight) {
+        int deg = ((degrees % 360) + 360) % 360;
+        if (deg == 0 || weight <= 0f) return p;
+        float shift = deg / 360f;
+        float r = ((p >>> 16) & 255) / 255f;
+        float g = ((p >>> 8) & 255) / 255f;
+        float b = (p & 255) / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float l = (max + min) * 0.5f;
+        float d = max - min;
+        if (d <= 8f / 255f || min >= .95f) return p;
+        float s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+        float h;
+        if (max == r) {
+            h = ((g - b) / d + (g < b ? 6f : 0f)) / 6f;
+        } else if (max == g) {
+            h = ((b - r) / d + 2f) / 6f;
+        } else {
+            h = ((r - g) / d + 4f) / 6f;
+        }
+        float nh = h + shift;
+        if (nh >= 1f) nh -= 1f;
+        float q = l < 0.5f ? l * (1f + s) : l + s - l * s;
+        float p2 = 2f * l - q;
+        int outR = clampByte(Math.round(hueToRgb(p2, q, nh + 1f / 3f) * 255f));
+        int outG = clampByte(Math.round(hueToRgb(p2, q, nh) * 255f));
+        int outB = clampByte(Math.round(hueToRgb(p2, q, nh - 1f / 3f) * 255f));
+        int rotated = (outR << 16) | (outG << 8) | outB;
+        return (p & 0xff000000) | (weight >= 1f ? rotated : blend(p, rotated, weight));
     }
 
     static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass) {
@@ -476,8 +478,6 @@ final class IconMatte {
         long total = (long) w * h;
         int len = total > px.length ? px.length : (int) total;
         if (len <= 0) return;
-        int[] activePalette = hueShiftDeg != 0 ? shiftPaletteHue(palette, hueShiftDeg) : palette;
-        if (activePalette == null || activePalette.length < 5) return;
         int top = h, bottom = -1, left = w, right = -1, count = 0;
         // Find the dominant foreground colour independently of its brightness.
         // A dark glyph and a white glyph should both get a white body.
@@ -519,25 +519,26 @@ final class IconMatte {
             int rowEnd = i + Math.min(w, len - i);
             float pos = clamp01((y - top) * invHeight);
             float wash = clamp01(1f - pos / (glass ? .50f : .55f));
-            int base = blend(activePalette[1], activePalette[0], wash);
+            int base = blend(palette[1], palette[0], wash);
             for (; i < rowEnd; i++) {
                 int p = px[i];
                 if ((p >>> 24) == 0) continue;
                 float x = clamp01((i % w - left) * invWidth);
                 float tone = clamp01((structureDistance(p, dominant) - start) / range);
                 tone *= 1.55f - .55f * tone;
-                int detail = blend(activePalette[2], activePalette[3],
+                int detail = blend(palette[2], palette[3],
                         (.28f + .22f * pos + .15f * boost) * tone);
                 if (tone > .5f && (p >> 16 & 255) - (p & 255) > 55) {
-                    detail = blend(detail, activePalette[4], .52f);
+                    detail = blend(detail, palette[4], .52f);
                 }
                 int color = blend(base, detail, tone);
-                if (boost > 0f) color = blend(color, activePalette[0], boost * .20f * wash);
+                if (boost > 0f) color = blend(color, palette[0], boost * .20f * wash);
                 if (glass) {
                     float sheen = clamp01(1f - Math.abs(pos + .42f * x - .52f) * 4.6f);
-                    color = blend(color, activePalette[2], clamp01(pos + .25f * x - .82f) * .30f);
+                    color = blend(color, palette[2], clamp01(pos + .25f * x - .82f) * .30f);
                     color = blend(color, 0xffffff, sheen * (.42f - .32f * tone));
                 }
+                if (hueShiftDeg != 0) color = shiftSubjectHue(color, hueShiftDeg, 1f);
                 if (mixRatio < 0.999f) {
                     color = blend(p & 0x00ffffff, color, mixRatio);
                 }
