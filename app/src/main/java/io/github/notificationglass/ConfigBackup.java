@@ -250,7 +250,7 @@ final class ConfigBackup {
                 ThemePreferences.VOLUME_STYLE_DEFAULT,
                 ThemePreferences.POWER_SLIDER_DEFAULT,
                 ThemePreferences.QS_CORNER_DEFAULT,
-                false,
+                true,  // qsTheme
                 false,
                 false,
                 false,
@@ -289,8 +289,8 @@ final class ConfigBackup {
                 true,  // globalAdaptation
                 false, // disableFlagSecure
                 false, // disableScreenRecordProtect
-                false, // fingerprintTheme
-                false,
+                true,  // fingerprintTheme
+                true,  // fingerprintThemeStyle
                 false,
                 false,
                 false,
@@ -392,8 +392,8 @@ final class ConfigBackup {
                 false,
                 false,
                 false,
-                false,
-                false,
+                true,
+                true,
                 false,
                 false,
                 false,

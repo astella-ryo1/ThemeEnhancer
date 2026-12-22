@@ -86,6 +86,8 @@ final class FingerprintTheme {
     private Field switchHelperField;
     private Field isCustomFpIconField;
     private Field isFpGlobalThemeEnableField;
+    private Method updateGlobalThemeFeatureMethod;
+    private volatile Boolean originalFpGlobalThemeEnable;
     private Method reloadAnimMethod;
     private Method reloadForUiMode;
 
@@ -145,9 +147,33 @@ final class FingerprintTheme {
             return;
         }
         if (!isSystemUiModActive(null)) {
+            Method recompute = updateGlobalThemeFeatureMethod;
+            if (recompute != null) {
+                try {
+                    recompute.invoke(utils);
+                    XposedBridge.log("NotificationGlass: fingerprint global theme flag restored (recomputed="
+                            + originalFpGlobalThemeEnable + ")");
+                    return;
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    XposedBridge.log("NotificationGlass: fingerprint global theme recompute failed, falling back");
+                    XposedBridge.log(error);
+                }
+            }
+            Boolean saved = originalFpGlobalThemeEnable;
+            if (saved != null) {
+                try {
+                    flag.setBoolean(utils, saved);
+                    XposedBridge.log("NotificationGlass: fingerprint global theme flag restored (saved="
+                            + saved + ")");
+                } catch (IllegalAccessException | RuntimeException ignored) {
+                }
+            }
             return;
         }
         try {
+            if (originalFpGlobalThemeEnable == null) {
+                originalFpGlobalThemeEnable = flag.getBoolean(utils);
+            }
             boolean wantTheme = isThemeStyleActive(null) && hasThemeFingerprintAssets();
             flag.setBoolean(utils, wantTheme);
         } catch (IllegalAccessException | RuntimeException ignored) {
@@ -333,6 +359,7 @@ final class FingerprintTheme {
             Class<?> keyguardUtils = GlassModule.load(loader, KEYGUARD_UTILS);
             isFpGlobalThemeEnableField = GlassModule.field(keyguardUtils, "isFpGlobalThemeEnable");
             Method updateGlobal = GlassModule.exact(keyguardUtils, "updateGlobalThemeFeature");
+            updateGlobalThemeFeatureMethod = updateGlobal;
             XposedBridge.hookMethod(updateGlobal, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
@@ -340,6 +367,10 @@ final class FingerprintTheme {
                         return;
                     }
                     keyguardUtilsRef = new WeakReference<>(param.thisObject);
+                    try {
+                        originalFpGlobalThemeEnable = isFpGlobalThemeEnableField.getBoolean(param.thisObject);
+                    } catch (IllegalAccessException | RuntimeException ignored) {
+                    }
                     if (!isSystemUiModActive(null)) {
                         return;
                     }

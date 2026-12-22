@@ -1430,7 +1430,7 @@ final class ThemePreferences {
     }
 
     static boolean readFingerprintTheme(Context context) {
-        return Boolean.TRUE.equals(read(context, FINGERPRINT_THEME));
+        return !Boolean.FALSE.equals(read(context, FINGERPRINT_THEME));
     }
 
     static Uri fingerprintThemeStyleUri() {
@@ -1439,7 +1439,10 @@ final class ThemePreferences {
 
     static boolean readFingerprintThemeStyle(Context context) {
         Boolean stored = read(context, FINGERPRINT_THEME_STYLE);
-        return stored != null ? stored : Boolean.TRUE.equals(read(context, FINGERPRINT_THEME));
+        if (stored != null) {
+            return stored;
+        }
+        return !Boolean.FALSE.equals(read(context, FINGERPRINT_THEME));
     }
 
     static Uri fingerprintAccentFollowUri() {

@@ -91,12 +91,22 @@ final class SystemLockStyleBridge {
     private Method getDeepSceneryPath, getMaterialPath, getLandMaterialPath;
     private volatile Delivery pending;
     private final LockWidgetBackdrop widgets;
+    private final BooleanSupplier moduleEnabled;
     private final ThreadLocal<Boolean> pushingWallpaperBitmap = ThreadLocal.withInitial(() -> Boolean.FALSE);
 
     private record Delivery(Object plugin, String key, CountDownLatch done, AtomicBoolean cancelled) {}
 
-    SystemLockStyleBridge(LockScreenGlass lockGlass) {
-        this.widgets = new LockWidgetBackdrop(lockGlass);
+    SystemLockStyleBridge(LockScreenGlass lockGlass, BooleanSupplier moduleEnabled) {
+        this.moduleEnabled = moduleEnabled;
+        this.widgets = new LockWidgetBackdrop(lockGlass, moduleEnabled);
+    }
+
+    private boolean isModuleEnabled() {
+        return moduleEnabled == null || moduleEnabled.getAsBoolean();
+    }
+
+    void refreshWidgets() {
+        widgets.refresh();
     }
 
     void attachWallpaper(Context app, LockWallpaper wallpaper, BooleanSupplier bgSyncEnabled) {
@@ -164,7 +174,7 @@ final class SystemLockStyleBridge {
                     Bitmap.class, Bundle.class);
             GlassModule.addHook(hooks, setWallpaperBitmap, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    if (Boolean.TRUE.equals(pushingWallpaperBitmap.get()) || param.args[0] == null) {
+                    if (!isModuleEnabled() || Boolean.TRUE.equals(pushingWallpaperBitmap.get()) || param.args[0] == null) {
                         return;
                     }
                     LockWallpaper wp = wallpaper;
@@ -208,7 +218,7 @@ final class SystemLockStyleBridge {
             Method getDisplayCache = GlassModule.exact(colorMgr, "getDisplayCache", int.class);
             GlassModule.addHook(hooks, getDisplayCache, new XC_MethodHook() {
                 @Override protected void beforeHookedMethod(MethodHookParam param) {
-                    if (!(param.args[0] instanceof Integer displayId) || displayId != 0) {
+                    if (!isModuleEnabled() || !(param.args[0] instanceof Integer displayId) || displayId != 0) {
                         return;
                     }
                     LockWallpaper wp = wallpaper;
@@ -456,6 +466,9 @@ final class SystemLockStyleBridge {
     }
 
     void syncClockWallpaperBitmap() {
+        if (!isModuleEnabled()) {
+            return;
+        }
         Object clock = controller.get();
         LockWallpaper wp = wallpaper;
         Method deliver = setWallpaperBitmap;

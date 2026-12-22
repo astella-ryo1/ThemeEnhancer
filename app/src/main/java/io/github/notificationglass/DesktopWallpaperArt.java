@@ -177,11 +177,11 @@ final class DesktopWallpaperArt {
                         synchronized (views) {
                             views.put(view, Boolean.TRUE);
                         }
-                        if (screenOff || !isDeviceInteractive(app)) {
-                            param.setResult(null);
+                        if (!moduleEnabled) {
                             return;
                         }
-                        if (!moduleEnabled) {
+                        if (screenOff || !isDeviceInteractive(app)) {
+                            param.setResult(null);
                             return;
                         }
                         if (!wallpaperEffectEnabled) {

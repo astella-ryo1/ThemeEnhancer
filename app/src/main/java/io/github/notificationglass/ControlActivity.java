@@ -120,6 +120,7 @@ public final class ControlActivity extends Activity {
     static final String SHORTCUT_ACTION = "shortcut_action";
     static final String IMPORT_SHORTCUT_START = "import_shortcut_start";
     static final String IMPORT_SHORTCUT_END = "import_shortcut_end";
+    static final String RESET_DEFAULTS = "reset_defaults";
     static final String SHORTCUT_START_VALUE = "shortcut_start_value";
     static final String SHORTCUT_END_VALUE = "shortcut_end_value";
     static final String SHORTCUT_PICTORIAL_AVAILABLE = "shortcut_pictorial_available";
@@ -2983,7 +2984,7 @@ public final class ControlActivity extends Activity {
     private void confirmResetDefaults() {
         new AlertDialog.Builder(this)
                 .setTitle("恢复默认设置")
-                .setMessage("将重置通知样式、控制中心、锁屏、壁纸、主题、背景参数、作用域与模块配色为默认值（保留当前模块总开关状态）。确定继续？")
+                .setMessage("将重置外观材质、通知、控制中心、锁屏、壁纸、图标、材质参数与模块配色为默认值，同时清空首页主题预设并收起底部「功能」菜单（保留当前模块总开关状态）。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("恢复默认", (dialog, which) -> {
                     if (waiting) {
@@ -2993,12 +2994,16 @@ public final class ControlActivity extends Activity {
                     boolean keepEnabled = ThemePreferences.readModule(this).enabled();
                     RuntimeLogStore.logApp(this, "Config", "Restoring default settings");
                     pendingResetDefaults = true;
-                    applyConfigBackup(ConfigBackup.defaults(keepEnabled), "已恢复默认设置");
+                    applyConfigBackup(ConfigBackup.defaults(keepEnabled), "已恢复默认设置", true);
                 })
                 .show();
     }
 
     private void applyConfigBackup(ConfigBackup.ConfigData data, String successToast) {
+        applyConfigBackup(data, successToast, false);
+    }
+
+    private void applyConfigBackup(ConfigBackup.ConfigData data, String successToast, boolean isResetDefaults) {
         if (waiting) {
             Toast.makeText(this, "正在应用上一次操作，请稍候", Toast.LENGTH_SHORT).show();
             return;
@@ -3013,18 +3018,35 @@ public final class ControlActivity extends Activity {
         }
         pendingConfigToast = finalToast;
         pendingConfigData = effective;
-        sendControl(ConfigBackup.applyToIntent(controlIntent(), effective), "正在应用配置…");
+        Intent intent = ConfigBackup.applyToIntent(controlIntent(), effective);
+        if (isResetDefaults) {
+            intent.putExtra(RESET_DEFAULTS, true);
+        }
+        sendControl(intent, "正在应用配置…");
     }
 
-    private void commitLocalConfigPrefs(ConfigBackup.ConfigData effective) {
+    private void commitLocalConfigPrefs(ConfigBackup.ConfigData effective, boolean isResetDefaults) {
         if (effective == null) {
             return;
         }
-        preferences.edit()
+        SharedPreferences.Editor prefsEditor = preferences.edit()
                 .putInt(PREF_UI_THEME_MODE, effective.uiThemeMode())
                 .putInt(PREF_UI_THEME_COLOR, effective.uiThemeColor())
                 .putInt(PREF_UI_BG_MODE, effective.uiBgMode())
-                .apply();
+                .putBoolean(QS_THEME, effective.qsTheme())
+                .putBoolean(ONGOING_SNOWFLAKES, effective.ongoingSnowflakes())
+                .putBoolean(NOTIFICATION_DARK_SOLID, effective.notificationDarkSolid())
+                .putBoolean(DARK_THEME, effective.darkTheme());
+        if (isResetDefaults) {
+            prefsEditor.remove(SEARCH_HISTORY)
+                    .putBoolean(PREF_CUSTOM_ICON_CHECKS_COLLAPSED, false);
+            customIconChecksCollapsed = false;
+            applyCustomIconChecksCollapsedState();
+        }
+        prefsEditor.apply();
+        if (isResetDefaults) {
+            refreshSearchHistory();
+        }
         applyThemeColors();
         if (!standaloneArtwork) {
             SharedPreferences art = LockArtworkProvider.preferences(this);
@@ -3039,6 +3061,12 @@ public final class ControlActivity extends Activity {
             nextFlags = effective.lockShowPhone()
                     ? (nextFlags | LockArtworkProvider.SHOW_PHONE)
                     : (nextFlags & ~LockArtworkProvider.SHOW_PHONE);
+            if (isResetDefaults) {
+                nextFlags &= ~(LockArtworkProvider.CUSTOM_PHONE | LockArtworkProvider.FLAT_PHONE_ART);
+                deleteArtworkFile(LockArtworkProvider.artwork(this, LockArtworkProvider.LOGO));
+                deleteArtworkFile(LockArtworkProvider.artwork(this, LockArtworkProvider.PHONE));
+                deleteArtworkFile(LockArtworkProvider.artwork(this, LockArtworkProvider.FREE_IMAGE));
+            }
             String currentLogo = LockArtworkProvider.activeLogo(art);
             String nextLogo = ConfigBackupPolicy.normalizeLockActiveLogo(
                     effective.lockActiveLogo(), LockArtworkProvider.BRANDS);
@@ -3054,6 +3082,43 @@ public final class ControlActivity extends Activity {
                 LockArtworkProvider.save(this, editor);
             }
         }
+    }
+
+    private static void deleteArtworkFile(File file) {
+        if (file == null) {
+            return;
+        }
+        try {
+            if (file.exists()) {
+                file.delete();
+            }
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private void showResetDefaultsResultDialog(boolean needsRestart) {
+        if (isFinishing() || isDestroyed()) {
+            return;
+        }
+        AlertDialog.Builder builder = new AlertDialog.Builder(this)
+                .setTitle("已恢复默认设置");
+        if (needsRestart) {
+            builder.setMessage("全部配置已还原为默认值，底部「功能」菜单已收起。检测到部分系统材质需重新加载，是否立即重启系统界面？")
+                    .setNegativeButton("暂不", null)
+                    .setPositiveButton("立即重启系统界面", (dialog, which) -> restartSystemUiScope());
+        } else {
+            builder.setMessage("全部配置已还原为默认值，首页主题预设已取消勾选并收起底部「功能」菜单。如需细调，可在首页切换至「自定义」展开；若仍有少数界面未即时刷新，可重启系统界面。")
+                    .setNegativeButton("重启系统界面", (dialog, which) -> restartSystemUiScope())
+                    .setPositiveButton("知道了", null);
+        }
+        builder.show();
+    }
+
+    private void restartSystemUiScope() {
+        Intent restart = new Intent(RESTART)
+                .setPackage(SYSTEM_UI)
+                .putExtra(RESTART_PACKAGES, new String[]{SYSTEM_UI});
+        sendControl(restart, "正在重启系统界面…", null);
     }
 
     private LinearLayout buildRuntimeLogsPage() {
@@ -7121,16 +7186,21 @@ public final class ControlActivity extends Activity {
                                 && (!intent.hasExtra(MATERIAL_PARAMS)
                                         || materialParams.encode().equals(intent.getStringExtra(MATERIAL_PARAMS)));
                         if (batchOk) {
-                            commitLocalConfigPrefs(batchData);
+                            commitLocalConfigPrefs(batchData, wasReset);
                             activeThemePreset = wasReset ? ThemePreset.NONE : detectCurrentThemePreset();
                             saveThemePresetMode(activeThemePreset);
                             syncThemePresetUi(false);
                         }
-                        String message = batchOk ? batchToast
-                                : (batchErrorText ? text : "配置应用失败，请检查模块是否已激活");
-                        Toast.makeText(ControlActivity.this, message,
-                                batchOk && !batchToast.contains("自动回退")
-                                        ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                        if (batchOk && wasReset) {
+                            boolean needsRestart = text != null && text.contains("重新加载");
+                            showResetDefaultsResultDialog(needsRestart);
+                        } else {
+                            String message = batchOk ? batchToast
+                                    : (batchErrorText ? text : "配置应用失败，请检查模块是否已激活");
+                            Toast.makeText(ControlActivity.this, message,
+                                    batchOk && !batchToast.contains("自动回退")
+                                            ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
+                        }
                     } else if (presetToast != null && presetTarget != null) {
                         boolean batchErrorText = text != null
                                 && (text.contains("未能保存") || text.contains("无法识别"));

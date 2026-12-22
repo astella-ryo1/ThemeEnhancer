@@ -57,6 +57,12 @@ final class FluidCloudGlass {
     private final WeakHashMap<View, State> views = new WeakHashMap<>();
     private final WeakHashMap<View, CardOutlineState> cardOutlines = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> capsules = new WeakHashMap<>();
+    private final WeakHashMap<View, SuppressedState> suppressedViews = new WeakHashMap<>();
+    private final WeakHashMap<View, Drawable> savedOverlayBackgrounds = new WeakHashMap<>();
+    private final WeakHashMap<View, RenderEffect> savedMediaBlurEffects = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> trackedCardViews = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> trackedInstantContainers = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> trackedCloneViews = new WeakHashMap<>();
     private final WeakHashMap<Class<?>, Field> viewRootManagerFields = new WeakHashMap<>();
     private final Rect bounds = new Rect();
     private final Outline probeOutline = new Outline();
@@ -65,6 +71,9 @@ final class FluidCloudGlass {
     private Field blurCornerField;
     private boolean blurCornerResolved;
     private Method setOplusBlurRadius;
+    private Method getOplusBlurRadius;
+    private Field oplusBlurRadiusField;
+    private boolean blurRadiusGetterResolved;
     private Method setBackdropRenderEffect;
     private Method getGradientOverlay;
 
@@ -98,29 +107,25 @@ final class FluidCloudGlass {
             GlassModule.addHook(hooks, draw, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (!enabled.getAsBoolean() || !(param.thisObject instanceof View view)) {
+                    if (!(param.thisObject instanceof View view)) {
                         return;
                     }
-                    if (view.getBackground() != null) {
-                        view.setBackground(null);
+                    if (!enabled.getAsBoolean()) {
+                        restoreSuppressedView(view);
+                        if (view.getParent() instanceof View parent
+                                && CLONE_ROUND_CLIP_VIEW.equals(parent.getClass().getName())) {
+                            restoreSuppressedView(parent);
+                        }
+                        return;
                     }
-                    if (view.getOutlineSpotShadowColor() != 0) {
-                        view.setOutlineSpotShadowColor(0);
-                    }
-                    if (view.getOutlineAmbientShadowColor() != 0) {
-                        view.setOutlineAmbientShadowColor(0);
-                    }
+                    trackedCloneViews.putIfAbsent(view, Boolean.TRUE);
+                    stripViewBackground(view);
+                    stripViewShadows(view);
                     if (view.getParent() instanceof View parent
                             && CLONE_ROUND_CLIP_VIEW.equals(parent.getClass().getName())) {
-                        if (parent.getBackground() != null) {
-                            parent.setBackground(null);
-                        }
-                        if (parent.getOutlineSpotShadowColor() != 0) {
-                            parent.setOutlineSpotShadowColor(0);
-                        }
-                        if (parent.getOutlineAmbientShadowColor() != 0) {
-                            parent.setOutlineAmbientShadowColor(0);
-                        }
+                        trackedCloneViews.putIfAbsent(parent, Boolean.TRUE);
+                        stripViewBackground(parent);
+                        stripViewShadows(parent);
                     }
                 }
             });
@@ -158,12 +163,14 @@ final class FluidCloudGlass {
                     syncOverlay(view, active);
                     if (active) {
                         cacheNativeCornerRadius(view, state);
-                        disableNativeBlur(view);
-                        if (view.getBackground() != null) {
-                            view.setBackground(null);
-                        }
+                        disableNativeBlur(view, state);
+                        stripCardBackground(view, state);
                         liveScreen.prepareForShow(view);
                         view.invalidate();
+                    } else {
+                        restoreCardBackground(view, state);
+                        restoreNativeBlur(view, state.savedBlurRadius);
+                        state.savedBlurRadius = -1;
                     }
                 }
             });
@@ -179,11 +186,17 @@ final class FluidCloudGlass {
                             State state = views.computeIfAbsent(view, ignored -> new State());
                             syncOverlay(view, true);
                             cacheNativeCornerRadius(view, state);
-                            disableNativeBlur(view);
-                            if (view.getBackground() != null) {
-                                view.setBackground(null);
-                            }
+                            disableNativeBlur(view, state);
+                            stripCardBackground(view, state);
                             view.invalidate();
+                        } else {
+                            State state = views.get(view);
+                            if (state != null) {
+                                restoreCardBackground(view, state);
+                                restoreNativeBlur(view, state.savedBlurRadius);
+                                state.savedBlurRadius = -1;
+                            }
+                            syncOverlay(view, false);
                         }
                     }
                 });
@@ -210,8 +223,13 @@ final class FluidCloudGlass {
                     state.followAlpha = Float.isFinite(raw) ? Math.max(0f, Math.min(1f, raw)) : 1f;
                     if (enabled.getAsBoolean()) {
                         syncOverlay(view, true);
-                        disableNativeBlur(view);
+                        disableNativeBlur(view, state);
                         view.invalidate();
+                    } else {
+                        restoreCardBackground(view, state);
+                        restoreNativeBlur(view, state.savedBlurRadius);
+                        state.savedBlurRadius = -1;
+                        syncOverlay(view, false);
                     }
                 }
             });
@@ -226,6 +244,9 @@ final class FluidCloudGlass {
                     if (!enabled.getAsBoolean()) {
                         liveBlur.removeBlur(view);
                         liveScreen.releaseTarget(view);
+                        restoreCardBackground(view, state);
+                        restoreNativeBlur(view, state.savedBlurRadius);
+                        state.savedBlurRadius = -1;
                         syncOverlay(view, false);
                         syncCardViewOutline(view, 0f, false);
                         return;
@@ -245,10 +266,8 @@ final class FluidCloudGlass {
                     }
                     syncOverlay(view, true);
                     cacheNativeCornerRadius(view, state);
-                    disableNativeBlur(view);
-                    if (view.getBackground() != null) {
-                        view.setBackground(null);
-                    }
+                    disableNativeBlur(view, state);
+                    stripCardBackground(view, state);
                     liveBlur.removeBlur(view);
                     int alpha = Math.max(0, Math.min(255, Math.round(255f * state.followAlpha)));
                     if (alpha <= 4) {
@@ -404,9 +423,12 @@ final class FluidCloudGlass {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.thisObject instanceof View view) {
+                            trackedCardViews.putIfAbsent(view, Boolean.TRUE);
                             boolean active = enabled.getAsBoolean();
                             if (active) {
                                 suppressBlackForeground(view);
+                            } else {
+                                restoreSuppressedView(view);
                             }
                             syncMediaMasks(view, active);
                         }
@@ -432,6 +454,10 @@ final class FluidCloudGlass {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (enabled.getAsBoolean()) {
+                            if (param.thisObject instanceof View view
+                                    && param.args[0] instanceof RenderEffect effect) {
+                                savedMediaBlurEffects.put(view, effect);
+                            }
                             param.args[0] = null;
                         }
                     }
@@ -448,12 +474,20 @@ final class FluidCloudGlass {
                 XposedBridge.hookMethod(dispatchDraw, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
-                            disableNativeBlur(view);
-                            if (view.getBackground() != null) {
-                                view.setBackground(null);
+                        if (!(param.thisObject instanceof View view)) {
+                            return;
+                        }
+                        if (enabled.getAsBoolean()) {
+                            trackedInstantContainers.putIfAbsent(view, Boolean.TRUE);
+                            SuppressedState suppressed = suppressedViews.computeIfAbsent(view, ignored -> new SuppressedState());
+                            int prevBlur = disableNativeBlur(view);
+                            if (prevBlur > 0 && suppressed.savedBlurRadius < 0) {
+                                suppressed.savedBlurRadius = prevBlur;
                             }
+                            stripViewBackground(view);
                             suppressInstantMasks(view, getInstantView, getOldInstantView);
+                        } else {
+                            restoreInstantMasks(view, getInstantView, getOldInstantView);
                         }
                     }
 
@@ -486,11 +520,13 @@ final class FluidCloudGlass {
         }
     }
 
-    private static void hideGradientOverlay(View view) {
+    private void hideGradientOverlay(View view) {
         if (view == null) {
             return;
         }
-        if (view.getBackground() != null) {
+        Drawable bg = view.getBackground();
+        if (bg != null) {
+            savedOverlayBackgrounds.putIfAbsent(view, bg);
             view.setBackground(null);
         }
         if (view.getAlpha() != 0f) {
@@ -501,7 +537,7 @@ final class FluidCloudGlass {
         }
     }
 
-    private static void suppressInstantMasks(View container, Method getInstant, Method getOldInstant) {
+    private void suppressInstantMasks(View container, Method getInstant, Method getOldInstant) {
         suppressBlackForeground(container);
         try {
             if (getInstant != null && getInstant.invoke(container) instanceof View child) {
@@ -509,6 +545,19 @@ final class FluidCloudGlass {
             }
             if (getOldInstant != null && getOldInstant.invoke(container) instanceof View oldChild) {
                 suppressBlackForeground(oldChild);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    private void restoreInstantMasks(View container, Method getInstant, Method getOldInstant) {
+        restoreSuppressedView(container);
+        try {
+            if (getInstant != null && getInstant.invoke(container) instanceof View child) {
+                restoreSuppressedView(child);
+            }
+            if (getOldInstant != null && getOldInstant.invoke(container) instanceof View oldChild) {
+                restoreSuppressedView(oldChild);
             }
         } catch (ReflectiveOperationException | RuntimeException ignored) {
         }
@@ -523,6 +572,10 @@ final class FluidCloudGlass {
             if (hide) {
                 hideGradientOverlay(view);
             } else {
+                Drawable savedBg = savedOverlayBackgrounds.remove(view);
+                if (savedBg != null && view.getBackground() == null) {
+                    view.setBackground(savedBg);
+                }
                 if (view.getAlpha() != 1f) {
                     view.setAlpha(1f);
                 }
@@ -541,10 +594,20 @@ final class FluidCloudGlass {
             if (view.getAlpha() != targetAlpha) {
                 view.setAlpha(targetAlpha);
             }
-            if (hide && setBackdropRenderEffect != null) {
-                try {
-                    setBackdropRenderEffect.invoke(view, (Object) null);
-                } catch (ReflectiveOperationException | RuntimeException ignored) {
+            if (setBackdropRenderEffect != null) {
+                if (hide) {
+                    try {
+                        setBackdropRenderEffect.invoke(view, (Object) null);
+                    } catch (ReflectiveOperationException | RuntimeException ignored) {
+                    }
+                } else {
+                    RenderEffect savedEffect = savedMediaBlurEffects.remove(view);
+                    if (savedEffect != null) {
+                        try {
+                            setBackdropRenderEffect.invoke(view, savedEffect);
+                        } catch (ReflectiveOperationException | RuntimeException ignored) {
+                        }
+                    }
                 }
             }
             return;
@@ -554,8 +617,9 @@ final class FluidCloudGlass {
             if (view.getVisibility() != targetVis) {
                 view.setVisibility(targetVis);
             }
-            if (hide && view.getAlpha() != 0f) {
-                view.setAlpha(0f);
+            float targetAlpha = hide ? 0f : 1f;
+            if (view.getAlpha() != targetAlpha) {
+                view.setAlpha(targetAlpha);
             }
             return;
         }
@@ -567,54 +631,201 @@ final class FluidCloudGlass {
         }
     }
 
-    private static void suppressBlackForeground(View view) {
+    private void stripCardBackground(View view, State state) {
+        Drawable bg = view.getBackground();
+        if (bg != null) {
+            if (!state.hasSavedBackground) {
+                state.savedBackground = bg;
+                state.hasSavedBackground = true;
+            }
+            view.setBackground(null);
+        }
+    }
+
+    private static void restoreCardBackground(View view, State state) {
+        if (state == null || !state.hasSavedBackground) {
+            return;
+        }
+        if (view.getBackground() == null) {
+            view.setBackground(state.savedBackground);
+        }
+        state.savedBackground = null;
+        state.hasSavedBackground = false;
+    }
+
+    private void stripViewBackground(View view) {
+        Drawable bg = view.getBackground();
+        if (bg != null) {
+            SuppressedState state = suppressedViews.computeIfAbsent(view, ignored -> new SuppressedState());
+            if (!state.hasSavedBackground) {
+                state.savedBackground = bg;
+                state.hasSavedBackground = true;
+            }
+            view.setBackground(null);
+        }
+    }
+
+    private void stripViewShadows(View view) {
+        int spot = view.getOutlineSpotShadowColor();
+        int ambient = view.getOutlineAmbientShadowColor();
+        if (spot != 0 || ambient != 0) {
+            SuppressedState state = suppressedViews.computeIfAbsent(view, ignored -> new SuppressedState());
+            if (!state.hasSavedShadows) {
+                state.savedSpotShadow = spot;
+                state.savedAmbientShadow = ambient;
+                state.hasSavedShadows = true;
+            }
+            if (spot != 0) {
+                view.setOutlineSpotShadowColor(0);
+            }
+            if (ambient != 0) {
+                view.setOutlineAmbientShadowColor(0);
+            }
+        }
+    }
+
+    private void suppressBlackForeground(View view) {
         if (view == null) {
             return;
         }
         Drawable fg = view.getForeground();
         if (fg != null && fg.getAlpha() != 0) {
+            SuppressedState state = suppressedViews.computeIfAbsent(view, ignored -> new SuppressedState());
+            if (!state.hasFgAlpha) {
+                state.savedFgAlpha = fg.getAlpha();
+                state.hasFgAlpha = true;
+            }
             fg.mutate().setAlpha(0);
         }
         Drawable bg = view.getBackground();
         if (bg instanceof ColorDrawable && bg.getAlpha() != 0) {
+            SuppressedState state = suppressedViews.computeIfAbsent(view, ignored -> new SuppressedState());
+            if (!state.hasBgAlpha) {
+                state.savedBgAlpha = bg.getAlpha();
+                state.hasBgAlpha = true;
+            }
             bg.setAlpha(0);
         }
-        if (view.getOutlineSpotShadowColor() != 0) {
-            view.setOutlineSpotShadowColor(0);
+        stripViewShadows(view);
+    }
+
+    private void restoreSuppressedView(View view) {
+        if (view == null) {
+            return;
         }
-        if (view.getOutlineAmbientShadowColor() != 0) {
-            view.setOutlineAmbientShadowColor(0);
+        SuppressedState state = suppressedViews.remove(view);
+        if (state == null) {
+            return;
+        }
+        if (state.hasFgAlpha) {
+            Drawable fg = view.getForeground();
+            if (fg != null) {
+                fg.mutate().setAlpha(state.savedFgAlpha);
+            }
+        }
+        if (state.hasSavedBackground) {
+            if (view.getBackground() == null) {
+                view.setBackground(state.savedBackground);
+            }
+        }
+        if (state.hasBgAlpha) {
+            Drawable bg = view.getBackground();
+            if (bg instanceof ColorDrawable) {
+                bg.setAlpha(state.savedBgAlpha);
+            }
+        }
+        if (state.hasSavedShadows) {
+            view.setOutlineSpotShadowColor(state.savedSpotShadow);
+            view.setOutlineAmbientShadowColor(state.savedAmbientShadow);
+        }
+        if (state.savedBlurRadius > 0) {
+            restoreNativeBlur(view, state.savedBlurRadius);
+        }
+        view.invalidate();
+    }
+
+    private void disableNativeBlur(View view, State state) {
+        int prev = disableNativeBlur(view);
+        if (state != null && prev > 0 && state.savedBlurRadius < 0) {
+            state.savedBlurRadius = prev;
         }
     }
 
-    private void disableNativeBlur(View view) {
+    private int disableNativeBlur(View view) {
+        int previous = -1;
         try {
-            Class<?> cls = view.getClass();
-            Field field;
-            if (viewRootManagerFields.containsKey(cls)) {
-                field = viewRootManagerFields.get(cls);
-            } else {
-                field = null;
-                for (Field candidate : cls.getDeclaredFields()) {
-                    if (OPLUS_VIEW_ROOT_MANAGER.equals(candidate.getType().getName())) {
-                        candidate.setAccessible(true);
-                        field = candidate;
-                        if (setOplusBlurRadius == null) {
-                            setOplusBlurRadius = optionalMethod(candidate.getType(), "setBlurRadius", int.class);
-                        }
-                        break;
-                    }
-                }
-                viewRootManagerFields.put(cls, field);
-            }
-            if (field != null && setOplusBlurRadius != null) {
-                Object manager = field.get(view);
-                if (manager != null) {
-                    setOplusBlurRadius.invoke(manager, 0);
-                }
+            Object manager = resolveViewRootManager(view);
+            if (manager != null && setOplusBlurRadius != null) {
+                previous = readBlurRadius(manager);
+                setOplusBlurRadius.invoke(manager, 0);
             }
         } catch (ReflectiveOperationException | RuntimeException ignored) {
         }
+        return previous;
+    }
+
+    private void restoreNativeBlur(View view, int savedRadius) {
+        if (savedRadius <= 0) {
+            return;
+        }
+        try {
+            Object manager = resolveViewRootManager(view);
+            if (manager != null && setOplusBlurRadius != null) {
+                setOplusBlurRadius.invoke(manager, savedRadius);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+    }
+
+    private Object resolveViewRootManager(View view) throws IllegalAccessException {
+        Class<?> cls = view.getClass();
+        Field field;
+        if (viewRootManagerFields.containsKey(cls)) {
+            field = viewRootManagerFields.get(cls);
+        } else {
+            field = null;
+            for (Field candidate : cls.getDeclaredFields()) {
+                if (OPLUS_VIEW_ROOT_MANAGER.equals(candidate.getType().getName())) {
+                    candidate.setAccessible(true);
+                    field = candidate;
+                    if (setOplusBlurRadius == null) {
+                        setOplusBlurRadius = optionalMethod(candidate.getType(), "setBlurRadius", int.class);
+                    }
+                    if (!blurRadiusGetterResolved) {
+                        blurRadiusGetterResolved = true;
+                        try {
+                            getOplusBlurRadius = optionalMethod(candidate.getType(), "getBlurRadius");
+                            if (getOplusBlurRadius == null) {
+                                for (Field f : candidate.getType().getDeclaredFields()) {
+                                    if (f.getType() == int.class && f.getName().toLowerCase(java.util.Locale.ROOT).contains("blurradius")) {
+                                        f.setAccessible(true);
+                                        oplusBlurRadiusField = f;
+                                        break;
+                                    }
+                                }
+                            }
+                        } catch (RuntimeException ignored) {
+                        }
+                    }
+                    break;
+                }
+            }
+            viewRootManagerFields.put(cls, field);
+        }
+        return field != null ? field.get(view) : null;
+    }
+
+    private int readBlurRadius(Object manager) {
+        try {
+            if (getOplusBlurRadius != null && getOplusBlurRadius.invoke(manager) instanceof Integer value) {
+                return value;
+            }
+            if (oplusBlurRadiusField != null) {
+                return oplusBlurRadiusField.getInt(manager);
+            }
+        } catch (ReflectiveOperationException | RuntimeException ignored) {
+        }
+        return -1;
     }
 
     void refresh() {
@@ -627,6 +838,12 @@ final class FluidCloudGlass {
             if (!active) {
                 liveBlur.removeBlur(view);
                 liveScreen.releaseTarget(view);
+                State state = views.get(view);
+                if (state != null) {
+                    restoreCardBackground(view, state);
+                    restoreNativeBlur(view, state.savedBlurRadius);
+                    state.savedBlurRadius = -1;
+                }
                 syncCardViewOutline(view, 0f, false);
             }
             syncOverlay(view, active);
@@ -642,6 +859,24 @@ final class FluidCloudGlass {
                 view.setWillNotDraw(false);
             }
             view.invalidate();
+        }
+        if (!active) {
+            for (View card : List.copyOf(trackedCardViews.keySet())) {
+                restoreSuppressedView(card);
+                syncMediaMasks(card, false);
+                card.invalidate();
+            }
+            for (View container : List.copyOf(trackedInstantContainers.keySet())) {
+                restoreSuppressedView(container);
+            }
+            for (View clone : List.copyOf(trackedCloneViews.keySet())) {
+                restoreSuppressedView(clone);
+            }
+            for (View suppressed : List.copyOf(suppressedViews.keySet())) {
+                restoreSuppressedView(suppressed);
+            }
+            savedOverlayBackgrounds.clear();
+            savedMediaBlurEffects.clear();
         }
     }
 
@@ -858,6 +1093,22 @@ final class FluidCloudGlass {
     private static final class State {
         float followAlpha = 1f;
         float nativeCornerRadius = 0f;
+        boolean hasSavedBackground;
+        Drawable savedBackground;
+        int savedBlurRadius = -1;
+    }
+
+    private static final class SuppressedState {
+        boolean hasFgAlpha;
+        int savedFgAlpha;
+        boolean hasBgAlpha;
+        int savedBgAlpha;
+        boolean hasSavedBackground;
+        Drawable savedBackground;
+        boolean hasSavedShadows;
+        int savedSpotShadow;
+        int savedAmbientShadow;
+        int savedBlurRadius = -1;
     }
 
     private static final class CardOutlineState {

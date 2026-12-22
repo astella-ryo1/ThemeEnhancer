@@ -2525,11 +2525,11 @@ final class LockPageBackgroundSync {
         }
         if (WallpaperEffectRenderer.isLockSnowPath(path)) {
             synchronized (this) { views.put(view, Boolean.TRUE); }
-            if (isWallpaperEffectSuppressedForSleep()) {
-                param.setResult(null);
+            if (!effectEnabled.getAsBoolean()) {
                 return;
             }
-            if (!effectEnabled.getAsBoolean()) {
+            if (isWallpaperEffectSuppressedForSleep()) {
+                param.setResult(null);
                 return;
             }
             int activeLock = lockVariant.getAsInt();

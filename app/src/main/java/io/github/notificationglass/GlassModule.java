@@ -17,6 +17,7 @@ import android.os.Bundle;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 
 import java.io.FilterInputStream;
 import java.io.IOException;
@@ -266,8 +267,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private volatile boolean sliderLiquidEffectEnabled;
         private volatile boolean tileBlurStyleEnabled;
         private int qsCornerRadiusDp;
-        private boolean fingerprintThemeEnabled;
-        private boolean fingerprintThemeStyleEnabled;
+        private boolean fingerprintThemeEnabled = true;
+        private boolean fingerprintThemeStyleEnabled = true;
         private boolean fingerprintAccentFollowEnabled;
         private volatile boolean bannerSync = true;
         private volatile int lockFollow = ThemePreferences.FOLLOW_ALL;
@@ -638,7 +639,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         String status = handleControl(intent);
                         if (isOrderedBroadcast()) {
                             if (intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_START)
-                                    || intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_END)) {
+                                    || intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_END)
+                                    || intent.getBooleanExtra(ControlActivity.RESET_DEFAULTS, false)) {
                                 respondToImportShortcuts(goAsync(), intent, receiverContext, status);
                                 return;
                             }
@@ -767,15 +769,18 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             new Thread(() -> {
                 Bundle extras = null;
                 try {
+                    boolean resetDefaults = intent.getBooleanExtra(ControlActivity.RESET_DEFAULTS, false);
                     String importStart = ConfigBackupPolicy.normalizeShortcutAction(
-                            intent.getStringExtra(ControlActivity.IMPORT_SHORTCUT_START),
+                            resetDefaults ? "flashlight"
+                                    : intent.getStringExtra(ControlActivity.IMPORT_SHORTCUT_START),
                             LockScreenShortcuts.ACTIONS);
                     String importEnd = ConfigBackupPolicy.normalizeShortcutAction(
-                            intent.getStringExtra(ControlActivity.IMPORT_SHORTCUT_END),
+                            resetDefaults ? "camera"
+                                    : intent.getStringExtra(ControlActivity.IMPORT_SHORTCUT_END),
                             LockScreenShortcuts.ACTIONS);
                     boolean wroteStart = false;
                     boolean wroteEnd = false;
-                    if (systemUiModificationsEnabled() && ThemePreferences.readLockShortcuts(app)) {
+                    if (resetDefaults || (systemUiModificationsEnabled() && ThemePreferences.readLockShortcuts(app))) {
                         if (!importStart.isEmpty()) {
                             try {
                                 wroteStart = LockScreenShortcuts.writeSelection(loader, app, 0, importStart);
@@ -880,7 +885,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
         }
 
-        private final SystemLockStyleBridge lockStyles = new SystemLockStyleBridge(lockGlass);
+        private final SystemLockStyleBridge lockStyles = new SystemLockStyleBridge(
+                lockGlass, this::systemUiModificationsEnabled);
         private final java.util.concurrent.ExecutorService styleWorker =
                 java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "NG lock styles"));
 
@@ -998,7 +1004,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             SurfaceOptions.migrate(app);
             lockWallpaper = new LockWallpaper(app, true);
             lockCustomPageBgSync = ThemePreferences.readLockCustomPageBgSync(app);
-            lockStyles.attachWallpaper(app, lockWallpaper, () -> lockPageBgSyncEnabled);
+            lockStyles.attachWallpaper(app, lockWallpaper,
+                    () -> systemUiModificationsEnabled() && lockPageBgSyncEnabled);
             lockBouncer.initialize(app);
             lastLockWallpaperAccent = lockWallpaper.accent();
             lastLockWallpaperVariant = lockWallpaper.bannerArtVariant();
@@ -1006,8 +1013,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             lastLockEngineActive = lockWallpaper.isThemedLockScreenActive();
             updateWallpaperColors();
             styleWorker.execute(() -> {
-                lockStyles.syncClockWallpaperBitmap();
-                lockStyles.presetWallpaper(app);
+                if (systemUiModificationsEnabled()) {
+                    lockStyles.syncClockWallpaperBitmap();
+                    lockStyles.presetWallpaper(app);
+                }
                 lockBouncer.refresh();
             });
             lockWallpaper.onAccentChanged(() -> {
@@ -1040,6 +1049,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 refreshNightAppearance(false);
                 if (accentChanged || variantChanged) {
                     styleWorker.execute(() -> {
+                        if (!systemUiModificationsEnabled()) {
+                            return;
+                        }
                         if (accentChanged && nextAccent == lastLockWallpaperAccent) {
                             lockStyles.onLockWallpaperChanged(app, nextAccent);
                         }
@@ -1324,7 +1336,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                             intent.getBooleanExtra(ControlActivity.DISABLE_SCREEN_RECORD_PROTECT, false));
             boolean fingerprintThemeSaved = true;
             if (intent.hasExtra(ControlActivity.FINGERPRINT_THEME_STYLE)) {
-                boolean next = intent.getBooleanExtra(ControlActivity.FINGERPRINT_THEME_STYLE, false);
+                boolean next = intent.getBooleanExtra(ControlActivity.FINGERPRINT_THEME_STYLE, true);
                 fingerprintThemeSaved = ThemePreferences.writeFingerprintThemeStyle(context, next);
                 if (fingerprintThemeSaved) {
                     fingerprintThemeEnabled = next;
@@ -1332,7 +1344,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     syncFingerprintThemeState();
                 }
             } else if (intent.hasExtra(ControlActivity.FINGERPRINT_THEME)) {
-                boolean next = intent.getBooleanExtra(ControlActivity.FINGERPRINT_THEME, false);
+                boolean next = intent.getBooleanExtra(ControlActivity.FINGERPRINT_THEME, true);
                 fingerprintThemeSaved = ThemePreferences.writeFingerprintThemeStyle(context, next);
                 if (fingerprintThemeSaved) {
                     fingerprintThemeEnabled = next;
@@ -1357,14 +1369,14 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             boolean cardClockThemeGradientSaved = !intent.hasExtra(ControlActivity.CARD_CLOCK_THEME_GRADIENT)
                     || ThemePreferences.writeCardClockThemeGradient(context,
                             intent.getBooleanExtra(ControlActivity.CARD_CLOCK_THEME_GRADIENT, false));
+            boolean iconSettingsChanged = false;
             boolean iconStyleSaved = true;
             if (intent.hasExtra(ControlActivity.ICON_STYLE)) {
                 int nextIconStyle = intent.getIntExtra(ControlActivity.ICON_STYLE, ThemePreferences.ICON_STYLE_DEFAULT);
                 iconStyleSaved = ThemePreferences.writeIconStyle(context, nextIconStyle);
                 if (iconStyleSaved) {
                     iconStyleMode = ThemePreferences.readIconStyle(context);
-                    lockPageBgSync.refreshViews();
-                    GlobalIconStyle.refreshCurrentProcess(context);
+                    iconSettingsChanged = true;
                 }
             }
             boolean thirdPartyIconRadiusSaved = true;
@@ -1372,51 +1384,65 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 int nextRadius = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_RADIUS,
                         ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT);
                 thirdPartyIconRadiusSaved = ThemePreferences.writeThirdPartyIconRadius(context, nextRadius);
+                iconSettingsChanged |= thirdPartyIconRadiusSaved;
             }
             boolean thirdPartyIconCropSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_CROP)) {
                 float nextCrop = intent.getFloatExtra(ControlActivity.THIRD_PARTY_ICON_CROP,
                         ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT);
                 thirdPartyIconCropSaved = ThemePreferences.writeThirdPartyIconCrop(context, nextCrop);
+                iconSettingsChanged |= thirdPartyIconCropSaved;
             }
             boolean thirdPartyIconScaleSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_SCALE)) {
                 float nextScale = intent.getFloatExtra(ControlActivity.THIRD_PARTY_ICON_SCALE,
                         ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT);
                 thirdPartyIconScaleSaved = ThemePreferences.writeThirdPartyIconScale(context, nextScale);
+                iconSettingsChanged |= thirdPartyIconScaleSaved;
             }
             boolean thirdPartyIconRemoveBgSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG)) {
                 boolean nextRemoveBg = intent.getBooleanExtra(ControlActivity.THIRD_PARTY_ICON_REMOVE_BG, false);
                 thirdPartyIconRemoveBgSaved = ThemePreferences.writeThirdPartyIconRemoveBg(context, nextRemoveBg);
+                iconSettingsChanged |= thirdPartyIconRemoveBgSaved;
             }
             if (intent.hasExtra(ControlActivity.ICON_RULES)) {
-                thirdPartyIconRemoveBgSaved &= ThemePreferences.writeIconRules(context,
+                boolean rulesSaved = ThemePreferences.writeIconRules(context,
                         intent.getStringExtra(ControlActivity.ICON_RULES));
+                thirdPartyIconRemoveBgSaved &= rulesSaved;
+                iconSettingsChanged |= rulesSaved;
             }
             boolean thirdPartyIconTintSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_TINT)) {
                 int nextTint = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_TINT,
                         ThemePreferences.THIRD_PARTY_ICON_TINT_OFF);
                 thirdPartyIconTintSaved = ThemePreferences.writeThirdPartyIconTint(context, nextTint);
+                iconSettingsChanged |= thirdPartyIconTintSaved;
             }
             boolean thirdPartyIconGlossSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_GLOSS_STRENGTH)) {
                 int nextGloss = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_GLOSS_STRENGTH,
                         ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT);
                 thirdPartyIconGlossSaved = ThemePreferences.writeThirdPartyIconGlossStrength(context, nextGloss);
+                iconSettingsChanged |= thirdPartyIconGlossSaved;
             }
             boolean thirdPartyIconGradientSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_STRENGTH)) {
                 int nextGrad = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_STRENGTH,
                         ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT);
                 thirdPartyIconGradientSaved = ThemePreferences.writeThirdPartyIconGradientStrength(context, nextGrad);
+                iconSettingsChanged |= thirdPartyIconGradientSaved;
             }
             boolean thirdPartyIconHueSaved = true;
             if (intent.hasExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_HUE)) {
                 int nextHue = intent.getIntExtra(ControlActivity.THIRD_PARTY_ICON_GRADIENT_HUE,
                         ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT);
                 thirdPartyIconHueSaved = ThemePreferences.writeThirdPartyIconGradientHue(context, nextHue);
+                iconSettingsChanged |= thirdPartyIconHueSaved;
+            }
+            if (iconSettingsChanged) {
+                lockPageBgSync.refreshViews();
+                GlobalIconStyle.refreshCurrentProcess(context);
             }
             boolean wallpaperEffectSaved = true;
             if (intent.hasExtra(ControlActivity.WALLPAPER_EFFECT)) {
@@ -1588,6 +1614,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             if (intent.hasExtra(ControlActivity.LOCK_SYSTEM_APPLY_GUARD)) {
                 boolean next = intent.getBooleanExtra(ControlActivity.LOCK_SYSTEM_APPLY_GUARD, true);
                 lockSystemApplyGuardSaved = ThemePreferences.writeLockSystemApplyGuard(context, next);
+            }
+            if (intent.getBooleanExtra(ControlActivity.RESET_DEFAULTS, false)) {
+                ThemePreferences.writeSystemLockStyleId(context, -1);
+                clearLegacyGlobalSetting(context, "io.github.notificationglass.banner_lock_art");
+                clearLegacyGlobalSetting(context, "io.github.notificationglass.lock_custom_aod");
             }
             boolean lockPageOrderSaved = true;
             if (intent.hasExtra(ControlActivity.LOCK_PAGE_ORDER)) {
@@ -1899,6 +1930,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             boolean enabled = systemUiModificationsEnabled();
             GlassDynamicLight.setModulePaused(!enabled);
             backgrounds.setModuleEnabled(enabled);
+            syncControlCenterModifiers();
+            lockStyles.refreshWidgets();
             if (lockWallpaper != null) {
                 lockWallpaper.refresh();
                 updateWallpaperColors();
@@ -1917,27 +1950,13 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             refreshVolumeStyle();
             shutdownAppearance.refresh();
             if (!enabled) {
-                boolean restored = restore(latestInputs);
-                try {
-                    panelTint.refreshTheme();
-                    outline.refresh();
-                    refreshControlCenter(false);
-                    shadeDetails.refresh();
-                    headsUp.refresh();
-                    lockGlass.refresh();
-                    fluidCloud.refresh();
-                    if (controlCenterTheme != null) {
-                        controlCenterTheme.rebind(context);
-                    }
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
-                    XposedBridge.log(error);
-                    restored = false;
-                }
+                boolean restored = restoreShadeAndSurfaces();
                 return restored ? status() : "模块修改已关闭，部分系统材质需重新加载。";
             }
             Style requested = moduleOptions.style();
             if (requested == Style.OFF) {
-                return restore(latestInputs) ? status() : "通知样式已设为保持原样，部分系统材质需重新加载。";
+                boolean restored = restoreShadeAndSurfaces();
+                return restored ? status() : "通知样式已设为保持原样，部分系统材质需重新加载。";
             }
             MaterialInputs inputs = latestInputs;
             boolean programmatic = isProgrammaticStyle(requested);
@@ -1948,6 +1967,33 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 return status();
             }
             return selectStyle(requested);
+        }
+
+        private boolean restoreShadeAndSurfaces() {
+            boolean restored = restore(latestInputs);
+            try {
+                panelTint.refreshTheme();
+                outline.refresh();
+                refreshControlCenter(false);
+                shadeDetails.refresh();
+                headsUp.refresh();
+                lockGlass.refresh();
+                fluidCloud.refresh();
+                if (controlCenterTheme != null) {
+                    controlCenterTheme.rebind(context);
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log(error);
+                restored = false;
+            }
+            return restored;
+        }
+
+        private static void clearLegacyGlobalSetting(Context app, String key) {
+            try {
+                Settings.Global.putString(app.getContentResolver(), key, null);
+            } catch (RuntimeException ignored) {
+            }
         }
 
         private boolean isLockChargingSuppressedForSleep() {
@@ -2028,7 +2074,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private boolean controlCenterModifiersEnabled() {
-            return activeStyle == Style.OFF || themeInGlass;
+            return systemUiModificationsEnabled() && (activeStyle == Style.OFF || themeInGlass);
         }
 
         private void syncControlCenterModifiers() {
