@@ -13,6 +13,92 @@ final class IconMatte {
         return Math.min(1f, (0.54f + radius * 0.0088f) * scale);
     }
 
+    // Only accept full-bleed paintings. A flat square or a padded logo keeps its own mask.
+    static boolean fullArtwork(int[] px, int w, int h) {
+        if (px == null || w < 32 || h < 32 || (long) w * h != px.length
+                || Math.min(w, h) < .9f * Math.max(w, h)) return false;
+        int band = Math.min(w, h) / 7, edge = 0, jumps = 0, colors = 0;
+        boolean[] seen = new boolean[4096];
+        for (int i = 0; i < px.length; i++) {
+            int p = px[i];
+            if ((p >>> 24) < 224) return false;
+            int x = i % w, y = i / w;
+            if (x >= band && x < w - band && y >= band && y < h - band) continue;
+            int key = (p >> 12 & 3840) | (p >> 8 & 240) | (p >> 4 & 15);
+            if (!seen[key]) {
+                seen[key] = true;
+                colors++;
+            }
+            edge++;
+            if ((x > 0 && distance(p, px[i - 1]) > 12)
+                    || (y > 0 && distance(p, px[i - w]) > 12)) jumps++;
+        }
+        return colors >= 40 && jumps >= edge * .035f;
+    }
+
+    // Round the painting itself before fitting it. Keep the centre and lower badges opaque.
+    static void softenArtwork(int[] px, int w, int h) {
+        float size = Math.min(w, h), radius = size * .28f;
+        for (int y = 0; y < h; y++) {
+            float dy = radius - Math.min(y + .5f, h - y - .5f);
+            for (int x = 0; x < w; x++) {
+                float dx = radius - Math.min(x + .5f, w - x - .5f);
+                float inset = radius - (dx > 0 && dy > 0
+                        ? (float) Math.sqrt(dx * dx + dy * dy) : Math.max(dx, dy));
+                if (inset >= size * .115f) continue;
+                int i = y * w + x, p = px[i];
+                float f = clamp01(inset / (size * .115f));
+                float coverage = f * f * (3f - 2f * f);
+                float rim = clamp01(1f - inset / (size * .115f));
+                px[i] = Math.round((p >>> 24) * coverage) << 24
+                        | blend(p, 0xffffff, .65f * rim * rim);
+            }
+        }
+    }
+
+    // Match the full cloud-game painting independently of the package and seasonal replacements.
+    private static final int[] WAVES_LUMA = {
+            26,23,36,70,30,253,250,248, 47,58,60,65,112,255,254,252,
+            20,8,17,20,62,79,255,253, 23,113,17,33,61,210,248,242,
+            185,79,75,61,206,205,220,227, 124,44,24,93,111,0,0,0,
+            74,63,29,134,28,0,0,0, 24,37,14,79,103,0,0,0
+    };
+
+    static boolean wavesArtwork(int[] pixels, int w, int h) {
+        if (w != h || w < 32 || pixels == null || (long) w * h != pixels.length) return false;
+        int error = 0;
+        for (int i = 0; i < 64; i++) {
+            int x = (2 * (i % 8) + 1) * w / 16, y = (2 * (i / 8) + 1) * h / 16;
+            int p = pixels[y * w + x];
+            if ((p >>> 24) < 224) return false;
+            error += Math.abs(luma(p) - WAVES_LUMA[i]);
+        }
+        return error <= 64 * 13;
+    }
+
+    static boolean renderArtwork(int[] px, int w, int h, int accent, int strength, int hue, int gloss) {
+        int[] original = wavesArtwork(px, w, h) ? px.clone() : null;
+        applyStyleMaterial(px, w, h, STYLE_ACCENT, accent, strength, hue, gloss);
+        if (original == null) {
+            softenArtwork(px, w, h);
+            return false;
+        }
+        // Retain the painting's entire frame and tonal range, including lettering and badge.
+        float[] hsl = new float[3];
+        rgbToHsl(accent < 0 ? 0xb58ade : accent, hsl);
+        int ink = shiftSubjectHue(hslToRgb(hsl[0], Math.min(.65f, hsl[1]), .30f), hue, 1f);
+        int shade = shiftSubjectHue(hslToRgb(hsl[0], Math.min(.68f, hsl[1]), .71f), hue, 1f);
+        float mix = clamp01(strength / 100f);
+        for (int i = 0; i < px.length; i++) {
+            int light = luma(original[i]);
+            int tone = blend(ink, shade, clamp01(light / 92f));
+            tone = blend(tone, 0xfffdfaff, clamp01((light - 92f) / 155f));
+            int rgb = blend(px[i], tone, mix * (.94f - .24f * clamp01(light / 180f)));
+            px[i] = (original[i] & 0xff000000) | rgb;
+        }
+        return true;
+    }
+
     static int mode(String rules, String pkg) {
         String val = ruleValue(rules, pkg);
         if (val == null || val.isEmpty()) return AUTO;
@@ -396,31 +482,91 @@ final class IconMatte {
             }
             if (similar >= count * .85f) return null;
         }
+        if (flat && origin[0] >= 245 && origin[1] >= 245 && origin[2] >= 245) {
+            preserveIllustrationWhites(pixels, out, w, h);
+        }
         return out;
     }
 
-    // Vertical stops sampled from the adapted folder, compass and notes icons.
+    // A flattened illustration can contain white fills identical to its backing.
+    // Require fine linework and varied colours before protecting enclosed regions.
+    private static void preserveIllustrationWhites(int[] src, int[] out, int w, int h) {
+        int busyRows = 0, colors = 0;
+        boolean[] bins = new boolean[512];
+        for (int y = 0; y < h; y++) {
+            int strokes = 0;
+            boolean dark = false;
+            for (int i = y * w; i < (y + 1) * w; i++) {
+                int p = out[i];
+                boolean ink = (p >>> 24) >= 235 && luma(p) < 145;
+                if (ink && !dark) strokes++;
+                dark = ink;
+                if ((p >>> 24) < 235) continue;
+                int key = ((p >> 15) & 448) | ((p >> 10) & 56) | ((p >> 5) & 7);
+                if (!bins[key]) {
+                    bins[key] = true;
+                    colors++;
+                }
+            }
+            if (strokes >= 6) busyRows++;
+        }
+        if (colors < 32 || busyRows * 10 < h) return;
+        boolean[] outside = new boolean[out.length];
+        int[] queue = new int[out.length];
+        int size = 0;
+        for (int i = 0; i < out.length; i++) {
+            if (out[i] == 0 && (i < w || i >= out.length - w || i % w == 0 || i % w == w - 1
+                    || (src[i] >>> 24) < 235)) {
+                outside[i] = true;
+                queue[size++] = i;
+            }
+        }
+        for (int j = 0; j < size; j++) {
+            int i = queue[j];
+            for (int y = Math.max(0, i / w - 1); y <= Math.min(h - 1, i / w + 1); y++) {
+                for (int x = Math.max(0, i % w - 1); x <= Math.min(w - 1, i % w + 1); x++) {
+                    int k = y * w + x;
+                    if (out[k] == 0 && !outside[k]) {
+                        outside[k] = true;
+                        queue[size++] = k;
+                    }
+                }
+            }
+        }
+        for (int i = 0; i < out.length; i++) {
+            if (!outside[i] && out[i] == 0) out[i] = src[i];
+        }
+    }
+
+    static final int STYLE_DEFAULT = 0;
+    static final int STYLE_ACCENT = 1;
+    static final int STYLE_GLASS = 2;
+
+    // Default pearl stops calibrated from 91 deduplicated adapted icons:
+    // High-key pearl white body, dreamy 3-color pastel pearl (lavender, warm apricot, sakura pink), zero cyan.
     static int[] themePalette() {
-        // Top, body, secondary structure, fine detail, small accent.
-        return new int[]{0xfff9dffb, 0xfffafbfe, 0xffffcbf6, 0xff925fc5, 0xffffe9ce};
+        return new int[]{0xffe9c8fc, 0xfffcfafe, 0xffffc2e4, 0xffbfa0e8, 0xffffe2b0, 0xffe8cef7, 0xff7951bd};
     }
 
     static int[] glassPalette() {
-        return new int[]{0xffe0e5ff, 0xfffbfdff, 0xffcdd7ff, 0xff8568bf, 0xffffe6da};
+        return new int[]{0xfff3e4fa, 0xfffefeff, 0xfff6e6fc, 0xffd7c8ea, 0xfff8f2fc, 0xffffffff, 0xffa694c8};
     }
 
-    // Only the coloured layers inherit the tile hue. Keep the white body neutral.
     static int[] accentPalette(int accent) {
         if (accent < 0) return themePalette();
-        int tint = accent & 0xffffff;
-        // A pastel tile still needs a legible secondary mark on white.
-        float pale = clamp01((luma(tint) - 165) / 75f);
-        int shadow = blend(tint, 0x39334f, .25f + .32f * pale);
-        int surface = blend(tint, 0xffffff, .28f);
-        int secondary = blend(surface, shadow, .08f + .24f * pale);
-        return new int[]{0xff000000 | blend(surface, 0xffffff, .76f), 0xfffcfcfe,
-                0xff000000 | secondary, 0xff000000 | shadow,
-                0xff000000 | blend(surface, 0xffffff, .50f)};
+        float[] hsl = new float[3];
+        rgbToHsl(accent, hsl);
+        boolean ultraPale = isUltraPalePastel(accent);
+        float accH = ultraPale && hsl[0] >= 260f && hsl[0] <= 290f ? (hsl[0] + 8f) % 360f : hsl[0];
+        float effS = effectiveHslSaturation(accent, hsl[1]);
+        float baseS = effS < 0.08f ? effS : Math.max(0.28f, Math.min(0.78f, effS));
+        int top = 0xff000000 | hslToRgb(accH, baseS * 0.88f, 0.86f);
+        int edge = 0xff000000 | hslToRgb(accH, baseS * 0.92f, 0.80f);
+        int relief = 0xff000000 | hslToRgb(accH, baseS * 0.85f, 0.71f);
+        int analog = 0xff000000 | hslToRgb((accH + 24f) % 360f, baseS * 0.65f, 0.90f);
+        int soft = 0xff000000 | hslToRgb(accH, baseS * 0.55f, 0.91f);
+        int ink = 0xff000000 | hslToRgb(accH, Math.min(0.82f, baseS * 0.95f), 0.54f);
+        return new int[]{top, 0xfffcfcfe, edge, relief, analog, soft, ink};
     }
 
     static int[] shiftPaletteHue(int[] palette, int hueShiftDeg) {
@@ -466,85 +612,490 @@ final class IconMatte {
         return (p & 0xff000000) | (weight >= 1f ? rotated : blend(p, rotated, weight));
     }
 
+    private static boolean isUltraPalePastel(int accent) {
+        int r = (accent >>> 16) & 255;
+        int g = (accent >>> 8) & 255;
+        int b = accent & 255;
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        return (max + min) / 510f > 0.88f && (max - min) < 35;
+    }
+
+    private static float effectiveHslSaturation(int accent, float hslSat) {
+        int r = (accent >>> 16) & 255;
+        int g = (accent >>> 8) & 255;
+        int b = accent & 255;
+        int max = Math.max(r, Math.max(g, b));
+        int min = Math.min(r, Math.min(g, b));
+        int range = max - min;
+        float l = (max + min) / 510f;
+        if (l > 0.88f && range < 35) {
+            float cap = Math.max(0.46f, (range / 255f) * 3.2f);
+            if (hslSat > cap) return cap;
+        }
+        return hslSat;
+    }
+
+    private static void rgbToHsl(int color, float[] out) {
+        float r = ((color >>> 16) & 255) / 255f;
+        float g = ((color >>> 8) & 255) / 255f;
+        float b = (color & 255) / 255f;
+        float max = Math.max(r, Math.max(g, b));
+        float min = Math.min(r, Math.min(g, b));
+        float l = (max + min) * 0.5f;
+        float d = max - min;
+        if (d < 1e-5f) {
+            out[0] = 0f;
+            out[1] = 0f;
+            out[2] = l;
+            return;
+        }
+        float s = l > 0.5f ? d / (2f - max - min) : d / (max + min);
+        float h;
+        if (max == r) {
+            h = ((g - b) / d + (g < b ? 6f : 0f)) * 60f;
+        } else if (max == g) {
+            h = ((b - r) / d + 2f) * 60f;
+        } else {
+            h = ((r - g) / d + 4f) * 60f;
+        }
+        out[0] = h;
+        out[1] = s;
+        out[2] = l;
+    }
+
+    private static int hslToRgb(float h, float s, float l) {
+        if (s < 1e-5f) {
+            int v = clampByte(Math.round(l * 255f));
+            return (v << 16) | (v << 8) | v;
+        }
+        float q = l < 0.5f ? l * (1f + s) : l + s - l * s;
+        float p = 2f * l - q;
+        float hn = ((h % 360f) + 360f) % 360f / 360f;
+        int r = clampByte(Math.round(hueToRgb(p, q, hn + 1f / 3f) * 255f));
+        int g = clampByte(Math.round(hueToRgb(p, q, hn) * 255f));
+        int b = clampByte(Math.round(hueToRgb(p, q, hn - 1f / 3f) * 255f));
+        return (r << 16) | (g << 8) | b;
+    }
+
+    private static final class MaterialContext {
+        final int[] orig;
+        final int[] alpha;
+        final byte[] dist;
+        final int w, h, len;
+        final int gLeft, gTop, gRight, gBottom, rimStep;
+        final int dominant;
+        final float bodyLight, start, range;
+        final float mixRatio, boost, glossScale;
+        final int glossPct, hueShiftDeg;
+
+        MaterialContext(int[] px, int w, int h, int gradStrength, int hueShiftDeg, int glossStrength) {
+            this.w = w;
+            this.h = h;
+            long total = (long) w * h;
+            this.len = total > px.length ? px.length : (int) total;
+            this.orig = px.clone();
+            this.alpha = new int[len];
+            this.dist = new byte[len];
+            this.hueShiftDeg = hueShiftDeg;
+            this.mixRatio = Math.min(1f, gradStrength / 100f);
+            this.boost = Math.max(0f, (gradStrength - 100) / 50f);
+            this.glossPct = Math.max(0, Math.min(150, glossStrength));
+            this.glossScale = this.glossPct / 100f;
+
+            int gl = w, gt = h, gr = -1, gb = -1;
+            int[] bins = new int[512];
+            int peak = 0, dom = 0, count = 0;
+            for (int i = 0; i < len; i++) {
+                int p = px[i];
+                int a = p >>> 24;
+                alpha[i] = a;
+                if (a > 0) {
+                    dist[i] = 1;
+                    int x = i % w, y = i / w;
+                    if (x < gl) gl = x;
+                    if (x > gr) gr = x;
+                    if (y < gt) gt = y;
+                    if (y > gb) gb = y;
+                }
+                if (a >= 128) {
+                    int bin = ((p >> 15) & 448) | ((p >> 10) & 56) | ((p >> 5) & 7);
+                    if (++bins[bin] > peak) {
+                        peak = bins[bin];
+                        dom = p;
+                    }
+                    count++;
+                }
+            }
+            if (gr < gl) {
+                gl = 0; gr = w - 1; gt = 0; gb = h - 1;
+            }
+            this.gLeft = gl;
+            this.gTop = gt;
+            this.gRight = gr;
+            this.gBottom = gb;
+            int gDim = Math.max(1, Math.min(gr - gl, gb - gt));
+            this.rimStep = Math.max(1, Math.round(gDim / 48f));
+            this.dominant = dom;
+
+            // 5-ring 4-connected interior distance field: 0=transparent, 1..5=px from edge, 6=core.
+            for (int step = 1; step <= 5; step++) {
+                byte target = (byte) (step + 1);
+                for (int i = 0; i < len; i++) {
+                    if (dist[i] != step) continue;
+                    int x = i % w, y = i / w;
+                    if (x == 0 || y == 0 || x == w - 1 || i + w >= len || i < w) continue;
+                    if (dist[i - 1] >= step && dist[i + 1] >= step
+                            && dist[i - w] >= step && dist[i + w] >= step) {
+                        dist[i] = target;
+                    }
+                }
+            }
+
+            if (count == 0) {
+                this.bodyLight = 0f;
+                this.start = 12f;
+                this.range = 55f;
+                return;
+            }
+            int[] histogram = new int[256];
+            for (int i = 0; i < len; i++) {
+                if (alpha[i] >= 128) histogram[structureDistance(px[i], dom)]++;
+            }
+            int pivot = 0;
+            for (int n = 0; pivot < 255 && (n += histogram[pivot]) < count * .55f; pivot++) {}
+            this.bodyLight = clamp01((luma(dom) - 100f) / 100f);
+            this.start = Math.max(12f, pivot * .82f);
+            int upper = 255;
+            for (int n = 0; upper > 0 && (n += histogram[upper]) <= count / 40; upper--) {}
+            this.range = Math.max(55f, Math.min(165f, upper - start));
+        }
+
+        float rimTl(int i, int x, int y) {
+            int tx = x - rimStep, ty = y - rimStep;
+            if (tx < 0 || ty < 0) return alpha[i] / 255f;
+            long idx = (long) ty * w + tx;
+            int ta = idx >= 0 && idx < len ? alpha[(int) idx] : 0;
+            return Math.max(0f, (alpha[i] - ta) / 255f);
+        }
+
+        float rimBr(int i, int x, int y) {
+            int bx = x + rimStep, by = y + rimStep;
+            if (bx < 0 || by < 0 || bx >= w || by >= h) return alpha[i] / 255f;
+            long idx = (long) by * w + bx;
+            int ba = idx >= 0 && idx < len ? alpha[(int) idx] : 0;
+            return Math.max(0f, (alpha[i] - ba) / 255f);
+        }
+
+        float tone(int p) {
+            float t = clamp01((structureDistance(p, dominant) - start) / range);
+            // Saturated logo panels need less shading than neutral ink at the same distance.
+            int r = (p >>> 16) & 255, g = (p >>> 8) & 255, b = p & 255;
+            int chroma = Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b));
+            return t * (1.55f - .55f * t) * (1f - 0.65f * clamp01((chroma - 60f) / 100f));
+        }
+
+        float darkStroke(int p) {
+            return clamp01((88f - luma(p)) / 88f) * bodyLight;
+        }
+
+        float inkWeight(int p, float stroke) {
+            return Math.max(stroke, clamp01((160f - luma(p)) / 120f) * bodyLight);
+        }
+
+        int finish(int p, int color) {
+            if (hueShiftDeg != 0) color = shiftSubjectHue(color, hueShiftDeg, 1f);
+            if (mixRatio < 0.999f) color = blend(p, color, mixRatio);
+            return (p & 0xff000000) | (color & 0xffffff);
+        }
+    }
+
+    private interface PixelMaterial {
+        int shade(MaterialContext ctx, int i, int p, float nx, float ny, float lx, float ly,
+                float distVal, float rimTl, float rimBr, float tone, float darkStroke);
+    }
+
+    private static void forEachComponentPixel(MaterialContext ctx, int[] out, PixelMaterial material) {
+        int w = ctx.w, len = ctx.len;
+        if (len <= 0) return;
+        float gInvX = ctx.gRight > ctx.gLeft ? 1f / (ctx.gRight - ctx.gLeft) : 0f;
+        float gInvY = ctx.gBottom > ctx.gTop ? 1f / (ctx.gBottom - ctx.gTop) : 0f;
+        int[] queue = new int[len];
+        boolean[] seen = new boolean[len];
+        for (int seed = 0; seed < len; seed++) {
+            if (seen[seed] || ctx.alpha[seed] == 0) continue;
+            int left = seed % w, right = left, top = seed / w, bottom = top;
+            queue[0] = seed;
+            seen[seed] = true;
+            int size = 1;
+            for (int head = 0; head < size; head++) {
+                int i = queue[head], x = i % w, y = i / w;
+                if (x < left) left = x;
+                if (x > right) right = x;
+                if (y < top) top = y;
+                if (y > bottom) bottom = y;
+                if (x > 0) size = enqueue(ctx.orig, seen, queue, size, i - 1);
+                if (x < w - 1 && i < len - 1) size = enqueue(ctx.orig, seen, queue, size, i + 1);
+                if (i >= w) size = enqueue(ctx.orig, seen, queue, size, i - w);
+                if (i < len - w) size = enqueue(ctx.orig, seen, queue, size, i + w);
+            }
+            float lInvX = right > left ? 1f / (right - left) : 0f;
+            float lInvY = bottom > top ? 1f / (bottom - top) : 0f;
+            for (int j = 0; j < size; j++) {
+                int i = queue[j], x = i % w, y = i / w, p = ctx.orig[i];
+                float lx = right > left ? (x - left) * lInvX : 0.5f;
+                float ly = bottom > top ? (y - top) * lInvY : 0.5f;
+                float gx = ctx.gRight > ctx.gLeft ? (x - ctx.gLeft) * gInvX : 0.5f;
+                float gy = ctx.gBottom > ctx.gTop ? (y - ctx.gTop) * gInvY : 0.5f;
+                float nx = 0.65f * gx + 0.35f * lx;
+                float ny = 0.65f * gy + 0.35f * ly;
+                int color = material.shade(ctx, i, p, nx, ny, lx, ly,
+                        ctx.dist[i] & 0xff, ctx.rimTl(i, x, y), ctx.rimBr(i, x, y),
+                        ctx.tone(p), ctx.darkStroke(p));
+                out[i] = ctx.finish(out[i], color);
+            }
+        }
+    }
+
+    static void applyStyleMaterial(int[] px, int w, int h, int style, int accent,
+            int gradientStrength, int gradientHue, int glossStrength) {
+        if (px == null || w <= 0 || h <= 0) return;
+        int clampedStrength = Math.max(0, Math.min(150, gradientStrength));
+        if (clampedStrength == 0) return;
+        MaterialContext ctx = new MaterialContext(px, w, h, clampedStrength, gradientHue, glossStrength);
+        if (ctx.len <= 0) return;
+        // Crossfade from the gloss-only result. Shade geometry still reads the untouched source.
+        if (ctx.mixRatio < 1f && ctx.glossPct > 0) applyFrostedMist(px, w, h, ctx.glossPct);
+        if (style == STYLE_GLASS) {
+            renderGlassCrystal(ctx, px, accent);
+        } else if (style == STYLE_ACCENT && accent >= 0) {
+            renderAccentGradient(ctx, px, accent);
+        } else {
+            renderDefaultPearl(ctx, px);
+        }
+    }
+
+    // Style 0 (Default): High-key pearl-white body with 3-color dreamy pastel pearl arcs
+    // (lavender upper-right, warm cream-apricot left, sakura pink lower-right), zero cyan.
+    private static void renderDefaultPearl(MaterialContext ctx, int[] out) {
+        final int pearlWhite = 0xfffcfafe;
+        final int topLav = 0xffe9c8fc;
+        final int warmCream = 0xffffd196;
+        final int sakuraPink = 0xffffabdc;
+        final int reliefLav = 0xffbfa0e8;
+        final int inkViolet = 0xff7951bd;
+        final float boost = ctx.boost;
+        final float gScale = ctx.glossScale;
+        final boolean hasGloss = ctx.glossPct > 0;
+        forEachComponentPixel(ctx, out, (c, i, p, nx, ny, lx, ly, d, rimTl, rimBr, tone, darkStroke) -> {
+            float topLavT = clamp01(1f - ny * 1.48f) * clamp01(0.42f + 0.68f * nx) * (0.82f + 0.14f * boost);
+            float warmArc = spot(1.30f, nx, ny, 0.10f, 0.39f, 4.5f, 5.8f) * (0.56f + 0.12f * boost);
+            float pinkArc = spot(1.25f, nx, ny, 0.85f, 0.79f, 4.7f, 4.9f) * (0.60f + 0.12f * boost);
+            int color = blend(pearlWhite, topLav, clamp01(topLavT));
+            color = blend(color, warmCream, clamp01(warmArc));
+            color = blend(color, sakuraPink, clamp01(pinkArc));
+            float edgeBand = clamp01((4.2f - d) / 3.2f);
+            int edgeTint = blend(blend(warmCream, topLav, clamp01(nx * 0.80f + (1f - ny) * 0.30f)),
+                    sakuraPink, clamp01(ny * 0.80f + nx * 0.25f - 0.15f));
+            color = blend(color, edgeTint, edgeBand * 0.32f);
+            float line = c.inkWeight(p, darkStroke);
+            int relief = blend(blend(reliefLav, inkViolet, line), color, 0.36f * (1f - line));
+            color = blend(color, relief, tone * (1f - 0.20f * edgeBand));
+            if (hasGloss) {
+                float dx = nx - 0.35f;
+                float dome = clamp01((0.46f - ny - 0.12f * dx * dx) / 0.14f)
+                        * (0.10f + 0.11f * clamp01(1f - ny * 1.8f));
+                float hl = Math.min(0.36f, (dome + 0.22f * rimTl) * gScale);
+                color = blend(color, 0xffffffff, hl);
+            }
+            return color;
+        });
+    }
+
+    // Require both light paper and a range of painted details. Flat logos retain the original shading.
+    private static float illustrationWeight(MaterialContext ctx) {
+        int count = 0, paper = 0, ink = 0;
+        int[] mid = new int[6];
+        for (int i = 0; i < ctx.len; i++) {
+            if (ctx.alpha[i] < 192) continue;
+            int y = luma(ctx.orig[i]);
+            count++;
+            if (y >= 232) paper++;
+            else if (y < 80) ink++;
+            if (y >= 112 && y < 208) mid[(y - 112) >> 4]++;
+        }
+        if (count == 0) return 0f;
+        // Cap each bin so one solid fill cannot masquerade as shaded artwork.
+        float coverage = 0f;
+        for (int n : mid) coverage += Math.min(.03f, n / (float) count);
+        return clamp01((paper / (float) count - .16f) / .19f)
+                * clamp01((coverage - .105f) / .065f) * clamp01(ink / (.016f * count));
+    }
+
+    // Style 1 (Theme Accent): Neutral white body, faithful dominant accent wash (no warm pull),
+    // analogous transition arc + harmonious secondary pastel glow, 2-3px tonal outline & relief.
+    private static void renderAccentGradient(MaterialContext ctx, int[] out, int accent) {
+        if (accent < 0) {
+            renderDefaultPearl(ctx, out);
+            return;
+        }
+        float[] hsl = new float[3];
+        rgbToHsl(accent, hsl);
+        boolean ultraPale = isUltraPalePastel(accent);
+        float accH = ultraPale && hsl[0] >= 260f && hsl[0] <= 290f ? (hsl[0] + 8f) % 360f : hsl[0];
+        float effS = effectiveHslSaturation(accent, hsl[1]);
+        float baseS = effS < 0.08f ? effS : Math.max(0.28f, Math.min(0.78f, effS));
+        final boolean isCool = accH >= 75f && accH <= 305f;
+        final float shiftH = isCool ? (accH + 34f) % 360f : (accH - 28f + 360f) % 360f;
+        final int neutralWhite = 0xfffcfcfe;
+        final int accMain = hslToRgb(accH, baseS * 0.90f, 0.85f);
+        final int accEdge = hslToRgb(accH, baseS * 0.90f, 0.79f);
+        final int accShift = hslToRgb(shiftH, baseS * 0.78f, 0.88f);
+        final int accAccent2;
+        if (isCool) {
+            int warmApricot = hslToRgb(34f, Math.max(0.32f, Math.min(0.80f, baseS * 0.88f)), 0.90f);
+            accAccent2 = blend(0xffffd394, warmApricot, 0.40f);
+        } else if (accH > 305f) {
+            accAccent2 = 0xffffe5ba;
+        } else {
+            accAccent2 = 0xffe8cefb;
+        }
+        final int accRelief = hslToRgb(accH, baseS * 0.85f, 0.70f);
+        final float art = illustrationWeight(ctx);
+        final int shadow = hslToRgb(accH, Math.min(.76f, baseS * .88f), .39f);
+        final int violet = blend(accRelief, 0xffac85df, .38f);
+        final int rose = blend(0xffff80b4, accShift, .14f);
+        final int fabric = hslToRgb(shiftH, Math.min(.78f, baseS * 1.22f), .72f);
+        final int accInk = hslToRgb(accH, Math.min(0.82f, baseS * 0.95f), 0.52f);
+        final float boost = ctx.boost;
+        final float gScale = ctx.glossScale;
+        final boolean hasGloss = ctx.glossPct > 0;
+        forEachComponentPixel(ctx, out, (c, i, p, nx, ny, lx, ly, d, rimTl, rimBr, tone, darkStroke) -> {
+            float dir = clamp01(1f - (0.78f * ny + 0.22f * nx) * 1.42f);
+            float mainT = (float) Math.pow(dir, 1.30) * (0.78f + 0.16f * boost);
+            int color = blend(neutralWhite, accMain, clamp01(mainT));
+            float shiftT = spot(1.25f, nx, ny, 0.16f, 0.86f, 4.0f, 4.8f) * 0.76f * (0.88f + 0.18f * boost);
+            color = blend(color, accShift, clamp01(shiftT));
+            float accent2T = spot(1.30f, nx, ny, 0.87f, 0.68f, 5.4f, 5.8f) * 0.84f * (0.88f + 0.18f * boost);
+            color = blend(color, accAccent2, clamp01(accent2T));
+            float glint = spot(1f, nx, ny, 0.36f, 0.93f, 9f, 14f);
+            color = blend(color, 0xffffb8e5, glint * (0.62f + 0.14f * boost));
+            float outline = clamp01((3.0f - d) / 2.2f) * (0.28f + 0.15f * boost);
+            color = blend(color, accEdge, outline);
+            float line = c.inkWeight(p, darkStroke);
+            int relief = blend(blend(accRelief, accInk, line), color, 0.10f + 0.34f * (1f - line));
+            color = blend(color, relief, tone * (1f - 0.20f * outline));
+            float shade = 0f;
+            if (art > 0f) {
+                int y = luma(p);
+                float warmth = ((p >>> 16 & 255) - (p & 255)) / 55f;
+                float warm = clamp01((warmth - .18f) / .82f), cool = clamp01((-warmth - .18f) / .82f);
+                shade = clamp01((243f - y) / 183f);
+                int paper = blend(color, neutralWhite, .52f);
+                int paint = blend(violet, accMain, .32f);
+                paint = blend(paint, fabric, cool * .85f);
+                paint = blend(paint, blend(rose, accAccent2, clamp01((y - 128f) / 96f)), warm);
+                int wash = blend(paper, paint, clamp01(shade * 1.62f + .32f * (warm + cool)));
+                float stroke = clamp01((174f - y) / 146f);
+                int ink = blend(shadow, rose, warm * .54f);
+                color = blend(color, blend(wash, ink, stroke), art);
+            }
+            if (hasGloss) {
+                float dome = clamp01((0.40f - ny) / 0.16f) * 0.16f;
+                float hl = Math.min(0.34f, (dome + 0.22f * rimTl) * gScale * (1f - .88f * shade * art));
+                color = blend(color, 0xffffffff, hl);
+            }
+            return color;
+        });
+    }
+
+    // Style 2 (Glass Crystal): Translucent bright white body, localized pearl reflections,
+    // crisp bright white rim bevel (edge brighter than core), restrained shadow, subtle diagonal sheen.
+    // Strictly NO cyan/blue chromatic dispersion.
+    private static void renderGlassCrystal(MaterialContext ctx, int[] out, int accent) {
+        final int glassWhite = 0xfffefeff;
+        final int tintA;
+        final int tintB;
+        final int reliefColor;
+        final int inkColor;
+        if (accent >= 0) {
+            float[] hsl = new float[3];
+            rgbToHsl(accent, hsl);
+            boolean ultraPale = isUltraPalePastel(accent);
+            float accH = ultraPale && hsl[0] >= 260f && hsl[0] <= 290f ? (hsl[0] + 8f) % 360f : hsl[0];
+            float effS = effectiveHslSaturation(accent, hsl[1]);
+            float softS = effS < 0.08f ? effS : Math.max(0.14f, Math.min(0.64f, effS));
+            boolean isCool = accH >= 75f && accH <= 305f;
+            tintA = hslToRgb(accH, softS * 0.78f, 0.87f);
+            tintB = isCool ? 0xffffd59e : 0xffe4bdff;
+            reliefColor = hslToRgb(accH, softS * 0.72f, 0.73f);
+            inkColor = hslToRgb(accH, Math.min(0.78f, softS * 0.84f), 0.52f);
+        } else {
+            tintA = 0xffdebbff;
+            tintB = 0xffffcb94;
+            reliefColor = 0xffb18ae5;
+            inkColor = 0xff774aba;
+        }
+        final float boost = ctx.boost;
+        final float gScale = ctx.glossScale;
+        final boolean hasGloss = ctx.glossPct > 0;
+        final float sheenScale = hasGloss ? Math.min(1.25f, 0.55f + 0.45f * gScale) : 0.35f;
+        final float washAScale = accent >= 0 ? 0.74f : 0.66f;
+        forEachComponentPixel(ctx, out, (c, i, p, nx, ny, lx, ly, d, rimTl, rimBr, tone, darkStroke) -> {
+            float bevel = clamp01((5f - d) / 4f);
+            float washA = spot(1f, nx, ny, 0.28f, 0.14f, 4.8f, 7.2f) * washAScale * (0.94f + 0.18f * boost);
+            float washB = spot(1.1f, nx, ny, 0.82f, 0.49f, 9f, 11f) * 0.74f * (0.88f + 0.18f * boost);
+            int color = blend(glassWhite, tintA, clamp01(washA));
+            color = blend(color, tintB, clamp01(washB));
+            float bounce = spot(1f, nx, ny, 0.60f, 0.87f, 7f, 13f);
+            color = blend(color, 0xffffb6e0, bounce * (0.55f + 0.24f * bevel));
+            float line = c.inkWeight(p, darkStroke);
+            int relief = blend(reliefColor, inkColor, line);
+            color = blend(color, relief, tone * (0.55f + 0.42f * line));
+            float brightRim = clamp01((2.8f - d) / 1.8f) * (1f - 0.72f * tone);
+            float rimStrength = clamp01(brightRim * (0.46f + 0.34f * rimTl + 0.16f * rimBr));
+            color = blend(color, 0xffffffff, rimStrength);
+            float s1 = clamp01(1f - Math.abs(ny + 0.52f * nx - 0.50f) * 4.8f);
+            float s2 = clamp01(1f - Math.abs(ny + 0.52f * nx - 0.90f) * 7.0f);
+            float sheen = clamp01((s1 * 0.34f + s2 * 0.20f) * sheenScale * (1f - 0.65f * tone));
+            color = blend(color, 0xffffffff, sheen);
+            if (hasGloss) {
+                color = blend(color, 0xffffffff, Math.min(0.38f, rimTl * 0.36f * gScale * (1f - 0.68f * tone)));
+            }
+            return color;
+        });
+    }
+
     static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass) {
         applyThemeGradient(px, w, h, palette, glass, 100, 0);
     }
 
     static void applyThemeGradient(int[] px, int w, int h, int[] palette, boolean glass,
             int strengthPct, int hueShiftDeg) {
-        if (px == null || w <= 0 || h <= 0 || palette == null || palette.length < 5) return;
+        if (px == null || w <= 0 || h <= 0 || palette == null || palette.length < 7) return;
         int clampedStrength = Math.max(0, Math.min(150, strengthPct));
         if (clampedStrength == 0) return;
-        long total = (long) w * h;
-        int len = total > px.length ? px.length : (int) total;
-        if (len <= 0) return;
-        int top = h, bottom = -1, left = w, right = -1, count = 0;
-        // Find the dominant foreground colour independently of its brightness.
-        // A dark glyph and a white glyph should both get a white body.
-        int[] bins = new int[512];
-        int peak = 0, dominant = 0;
-        for (int i = 0; i < len; i++) {
-            int p = px[i];
-            if ((p >>> 24) < 128) continue;
-            top = Math.min(top, i / w);
-            bottom = i / w;
-            left = Math.min(left, i % w);
-            right = Math.max(right, i % w);
-            int bin = ((p >> 15) & 448) | ((p >> 10) & 56) | ((p >> 5) & 7);
-            if (++bins[bin] > peak) {
-                peak = bins[bin];
-                dominant = p;
-            }
-            count++;
+        if (glass) {
+            applyStyleMaterial(px, w, h, STYLE_GLASS, -1, clampedStrength, hueShiftDeg, 100);
+        } else if (palette[0] == 0xffe9c8fc) {
+            applyStyleMaterial(px, w, h, STYLE_DEFAULT, -1, clampedStrength, hueShiftDeg, 100);
+        } else {
+            applyStyleMaterial(px, w, h, STYLE_ACCENT, palette[0] & 0xffffff, clampedStrength, hueShiftDeg, 100);
         }
-        if (count == 0) return;
-        int[] histogram = new int[256];
-        for (int i = 0; i < len; i++) {
-            int p = px[i];
-            if ((p >>> 24) >= 128) histogram[structureDistance(p, dominant)]++;
+    }
+
+    private static int enqueue(int[] px, boolean[] seen, int[] queue, int size, int index) {
+        if (!seen[index] && (px[index] >>> 24) != 0) {
+            seen[index] = true;
+            queue[size++] = index;
         }
-        // Reserve stronger tones for minority shapes, even on complex artwork.
-        int pivot = 0;
-        for (int n = 0; pivot < 255 && (n += histogram[pivot]) < count * .55f; pivot++) {}
-        float start = Math.max(12f, pivot * .82f);
-        int upper = 255;
-        for (int n = 0; upper > 0 && (n += histogram[upper]) <= count / 40; upper--) {}
-        float range = Math.max(55f, Math.min(165f, upper - start));
-        float mixRatio = Math.min(1f, clampedStrength / 100f);
-        float boost = Math.max(0f, (clampedStrength - 100) / 50f);
-        float invWidth = 1f / Math.max(1, right - left);
-        float invHeight = 1f / Math.max(1, bottom - top);
-        for (int i = 0; i < len; ) {
-            int y = i / w;
-            int rowEnd = i + Math.min(w, len - i);
-            float pos = clamp01((y - top) * invHeight);
-            float wash = clamp01(1f - pos / (glass ? .50f : .55f));
-            int base = blend(palette[1], palette[0], wash);
-            for (; i < rowEnd; i++) {
-                int p = px[i];
-                if ((p >>> 24) == 0) continue;
-                float x = clamp01((i % w - left) * invWidth);
-                float tone = clamp01((structureDistance(p, dominant) - start) / range);
-                tone *= 1.55f - .55f * tone;
-                int detail = blend(palette[2], palette[3],
-                        (.28f + .22f * pos + .15f * boost) * tone);
-                if (tone > .5f && (p >> 16 & 255) - (p & 255) > 55) {
-                    detail = blend(detail, palette[4], .52f);
-                }
-                int color = blend(base, detail, tone);
-                if (boost > 0f) color = blend(color, palette[0], boost * .20f * wash);
-                if (glass) {
-                    float sheen = clamp01(1f - Math.abs(pos + .42f * x - .52f) * 4.6f);
-                    color = blend(color, palette[2], clamp01(pos + .25f * x - .82f) * .30f);
-                    color = blend(color, 0xffffff, sheen * (.42f - .32f * tone));
-                }
-                if (hueShiftDeg != 0) color = shiftSubjectHue(color, hueShiftDeg, 1f);
-                if (mixRatio < 0.999f) {
-                    color = blend(p & 0x00ffffff, color, mixRatio);
-                }
-                px[i] = (p & 0xff000000) | color;
-            }
-        }
+        return size;
+    }
+
+    private static float spot(float focus, float x, float y, float cx, float cy, float ax, float ay) {
+        float dx = x - cx, dy = y - cy;
+        float t = clamp01(1f - focus * (ax * dx * dx + ay * dy * dy));
+        return t * t;
     }
 
     private static int structureDistance(int p, int body) {

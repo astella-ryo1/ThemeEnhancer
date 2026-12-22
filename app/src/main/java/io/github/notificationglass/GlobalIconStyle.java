@@ -104,6 +104,8 @@ final class GlobalIconStyle {
     private static final ThreadLocal<Drawable> CURRENT_MASK_DRAWABLE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> IN_CONVERT_GUARD = new ThreadLocal<>();
     private static final Object BASE_BACKDROP_LOCK = new Object();
+    private static final float ADAPTED_BG_DIFF_HI = 26f;
+    private static final float ADAPTED_BG_DIFF_SPAN = 12f;
     private static final String ICON_STYLE_SIG_FILE = "ng_icon_style_sig.txt";
     private static final LruCache<String, byte[]> CACHE = new LruCache<>(128);
     private static volatile String hookedPackage = "";
@@ -512,18 +514,18 @@ final class GlobalIconStyle {
                     int style = (effectMask & ThemePreferences.THIRD_PARTY_ICON_TINT_GRADIENT) != 0
                             ? ThemePreferences.readIconStyle(ctx)
                             : ThemePreferences.ICON_STYLE_DEFAULT;
-                    int accent = style == ThemePreferences.ICON_STYLE_GRADIENT ? resolveTileAccent(ctx) : -1;
+                    int accent = style == ThemePreferences.ICON_STYLE_DEFAULT ? -1 : resolveTileAccent(ctx);
                     int glossStrength = ThemePreferences.readThirdPartyIconGlossStrength(ctx);
                     int gradientStrength = ThemePreferences.readThirdPartyIconGradientStrength(ctx);
                     int gradientHue = ThemePreferences.readThirdPartyIconGradientHue(ctx);
-                    Bitmap stripped = prepareThirdPartyIcon(src, CURRENT_MASK_DRAWABLE.get(), mode,
+                    PreparedIcon stripped = prepareThirdPartyIcon(src, CURRENT_MASK_DRAWABLE.get(), mode,
                             effectMask, style, accent,
                             glossStrength, gradientStrength, gradientHue);
                     if (stripped != null) {
-                        param.setObjectExtra("ng_stripped_fg", stripped);
+                        param.setObjectExtra("ng_stripped_fg", stripped.bitmap());
                         param.setObjectExtra("ng_user_scale", scale);
                         param.setObjectExtra("ng_radius", ThemePreferences.readThirdPartyIconRadius(ctx));
-                        param.setObjectExtra("ng_crop", ThemePreferences.readThirdPartyIconCrop(ctx));
+                        param.setObjectExtra("ng_crop", stripped.fullFrame() ? 1f : ThemePreferences.readThirdPartyIconCrop(ctx));
                     } else if (explicitEffect && effectMask != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
                         param.setObjectExtra("ng_unstripped_effect", Boolean.TRUE);
                         param.setObjectExtra("ng_effect_mask", effectMask);
@@ -729,9 +731,11 @@ final class GlobalIconStyle {
         }
     }
 
+    private record PreparedIcon(Bitmap bitmap, boolean fullFrame) {}
+
     // Returns non-null only when foreground extraction succeeds so stripped icons
     // use normalized layout scaling while unstripped icons stay on the native mask path.
-    private static Bitmap prepareThirdPartyIcon(
+    private static PreparedIcon prepareThirdPartyIcon(
             Bitmap src, Drawable original, int mode, int effectMask,
             int style, int accent,
             int glossStrength, int gradientStrength, int gradientHue) {
@@ -741,6 +745,19 @@ final class GlobalIconStyle {
         float ratio = Math.min(1f, 256f / Math.max(w, h));
         int width = Math.max(1, Math.round(w * ratio));
         int height = Math.max(1, Math.round(h * ratio));
+        if (mode == IconMatte.AUTO && style == ThemePreferences.ICON_STYLE_GRADIENT
+                && (effectMask & ThemePreferences.THIRD_PARTY_ICON_TINT_GRADIENT) != 0
+                && gradientStrength > 0) {
+            Bitmap art = fullArtworkLayer(original, width, height);
+            if (art != null) {
+                int[] px = new int[width * height];
+                art.getPixels(px, 0, width, 0, 0, width, height);
+                boolean fullFrame = IconMatte.renderArtwork(px, width, height, accent, gradientStrength, gradientHue,
+                        (effectMask & ThemePreferences.THIRD_PARTY_ICON_TINT_GLOSS) != 0 ? glossStrength : 0);
+                art.setPixels(px, 0, width, 0, 0, width, height);
+                return new PreparedIcon(art, fullFrame);
+            }
+        }
         Bitmap sample = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(sample);
         Rect bounds = new Rect(0, 0, width, height);
@@ -764,10 +781,10 @@ final class GlobalIconStyle {
             return null;
         }
         if (effectMask != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF) {
-            return applyThirdPartyEffectMask(mark, effectMask, style, accent,
+            mark = applyThirdPartyEffectMask(mark, effectMask, style, accent,
                     glossStrength, gradientStrength, gradientHue, true);
         }
-        return mark;
+        return new PreparedIcon(mark, false);
     }
 
     private static Bitmap applyThirdPartyEffectMask(Bitmap target, int effectMask, int style, int accent,
@@ -783,16 +800,8 @@ final class GlobalIconStyle {
         int[] px = new int[mw * mh];
         target.getPixels(px, 0, mw, 0, 0, mw, mh);
         if (wantGradient) {
-            int[] palette = switch (style) {
-                case ThemePreferences.ICON_STYLE_GRADIENT -> IconMatte.accentPalette(accent);
-                case ThemePreferences.ICON_STYLE_GLASS -> IconMatte.glassPalette();
-                default -> IconMatte.themePalette();
-            };
-            IconMatte.applyThemeGradient(px, mw, mh, palette, style == ThemePreferences.ICON_STYLE_GLASS,
-                    gradientStrength, gradientHue);
-            if (wantGloss) {
-                IconMatte.applyGlossOverlay(px, mw, mh, glossStrength);
-            }
+            IconMatte.applyStyleMaterial(px, mw, mh, style, accent,
+                    gradientStrength, gradientHue, wantGloss ? glossStrength : 0);
         } else {
             IconMatte.applyFrostedMist(px, mw, mh, glossStrength);
         }
@@ -802,6 +811,31 @@ final class GlobalIconStyle {
             target.recycle();
         }
         return tinted;
+    }
+
+    private static Bitmap fullArtworkLayer(Drawable original, int width, int height) {
+        if (!(original instanceof AdaptiveIconDrawable adaptive)) return null;
+        Drawable layer = adaptive.getForeground();
+        if (layer == null) return null;
+        // Test at a fixed size so the launcher and the preview classify the same source alike.
+        Bitmap probe = Bitmap.createBitmap(112, 112, Bitmap.Config.ARGB_8888);
+        Rect saved = new Rect(layer.getBounds());
+        try {
+            layer.setBounds(0, 0, 112, 112);
+            layer.draw(new Canvas(probe));
+            int[] pixels = new int[112 * 112];
+            probe.getPixels(pixels, 0, 112, 0, 0, 112, 112);
+            if (!IconMatte.fullArtwork(pixels, 112, 112)) return null;
+            Bitmap full = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            layer.setBounds(0, 0, width, height);
+            layer.draw(new Canvas(full));
+            return full;
+        } catch (RuntimeException ignored) {
+            return null;
+        } finally {
+            layer.setBounds(saved);
+            probe.recycle();
+        }
     }
 
     static boolean canAutoRemoveBackground(Drawable original) {
@@ -1615,7 +1649,7 @@ final class GlobalIconStyle {
     private static String computeSignature(Context ctx) {
         boolean effective = ThemePreferences.isModuleEffective(ctx);
         int style = effective ? ThemePreferences.readIconStyle(ctx) : ThemePreferences.ICON_STYLE_DEFAULT;
-        int accent = style == ThemePreferences.ICON_STYLE_GRADIENT ? resolveTileAccent(ctx) : -1;
+        int accent = style == ThemePreferences.ICON_STYLE_DEFAULT ? -1 : resolveTileAccent(ctx);
         int ornament = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? LockWallpaper.resolveControlCenterOrnament(ctx)
                 : ThemeGradientOrnaments.ORNAMENT_SNOWFLAKE;
@@ -1648,8 +1682,8 @@ final class GlobalIconStyle {
                 ? mp.gradientContrast() : MaterialParams.DEFAULT_GRADIENT_CONTRAST;
         int gSaturation = style == ThemePreferences.ICON_STYLE_GRADIENT
                 ? mp.gradientSaturation() : MaterialParams.DEFAULT_GRADIENT_SATURATION;
-        String globalSig = "|ge13:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
-        String tintSig = "|cs14:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
+        String globalSig = "|ge14:" + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
+        String tintSig = (style == ThemePreferences.ICON_STYLE_GRADIENT ? "|cs21:" : "|cs17:") + tintMode + ":" + glossStrength + ":" + gradientStrength + ":" + gradientHue;
         return "v15|" + style + "|" + accent + "|" + ornament + "|" + radius + "|" + cropPct + "|" + scalePct
                 + "|" + gOrnament + "|" + gContrast + "|" + gSaturation + globalSig
                 + (removeBg ? "|rb6:" + ThemePreferences.iconRules(ctx).hashCode() + tintSig : "")
@@ -3000,7 +3034,7 @@ final class GlobalIconStyle {
                         }
                         int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
                                 Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
-                        float bgMask = ba >= 16 ? clamp01((68f - diff) / 26f) : 0f;
+                        float bgMask = ba >= 16 ? clamp01((ADAPTED_BG_DIFF_HI - diff) / ADAPTED_BG_DIFF_SPAN) : 0f;
                         mask = Math.max(bgMask, rimMask);
                     } else {
                         mask = clamp01((radial - 0.48f) / 0.18f);
@@ -3094,7 +3128,7 @@ final class GlobalIconStyle {
                     if (ba >= 16) {
                         int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
                                 Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
-                        bgKeep = clamp01((52f - diff) / 24f);
+                        bgKeep = clamp01((ADAPTED_BG_DIFF_HI - diff) / ADAPTED_BG_DIFF_SPAN);
                     }
                 }
                 float innerWeight = 1f - bgKeep;
@@ -3257,7 +3291,7 @@ final class GlobalIconStyle {
                         }
                         int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
                                 Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
-                        float bgMask = ba >= 16 ? clamp01((68f - diff) / 26f) : 0f;
+                        float bgMask = ba >= 16 ? clamp01((ADAPTED_BG_DIFF_HI - diff) / ADAPTED_BG_DIFF_SPAN) : 0f;
                         shell = Math.max(bgMask, rimMask);
                     } else {
                         shell = clamp01((radial - 0.48f) / 0.18f);
@@ -3659,7 +3693,7 @@ final class GlobalIconStyle {
             if (ba >= 16) {
                 int diff = Math.max(Math.abs(r - ((bc >>> 16) & 0xff)),
                         Math.max(Math.abs(g - ((bc >>> 8) & 0xff)), Math.abs(b - (bc & 0xff))));
-                bgKeep = clamp01((52f - diff) / 24f);
+                bgKeep = clamp01((ADAPTED_BG_DIFF_HI - diff) / ADAPTED_BG_DIFF_SPAN);
             }
         } else {
             bgKeep = clamp01((radial - 0.56f) / 0.18f);
@@ -3925,14 +3959,15 @@ final class GlobalIconStyle {
         Bitmap sizedSrc = Bitmap.createScaledBitmap(rawAppIcon, w, h, true);
         Paint drawPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         if (removeBg) {
-            Bitmap mark = prepareThirdPartyIcon(sizedSrc, rawAppDrawable, mode, tintMode,
+            PreparedIcon prepared = prepareThirdPartyIcon(sizedSrc, rawAppDrawable, mode, tintMode,
                     style, accent, glossStrength, gradientStrength, gradientHue);
-            if (mark != null) {
+            if (prepared != null) {
+                Bitmap mark = prepared.bitmap();
                 if (sizedSrc != rawAppIcon) sizedSrc.recycle();
                 int winW = Math.max(16, Math.round(w * .74f));
                 int winH = Math.max(16, Math.round(h * .74f));
                 Bitmap normalized = renderNormalizedForeground(mark, winW, winH, result.getDensity(),
-                        scale, radiusDelta, crop);
+                        scale, radiusDelta, prepared.fullFrame() ? 1f : crop);
                 mark.recycle();
                 if (normalized != null) {
                     int left = (w - winW) / 2, top = (h - winH) / 2;

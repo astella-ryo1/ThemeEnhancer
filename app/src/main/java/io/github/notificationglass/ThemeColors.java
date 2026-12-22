@@ -180,7 +180,8 @@ final class ThemeColors {
         if (deficit <= 0.005f) {
             return origL;
         }
-        return Math.min(0.91f, origL + Math.min(0.095f, deficit * 0.90f));
+        float cap = Math.max(0.91f, origL);
+        return Math.min(cap, origL + Math.min(0.095f, deficit * 0.90f));
     }
 
     static boolean isUltraPalePastel(int accent) {
