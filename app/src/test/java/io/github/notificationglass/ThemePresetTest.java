@@ -37,6 +37,9 @@ public final class ThemePresetTest {
         check(def.cards() == ThemePreset.SURFACE_DEFAULT, "DEFAULT cards must be DEFAULT");
         check(def.background() == ThemePreset.BG_DEFAULT, "DEFAULT background must be DEFAULT");
         check(def.iconStyle() == ThemePreset.ICON_DEFAULT, "DEFAULT iconStyle must be DEFAULT");
+        checkSharedBaseline(def, "DEFAULT");
+        check(!def.browserHideSearchCard(), "DEFAULT browserHideSearchCard must be false");
+        check(!def.otaCard(), "DEFAULT otaCard must be false");
 
         ThemePreset.Spec solid = ThemePreset.specFor(ThemePreset.SOLID, ThemePreset.BG_DEFAULT);
         check(solid.style() == Style.COLOR, "SOLID style must be COLOR");
@@ -57,6 +60,9 @@ public final class ThemePresetTest {
         check(solid.cards() == ThemePreset.SURFACE_COLOR && solid.background() == ThemePreset.BG_COLOR,
                 "SOLID surface mismatch");
         check(solid.iconStyle() == ThemePreset.ICON_GRADIENT, "SOLID iconStyle must be GRADIENT");
+        checkSharedBaseline(solid, "SOLID");
+        check(!solid.browserHideSearchCard(), "SOLID browserHideSearchCard must be false");
+        check(!solid.otaCard(), "SOLID otaCard must be false");
 
         ThemePreset.Spec glass = ThemePreset.specFor(ThemePreset.GLASS, ThemePreset.BG_COLOR);
         check(glass.style() == Style.FLAT_GLASS, "GLASS style must be FLAT_GLASS");
@@ -73,6 +79,9 @@ public final class ThemePresetTest {
         check(glass.cards() == ThemePreset.SURFACE_FLAT_GLASS, "GLASS cards mismatch");
         check(glass.background() == ThemePreset.BG_LOCK, "GLASS must switch COLOR bg to LOCK");
         check(glass.iconStyle() == ThemePreset.ICON_GLASS, "GLASS iconStyle must be GLASS");
+        checkSharedBaseline(glass, "GLASS");
+        check(glass.browserHideSearchCard() && glass.otaCard(),
+                "GLASS must enable browserHideSearchCard and otaCard");
 
         ThemePreset.Spec liquid = ThemePreset.specFor(ThemePreset.LIQUID_GLASS, ThemePreset.BG_PRESET);
         check(liquid.style() == Style.LIQUID_GLASS, "LIQUID_GLASS style mismatch");
@@ -91,6 +100,9 @@ public final class ThemePresetTest {
         check(liquid.cards() == ThemePreset.SURFACE_LIQUID_GLASS, "LIQUID_GLASS cards mismatch");
         check(liquid.background() == ThemePreset.BG_PRESET, "LIQUID_GLASS must preserve PRESET bg");
         check(liquid.iconStyle() == ThemePreset.ICON_GLASS, "LIQUID_GLASS iconStyle must be GLASS");
+        checkSharedBaseline(liquid, "LIQUID_GLASS");
+        check(liquid.browserHideSearchCard() && liquid.otaCard(),
+                "LIQUID_GLASS must enable browserHideSearchCard and otaCard");
 
         boolean rejectedCustom = false;
         try {
@@ -99,6 +111,17 @@ public final class ThemePresetTest {
             rejectedCustom = true;
         }
         check(rejectedCustom, "CUSTOM must not have a concrete spec");
+    }
+
+    private static void checkSharedBaseline(ThemePreset.Spec spec, String label) {
+        check(spec.lockCardShift(), label + " lockCardShift must be true");
+        check(spec.lockHighRefreshRate(), label + " lockHighRefreshRate must be true");
+        check(spec.lockPageBgSync(), label + " lockPageBgSync must be true");
+        check(spec.lockCyclicSwipe(), label + " lockCyclicSwipe must be true");
+        check(spec.lockBlankTapPages() == ThemePreset.LOCK_BLANK_TAP_ALL,
+                label + " lockBlankTapPages must be LOCK_BLANK_TAP_ALL");
+        check(spec.chibiWallpaperFollow(), label + " chibiWallpaperFollow must be true");
+        check(spec.cardClockThemeGradient(), label + " cardClockThemeGradient must be true");
     }
 
     private static void testResolveGlassBackground() {
@@ -143,22 +166,59 @@ public final class ThemePresetTest {
                 true,
                 true, ThemePreset.RENDER_LOCK,
                 ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
-                ThemePreset.ICON_DEFAULT);
+                ThemePreset.ICON_DEFAULT,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, false);
         check(ThemePreset.detectInitialPreset(solidDefaultIcon, false, false, true) == ThemePreset.CUSTOM,
                 "With zip icon support, wrong iconStyle must yield CUSTOM");
         check(ThemePreset.detectInitialPreset(solidDefaultIcon, false, false, false) == ThemePreset.SOLID,
                 "Without zip icon support, iconStyle must be ignored");
 
-        // ConfigBackup.defaults() reset baseline (Style.OFF, all off) -> NONE (-1).
+        // Flipping any baseline optimization or optional component flag must yield CUSTOM.
+        ThemePreset.Spec solidMissingShift = new ThemePreset.Spec(
+                Style.COLOR, true,
+                ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
+                true, false, false, false,
+                false, false, false, false,
+                true,
+                true, ThemePreset.RENDER_LOCK,
+                ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
+                ThemePreset.ICON_GRADIENT,
+                false, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, false);
+        check(ThemePreset.detectInitialPreset(solidMissingShift, false, false, true) == ThemePreset.CUSTOM,
+                "Missing lockCardShift must yield CUSTOM");
+
+        ThemePreset.Spec solidWithOta = new ThemePreset.Spec(
+                Style.COLOR, true,
+                ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
+                true, false, false, false,
+                false, false, false, false,
+                true,
+                true, ThemePreset.RENDER_LOCK,
+                ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
+                ThemePreset.ICON_GRADIENT,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, true);
+        check(ThemePreset.detectInitialPreset(solidWithOta, false, false, true) == ThemePreset.CUSTOM,
+                "SOLID with otaCard=true must yield CUSTOM");
+
+        // ConfigBackup.defaults() reset baseline (Style.OFF, qsTheme=true, rest off) -> NONE (-1).
         ThemePreset.Spec resetBaseline = new ThemePreset.Spec(
                 Style.OFF, false,
                 ThemePreset.VOLUME_DEFAULT, ThemePreset.POWER_DEFAULT,
-                false, false, false, false,
+                true, false, false, false,
                 false, false, false, false,
                 false,
                 false, ThemePreset.RENDER_SYSTEM,
                 ThemePreset.SURFACE_DEFAULT, ThemePreset.BG_DEFAULT,
-                ThemePreset.ICON_DEFAULT);
+                ThemePreset.ICON_DEFAULT,
+                false, false, false, false, 0,
+                false, false,
+                false, false);
         check(ThemePreset.detectInitialPreset(resetBaseline, false, false, true) == ThemePreset.NONE,
                 "Reset baseline must yield NONE");
 
@@ -171,7 +231,10 @@ public final class ThemePresetTest {
                 true,
                 true, ThemePreset.RENDER_LOCK,
                 ThemePreset.SURFACE_LIQUID_GLASS, ThemePreset.BG_LOCK,
-                ThemePreset.ICON_GLASS);
+                ThemePreset.ICON_GLASS,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                true, true);
         check(ThemePreset.detectInitialPreset(mixed, false, false, true) == ThemePreset.CUSTOM,
                 "Mixed config must yield CUSTOM");
         check(ThemePreset.detectInitialPreset(null, false, false, true) == ThemePreset.NONE,

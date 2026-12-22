@@ -44,6 +44,8 @@ final class ThemePreset {
     static final int BG_PRESET = 3;
     static final int BG_CUSTOM = 4;
 
+    static final int LOCK_BLANK_TAP_ALL = (1 << 0) | (1 << 1) | (1 << 2);
+
     private ThemePreset() {
     }
 
@@ -65,7 +67,16 @@ final class ThemePreset {
             int colorMode,
             int cards,
             int background,
-            int iconStyle
+            int iconStyle,
+            boolean lockCardShift,
+            boolean lockHighRefreshRate,
+            boolean lockPageBgSync,
+            boolean lockCyclicSwipe,
+            int lockBlankTapPages,
+            boolean chibiWallpaperFollow,
+            boolean cardClockThemeGradient,
+            boolean browserHideSearchCard,
+            boolean otaCard
     ) {}
 
     static boolean isPresetMode(int preset) {
@@ -86,10 +97,10 @@ final class ThemePreset {
 
     static String noteFor(int preset) {
         return switch (preset) {
-            case DEFAULT -> "默认：系统通知，其余保持原样";
-            case SOLID -> "纯色：统一主题纯色与渐变图标";
-            case GLASS -> "玻璃：磨砂透底玻璃与玻璃图标";
-            case LIQUID_GLASS -> "液态玻璃：折射高光与玻璃图标";
+            case DEFAULT -> "系统外观 + 锁屏与桌面基础优化";
+            case SOLID -> "默认基础 + 主题纯色与渐变图标";
+            case GLASS -> "默认基础 + 磨砂玻璃与组件优化";
+            case LIQUID_GLASS -> "默认基础 + 液态折射与组件优化";
             case CUSTOM -> "自定义：已展开功能菜单自由微调";
             default -> "未选择预设 · 可点选档位或自定义";
         };
@@ -113,7 +124,10 @@ final class ThemePreset {
                     true,
                     false, RENDER_SYSTEM,
                     SURFACE_DEFAULT, BG_DEFAULT,
-                    ICON_DEFAULT);
+                    ICON_DEFAULT,
+                    true, true, true, true, LOCK_BLANK_TAP_ALL,
+                    true, true,
+                    false, false);
             case SOLID -> new Spec(
                     Style.COLOR, true,
                     VOLUME_COLOR, POWER_COLOR,
@@ -122,7 +136,10 @@ final class ThemePreset {
                     true,
                     true, RENDER_LOCK,
                     SURFACE_COLOR, BG_COLOR,
-                    ICON_GRADIENT);
+                    ICON_GRADIENT,
+                    true, true, true, true, LOCK_BLANK_TAP_ALL,
+                    true, true,
+                    false, false);
             case GLASS -> new Spec(
                     Style.FLAT_GLASS, true,
                     VOLUME_FLAT_GLASS, POWER_FLAT_GLASS,
@@ -131,7 +148,10 @@ final class ThemePreset {
                     true,
                     true, RENDER_LOCK,
                     SURFACE_FLAT_GLASS, glassBg,
-                    ICON_GLASS);
+                    ICON_GLASS,
+                    true, true, true, true, LOCK_BLANK_TAP_ALL,
+                    true, true,
+                    true, true);
             case LIQUID_GLASS -> new Spec(
                     Style.LIQUID_GLASS, true,
                     VOLUME_LIQUID_GLASS_NO_LIQUID, POWER_LIQUID_GLASS,
@@ -140,7 +160,10 @@ final class ThemePreset {
                     true,
                     true, RENDER_LOCK,
                     SURFACE_LIQUID_GLASS, glassBg,
-                    ICON_GLASS);
+                    ICON_GLASS,
+                    true, true, true, true, LOCK_BLANK_TAP_ALL,
+                    true, true,
+                    true, true);
             default -> throw new IllegalArgumentException("Not a concrete preset mode: " + preset);
         };
     }
@@ -186,7 +209,16 @@ final class ThemePreset {
                 && current.colorMode() == target.colorMode()
                 && current.cards() == target.cards()
                 && current.background() == target.background()
-                && iconMatches;
+                && iconMatches
+                && current.lockCardShift() == target.lockCardShift()
+                && current.lockHighRefreshRate() == target.lockHighRefreshRate()
+                && current.lockPageBgSync() == target.lockPageBgSync()
+                && current.lockCyclicSwipe() == target.lockCyclicSwipe()
+                && current.lockBlankTapPages() == target.lockBlankTapPages()
+                && current.chibiWallpaperFollow() == target.chibiWallpaperFollow()
+                && current.cardClockThemeGradient() == target.cardClockThemeGradient()
+                && current.browserHideSearchCard() == target.browserHideSearchCard()
+                && current.otaCard() == target.otaCard();
     }
 
     private static boolean isResetBaseline(Spec current, boolean supportsZipIconStyle) {
@@ -195,7 +227,7 @@ final class ThemePreset {
                 && !current.bannerSync()
                 && current.volumeStyle() == VOLUME_DEFAULT
                 && current.powerSliderStyle() == POWER_DEFAULT
-                && !current.qsTheme()
+                && current.qsTheme()
                 && !current.ongoingSnowflakes()
                 && !current.notificationDarkSolid()
                 && !current.tileBlurStyle()
@@ -203,10 +235,20 @@ final class ThemePreset {
                 && !current.sliderLiquidEffect()
                 && !current.fluidCloudGlass()
                 && !current.lockNotificationGlass()
+                && !current.darkTheme()
                 && !current.colorEnabled()
                 && current.colorMode() == RENDER_SYSTEM
                 && current.cards() == SURFACE_DEFAULT
                 && current.background() == BG_DEFAULT
-                && iconDefault;
+                && iconDefault
+                && !current.lockCardShift()
+                && !current.lockHighRefreshRate()
+                && !current.lockPageBgSync()
+                && !current.lockCyclicSwipe()
+                && current.lockBlankTapPages() == 0
+                && !current.chibiWallpaperFollow()
+                && !current.cardClockThemeGradient()
+                && !current.browserHideSearchCard()
+                && !current.otaCard();
     }
 }

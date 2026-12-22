@@ -9415,7 +9415,16 @@ public final class ControlActivity extends Activity {
                 render.effectiveMode(-1, (follow & ThemePreferences.FOLLOW_COLOR) != 0),
                 surface.cards(),
                 surface.background(),
-                ThemePreferences.readIconStyle(this));
+                ThemePreferences.readIconStyle(this),
+                ThemePreferences.readLockCardShift(this),
+                ThemePreferences.readLockHighRefreshRate(this),
+                ThemePreferences.readLockPageBgSync(this),
+                ThemePreferences.readLockCyclicSwipe(this),
+                ThemePreferences.readLockBlankTapPages(this),
+                ThemePreferences.readChibiWallpaperFollow(this),
+                ThemePreferences.readCardClockThemeGradient(this),
+                ThemePreferences.readBrowserHideSearchCard(this),
+                ThemePreferences.readOtaCard(this));
         boolean hasScopeSurfaceOverride = false;
         for (SurfaceOptions.Choice choice : surface.scopes()) {
             if (choice.cards() != SurfaceOptions.INHERIT || choice.background() != SurfaceOptions.INHERIT) {
@@ -9522,7 +9531,16 @@ public final class ControlActivity extends Activity {
                 .putExtra(LOCK_NOTIFICATION_GLASS, spec.lockNotificationGlass())
                 .putExtra(DARK_THEME, spec.darkTheme())
                 .putExtra(RENDER_OPTIONS, nextRender.encode())
-                .putExtra(SURFACE_OPTIONS, nextSurface.encode());
+                .putExtra(SURFACE_OPTIONS, nextSurface.encode())
+                .putExtra(LOCK_CARD_SHIFT, spec.lockCardShift())
+                .putExtra(LOCK_HIGH_REFRESH_RATE, spec.lockHighRefreshRate())
+                .putExtra(LOCK_PAGE_BG_SYNC, spec.lockPageBgSync())
+                .putExtra(LOCK_CYCLIC_SWIPE, spec.lockCyclicSwipe())
+                .putExtra(LOCK_BLANK_TAP_PAGES, spec.lockBlankTapPages())
+                .putExtra(CHIBI_WALLPAPER_FOLLOW, spec.chibiWallpaperFollow())
+                .putExtra(CARD_CLOCK_THEME_GRADIENT, spec.cardClockThemeGradient())
+                .putExtra(BROWSER_HIDE_SEARCH_CARD, spec.browserHideSearchCard())
+                .putExtra(OTA_CARD, spec.otaCard());
         if (GlobalIconStyle.currentIconPackProfile(this).supportsZipStyle()) {
             intent.putExtra(ICON_STYLE, spec.iconStyle());
         }
