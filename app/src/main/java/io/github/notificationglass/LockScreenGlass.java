@@ -20,6 +20,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -34,8 +35,7 @@ final class LockScreenGlass {
 
     private final BooleanSupplier enabled;
     private final BooleanSupplier themedLockWallpaper;
-    private final BooleanSupplier fluidCloudGlass;
-    private final BooleanSupplier lockNotificationGlass;
+    private final IntSupplier lockIslandStyle;
     private final BooleanSupplier lockCardShift;
     private final WeakHashMap<View, Surface> surfaces = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> drawTargets = new WeakHashMap<>();
@@ -52,21 +52,19 @@ final class LockScreenGlass {
     private Method getTopPadding;
 
     LockScreenGlass(BooleanSupplier enabled, BooleanSupplier themedLockWallpaper,
-            BooleanSupplier fluidCloudGlass, BooleanSupplier lockNotificationGlass,
-            BooleanSupplier lockCardShift) {
+            IntSupplier lockIslandStyle, BooleanSupplier lockCardShift) {
         this.enabled = enabled;
         this.themedLockWallpaper = themedLockWallpaper;
-        this.fluidCloudGlass = fluidCloudGlass;
-        this.lockNotificationGlass = lockNotificationGlass;
+        this.lockIslandStyle = lockIslandStyle;
         this.lockCardShift = lockCardShift;
     }
 
-    boolean fluidCloudGlassEnabled() {
-        return fluidCloudGlass.getAsBoolean();
+    int lockStyle() {
+        return lockIslandStyle.getAsInt();
     }
 
-    boolean lockNotificationGlassEnabled() {
-        return lockNotificationGlass.getAsBoolean();
+    boolean hasLockStyle() {
+        return lockStyle() != ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT;
     }
 
     void initialize(KeyguardManager keyguard) {
@@ -109,11 +107,20 @@ final class LockScreenGlass {
         return backdrop.drawFrosted(canvas, owner);
     }
 
+    boolean drawLiveBackdrop(Canvas canvas, View owner) {
+        return backdrop.draw(canvas, owner);
+    }
+
     Surface surface(View view, float radius, int alpha) {
+        return surface(view, radius, alpha, ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS);
+    }
+
+    Surface surface(View view, float radius, int alpha, int styleMode) {
         track(view);
         Surface result = surfaces.computeIfAbsent(view, host -> new Surface(host, backdrop));
         result.setCornerRadius(radius);
         result.setAlpha(alpha);
+        result.setStyleMode(styleMode);
         return result;
     }
 
@@ -246,7 +253,7 @@ final class LockScreenGlass {
             protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
                 View host = (View) param.args[0];
                 track(host);
-                if (!isLockedIncludingDoze() || !lockNotificationGlassEnabled()) {
+                if (!isLockedIncludingDoze() || !hasLockStyle()) {
                     return;
                 }
                 Object geometry = provider.get(param.thisObject);
@@ -254,7 +261,7 @@ final class LockScreenGlass {
                         || !(clipPath.invoke(geometry) instanceof Path mask) || mask.isEmpty()) {
                     return;
                 }
-                Surface glass = surface(host, area.height() * .5f, 255);
+                Surface glass = surface(host, area.height() * .5f, 255, lockStyle());
                 glass.setBounds(area);
                 glass.draw((Canvas) param.args[1], mask);
                 param.setResult(null);
@@ -283,7 +290,7 @@ final class LockScreenGlass {
                 }
                 int left = Math.max(0, Math.min(scrolled.getInt(view), view.getWidth() - width));
                 bounds.set(left, 0, Math.min(left + width, view.getWidth()), view.getHeight());
-                Surface glass = surface(view, 21 * view.getResources().getDisplayMetrics().density, 255);
+                Surface glass = surface(view, 21 * view.getResources().getDisplayMetrics().density, 255, lockStyle());
                 glass.setBounds(bounds);
                 glass.draw((Canvas) param.args[0]);
                 // The original onDraw registers its own blur. The controls are drawn by dispatchDraw.
@@ -294,7 +301,7 @@ final class LockScreenGlass {
 
     boolean usesMediaGlass(View view) {
         if (!MEDIA.equals(view.getClass().getName()) || !view.isAttachedToWindow()
-                || !isLockedIncludingDoze() || !fluidCloudGlassEnabled()) {
+                || !isLockedIncludingDoze() || !hasLockStyle()) {
             return false;
         }
         if (status != SHADE_LOCKED) {
@@ -382,6 +389,7 @@ final class LockScreenGlass {
         private final LiveLockBackdrop backdrop;
         private float radius;
         private int alpha = 255;
+        private int styleMode = ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS;
         private Shader tint;
         private Shader rim;
 
@@ -397,6 +405,10 @@ final class LockScreenGlass {
 
         void setCornerRadius(float radius) {
             this.radius = radius;
+        }
+
+        void setStyleMode(int styleMode) {
+            this.styleMode = styleMode;
         }
 
         @Override
@@ -436,8 +448,63 @@ final class LockScreenGlass {
             }
             View view = host.get();
             if (view != null && !continuous) {
-                LiquidGlass.setUniformRadius(glassCorners, rounded);
                 boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                if (styleMode == ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM) {
+                    int save = canvas.save();
+                    try {
+                        canvas.clipRect(area.left, area.top + trimTop, area.right, area.bottom - trimBottom);
+                        canvas.clipPath(mask);
+                        if (backdrop != null) {
+                            backdrop.drawFrosted(canvas, view);
+                        }
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setShader(null);
+                        int frost = night ? 0x3414181F : 0x2A14181F;
+                        paint.setColor(frost);
+                        paint.setAlpha(((frost >>> 24) & 0xff) * alpha / 255);
+                        canvas.drawRect(area, paint);
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
+                    return;
+                }
+                if (styleMode == ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS) {
+                    int save = canvas.save();
+                    try {
+                        canvas.clipRect(area.left, area.top + trimTop, area.right, area.bottom - trimBottom);
+                        boolean drawn = false;
+                        if (backdrop != null) {
+                            drawn = LiquidGlass.drawFlatGlassBackdrop(canvas, view, area, mask, alpha,
+                                    (recording, padded) -> backdrop.draw(recording, view));
+                            if (!drawn) {
+                                int fallbackSave = canvas.save();
+                                try {
+                                    canvas.clipPath(mask);
+                                    backdrop.drawFrosted(canvas, view);
+                                } finally {
+                                    canvas.restoreToCount(fallbackSave);
+                                }
+                            }
+                        }
+                        int contrastSave = canvas.save();
+                        try {
+                            canvas.clipPath(mask);
+                            paint.setStyle(Paint.Style.FILL);
+                            paint.setShader(null);
+                            int backing = night ? 0x20101826 : 0x28141E2E;
+                            paint.setColor(backing);
+                            paint.setAlpha(((backing >>> 24) & 0xff) * alpha / 255);
+                            canvas.drawRect(area, paint);
+                        } finally {
+                            canvas.restoreToCount(contrastSave);
+                        }
+                        LiquidGlass.drawFlatGlassOverlay(canvas, view, area, mask, alpha, false);
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
+                    return;
+                }
+                LiquidGlass.setUniformRadius(glassCorners, rounded);
                 int bodyTint = night ? 0x38101826 : 0x46141e2e;
                 int save = canvas.save();
                 try {

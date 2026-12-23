@@ -27,6 +27,7 @@ import de.robv.android.xposed.XC_MethodHook;
 
 final class ShutdownAppearance {
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
+    private final HardwareBackdrop backdropBlur = new HardwareBackdrop();
     private static final String SHUTDOWN = "com.oplus.systemui.shutdown.";
 
     private final BooleanSupplier enabled;
@@ -237,17 +238,22 @@ final class ShutdownAppearance {
                 rect.roundOut(barBounds);
                 LiquidGlass.setUniformRadius(glassCorners, corner);
                 boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                boolean hasBackdrop = follow != null && follow.enabled()
+                        && follow.params().transparency() < 100;
+                boolean hardware = false;
                 boolean refracted = false;
-                if (follow != null && follow.enabled()) {
-                    liveBlur.removeBlur(view);
-                    refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, barBounds, glassCorners,
-                            barPath, 3.5f, 24f, 26f, .42f, alpha,
-                            (recording, padded) -> follow.drawPageLensBackdrop(recording, padded, view, night, 255, true));
+                if (!hasBackdrop) {
+                    hardware = liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
                 } else {
-                    liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
+                    liveBlur.removeBlur(view);
+                }
+                if (!hardware && follow != null && follow.enabled()) {
+                    refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, barBounds, glassCorners,
+                            barPath, 3.5f, 24f, 26f, .42f, follow.shadeGlassOpacity(alpha),
+                            (recording, padded) -> follow.drawPageLensBackdrop(recording, padded, view, night, 255, true));
                 }
                 LiquidGlass.drawSpecularOverlay(canvas, view, barBounds, glassCorners, barPath,
-                        true, !refracted, alpha, 0x3c0e1626);
+                        true, !(hardware || refracted), alpha, 0x3c0e1626);
             }
         } finally {
             canvas.restoreToCount(save);
@@ -306,6 +312,11 @@ final class ShutdownAppearance {
         int style = activeStyle();
         if (style != ThemePreferences.POWER_SLIDER_GLASS
                 && style != ThemePreferences.POWER_SLIDER_FLAT_GLASS) liveBlur.clear();
+        LockWallpaper follow = wallpaper.get();
+        if (!enabled.getAsBoolean() || follow == null || !follow.enabled()
+                || follow.params().transparency() <= 0 || follow.params().backdropBlur() <= 0) {
+            backdropBlur.clear();
+        }
         List.copyOf(views.keySet()).forEach(View::invalidate);
         List.copyOf(backdrops.keySet()).forEach(Drawable::invalidateSelf);
     }
@@ -313,7 +324,6 @@ final class ShutdownAppearance {
     private final class ShutdownBackdropDrawable extends DrawableWrapper {
         private WeakReference<View> host;
         private int alpha;
-        private final Paint scrim = new Paint();
 
         ShutdownBackdropDrawable(Drawable original, View view) {
             super(original);
@@ -328,14 +338,28 @@ final class ShutdownAppearance {
             if (view == null && getCallback() instanceof View callbackView) {
                 view = callbackView;
             }
-            if (enabled.getAsBoolean() && follow != null && follow.enabled() && view != null) {
+            if (enabled.getAsBoolean() && follow != null && follow.pageWallpaperReady() && view != null) {
                 follow.observeView(view);
-                if (follow.drawGeneralPageBackdrop(canvas, getBounds(), view,
-                        ThemeBackgrounds.systemNight(view.getResources()), alpha)) {
-                    scrim.setAlpha(0x38 * alpha / 255);
-                    canvas.drawRect(getBounds(), scrim);
+                Rect bounds = getBounds();
+                if (alpha <= 0 || bounds.isEmpty()) {
+                    backdropBlur.removeBlur(view);
                     return;
                 }
+                SurfaceOptions.BackgroundParams params = follow.params();
+                int transparency = params.transparency();
+                int blurPct = params.backdropBlur();
+                if (transparency > 0 && blurPct > 0) {
+                    backdropBlur.drawBackdropBlur(view, canvas, bounds, blurPct, alpha);
+                } else {
+                    backdropBlur.removeBlur(view);
+                }
+                if (follow.drawPageBackdrop(canvas, bounds, view,
+                        ThemeBackgrounds.systemNight(view.getResources()), alpha, null)) {
+                    return;
+                }
+                backdropBlur.removeBlur(view);
+            } else if (view != null) {
+                backdropBlur.removeBlur(view);
             }
             super.draw(canvas);
         }
@@ -343,6 +367,15 @@ final class ShutdownAppearance {
         @Override
         public void setAlpha(int alpha) {
             this.alpha = alpha;
+            if (alpha <= 0) {
+                View view = host.get();
+                if (view == null && getCallback() instanceof View callbackView) {
+                    view = callbackView;
+                }
+                if (view != null) {
+                    backdropBlur.removeBlur(view);
+                }
+            }
             super.setAlpha(alpha);
             invalidateSelf();
         }

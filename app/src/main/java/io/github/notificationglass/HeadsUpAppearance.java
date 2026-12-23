@@ -88,6 +88,7 @@ final class HeadsUpAppearance {
     private final Field rowBackground;
     private final Map<Object, BannerMix> mixes = Collections.synchronizedMap(new WeakHashMap<>());
     private final Map<View, Boolean> darkTextFallback = Collections.synchronizedMap(new WeakHashMap<>());
+    private final Map<View, Boolean> fullScreenDarkText = Collections.synchronizedMap(new WeakHashMap<>());
     private WeakReference<Object> currentLayout = new WeakReference<>(null);
     private WeakReference<View> trackedFullScreenBanner = new WeakReference<>(null);
     private int notificationTitleId;
@@ -207,7 +208,10 @@ final class HeadsUpAppearance {
                         && isBannerRequest(param) && param.args[0] instanceof View row
                         && canBlur(row.getContext()) && param.getResult() instanceof Enum<?> mode) {
                     if (mode.name().startsWith("NO_BLUR") || mode == lightBanner || mode == darkBanner) {
-                        param.setResult(prefersDarkText(row, param.thisObject) ? lightBanner : darkBanner);
+                        // ColorOS polarity: HEADS_UP_MATERIAL_DARK (progress=1f) is the light frosted
+                        // backdrop for dark text ("04.黑色字体"); HEADS_UP_MATERIAL_LIGHT (progress=0f)
+                        // is the dark frosted backdrop for white text ("01.白色字体").
+                        param.setResult(prefersDarkText(row, param.thisObject) ? darkBanner : lightBanner);
                     }
                 }
             }
@@ -412,27 +416,39 @@ final class HeadsUpAppearance {
         Method drawBackground = GlassModule.exact(View.class, "drawBackground", Canvas.class);
         Field boundBanner = GlassModule.field(controller, "boundBanner");
         Field usesBlur = GlassModule.field(container, "mUseBlurBannerBg");
+        Field fullScreenMaterialController = null;
+        try {
+            fullScreenMaterialController = GlassModule.field(controller, "materialColorModeController");
+        } catch (NoSuchFieldException | SecurityException ignored) {
+            // Fall back to system night mode if firmware renames the field.
+        }
+        final Field fsModeControllerField = fullScreenMaterialController;
         GlassModule.addHook(hooks, apply, new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
+            protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
                 if (param.args[0] instanceof View view && enabled.getAsBoolean()
-                        && isLandscape(view) && (style.get() != Style.OFF || isLightLandscape(view))) {
+                        && (style.get() != Style.OFF || stockContrast.getAsBoolean() || isLightLandscape(view))) {
                     trackedFullScreenBanner = new WeakReference<>(view);
                     if (style.get() == Style.LIQUID_GLASS) {
                         outline.prepareBannerLiveBackdrop(view);
                     }
-                    param.args[1] = style.get() != Style.COLOR && isLightLandscape(view) ? normalLight : normalDark;
+                    boolean darkText = fullScreenPrefersDarkText(
+                            view, param.thisObject, fsModeControllerField, usesBlur, container);
+                    fullScreenDarkText.put(view, darkText);
+                    param.args[1] = darkText ? normalLight : normalDark;
                 }
             }
         });
         GlassModule.addHook(hooks, progress, new XC_MethodHook() {
             @Override
-            protected void beforeHookedMethod(MethodHookParam param) throws IllegalAccessException {
+            protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
                 if (boundBanner.get(param.thisObject) instanceof WeakReference<?> reference
-                        && reference.get() instanceof View view
-                        && enabled.getAsBoolean() && isLandscape(view)
-                        && (style.get() != Style.OFF || isLightLandscape(view))) {
-                    param.args[0] = style.get() != Style.COLOR && isLightLandscape(view) ? 1f : 0f;
+                        && reference.get() instanceof View view && enabled.getAsBoolean()
+                        && (style.get() != Style.OFF || stockContrast.getAsBoolean() || isLightLandscape(view))) {
+                    boolean darkText = fullScreenPrefersDarkText(
+                            view, param.thisObject, fsModeControllerField, usesBlur, container);
+                    fullScreenDarkText.put(view, darkText);
+                    param.args[0] = darkText ? 1f : 0f;
                 }
             }
         });
@@ -444,13 +460,19 @@ final class HeadsUpAppearance {
                 }
                 View view = (View) param.thisObject;
                 Style current = style.get();
-                if (current == Style.OFF || !isLandscape(view) || !container.isInstance(view.getParent())) {
+                if (current == Style.OFF || !container.isInstance(view.getParent())) {
                     return;
                 }
-                if (current == Style.GLASS || current != Style.COLOR && usesBlur.getBoolean(view.getParent())) {
+                boolean parentUsesBlur = usesBlur.getBoolean(view.getParent());
+                boolean darkText = Boolean.TRUE.equals(fullScreenDarkText.getOrDefault(view,
+                        current == Style.COLOR
+                                ? outline.solidBannerPrefersDarkText(view,
+                                        ThemeBackgrounds.systemNight(view.getResources()))
+                                : !ThemeBackgrounds.systemNight(view.getResources())));
+                if (current == Style.GLASS && parentUsesBlur) {
                     param.setObjectExtra("fullScreenTint", current);
-                } else if (outline.drawFullScreenSurface(view, (Canvas) param.args[0], current,
-                        isLightLandscape(view))) {
+                    param.setObjectExtra("fullScreenDarkText", darkText);
+                } else if (outline.drawFullScreenSurface(view, (Canvas) param.args[0], current, darkText, true)) {
                     param.setResult(null);
                 }
             }
@@ -459,7 +481,8 @@ final class HeadsUpAppearance {
             protected void afterHookedMethod(MethodHookParam param) {
                 if (!param.hasThrowable() && param.getObjectExtra("fullScreenTint") instanceof Style current) {
                     View view = (View) param.thisObject;
-                    outline.drawFullScreenSurface(view, (Canvas) param.args[0], current, isLightLandscape(view));
+                    boolean darkText = Boolean.TRUE.equals(param.getObjectExtra("fullScreenDarkText"));
+                    outline.drawFullScreenSurface(view, (Canvas) param.args[0], current, darkText, false);
                 }
             }
         });
@@ -584,8 +607,13 @@ final class HeadsUpAppearance {
     }
 
     boolean usesDarkBannerText(View row) throws ReflectiveOperationException {
-        if (style.get() == Style.COLOR || outline.usesLockGlassForRow(row)) {
+        if (outline.usesLockGlassForRow(row)) {
             return false;
+        }
+        if (style.get() == Style.COLOR) {
+            Boolean cached = darkTextFallback.get(row);
+            return cached != null ? cached
+                    : outline.solidBannerPrefersDarkText(row, ThemeBackgrounds.systemNight(row.getResources()));
         }
         if (correctsText() && isLightLandscape(row)) {
             return bannerPalette(row, null) == normalLight;
@@ -704,9 +732,44 @@ final class HeadsUpAppearance {
         return !ThemeBackgrounds.systemNight(row.getResources());
     }
 
+    private boolean fullScreenPrefersDarkText(View view, Object colorController,
+            Field fsModeControllerField, Field usesBlur, Class<?> container)
+            throws ReflectiveOperationException {
+        Object modeController = null;
+        if (fsModeControllerField != null && colorController != null) {
+            Object lazy = fsModeControllerField.get(colorController);
+            if (lazy != null) {
+                modeController = getLazy.invoke(lazy);
+            }
+        }
+        boolean darkBackdrop = !isLightLandscape(view) && (modeController != null
+                ? darkStatusBarBackground(modeController)
+                : ThemeBackgrounds.systemNight(view.getResources()));
+        boolean parentUsesBlur = view.getParent() != null && container.isInstance(view.getParent())
+                && usesBlur.getBoolean(view.getParent());
+        Style current = style.get();
+        if (current == Style.OFF) {
+            // !bannerSync keeps stock banner surface while currentMaterialColor may still be MATERIAL.
+            if (!parentUsesBlur) {
+                return !ThemeBackgrounds.systemNight(view.getResources());
+            }
+            return !darkBackdrop;
+        }
+        if (current == Style.COLOR) {
+            return outline.solidBannerPrefersDarkText(view, darkBackdrop);
+        }
+        if (isLightLandscape(view)) {
+            return true;
+        }
+        return !darkBackdrop;
+    }
+
     private boolean prefersDarkText(View row, Object controller) throws ReflectiveOperationException {
         if (style.get() == Style.COLOR) {
-            return false;
+            boolean darkBackdrop = !isLightLandscape(row) && (controller != null
+                    ? darkStatusBarBackground(controller)
+                    : ThemeBackgrounds.systemNight(row.getResources()));
+            return outline.solidBannerPrefersDarkText(row, darkBackdrop);
         }
         if (isLightLandscape(row)) {
             return true;

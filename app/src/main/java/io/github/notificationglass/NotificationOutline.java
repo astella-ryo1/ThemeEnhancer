@@ -41,6 +41,9 @@ final class NotificationOutline {
     private static final int LIGHT_BANNER = 0x73e5eefb;
     private static final int DARK_BANNER = 0x73182134;
     private static final int BANNER_HW_BLUR_DP = 7;
+    private static final int BANNER_SOLID_BLUR_DP = 14;
+    private static final int BANNER_FLAT_BLUR_DP = 14;
+    private static final float SOLID_DARK_TEXT_LUMA_THRESHOLD = 0.28f;
     private static final float BANNER_FALLBACK_BLUR_DP = 2.5f;
     private static final float BANNER_FALLBACK_REFRACTION_HEIGHT_DP = 22f;
     private static final float BANNER_FALLBACK_REFRACTION_AMOUNT_DP = 26f;
@@ -225,20 +228,25 @@ final class NotificationOutline {
                     param.setResult(null);
                     return;
                 }
+                if (current == Style.COLOR) {
+                    if (shade) {
+                        releaseBannerLiveBackdrop(view);
+                    } else {
+                        releaseBannerRim(view);
+                    }
+                    drawShadeGlass(view, canvas, current, !shade);
+                    if (!shade && bannerArt.getAsInt() >= 0) {
+                        drawClipped(view, canvas, bannerStamp(view, (View) findCardRow(view)), true);
+                    }
+                    param.setResult(null);
+                    return;
+                }
                 releaseBannerLiveBackdrop(view);
                 if (shade && current == Style.GLASS) {
                     LockWallpaper follow = lockWallpaper.get();
                     if (follow != null && follow.enabled() && !hasNativeBlur(view)) {
                         param.setResult(null);
                     }
-                    return;
-                }
-                if (current == Style.COLOR) {
-                    drawShadeGlass(view, canvas, current, !shade);
-                    if (!shade) {
-                        drawClipped(view, canvas, bannerStamp(view, (View) findCardRow(view)), true);
-                    }
-                    param.setResult(null);
                     return;
                 }
             }
@@ -363,7 +371,7 @@ final class NotificationOutline {
 
     private void drawLockBackground(View view, Canvas canvas, Drawable temporary) throws ReflectiveOperationException {
         int alpha = backgroundAlpha(view, temporary);
-        LockScreenGlass.Surface glass = lockGlass.surface(view, radius(view), alpha);
+        LockScreenGlass.Surface glass = lockGlass.surface(view, radius(view), alpha, lockGlass.lockStyle());
         drawClipped(view, canvas, glass, true);
         if (art.enabled() && view.getParent() instanceof View row && rowClass.isInstance(row)
                 && (bannerLayout(view) != null || Boolean.TRUE.equals(isHeadsUp.invoke(row)))) {
@@ -389,23 +397,28 @@ final class NotificationOutline {
         return ThemeColors.apply(darkText ? LIGHT_BANNER : DARK_BANNER, accent.getAsInt());
     }
 
-    boolean drawFullScreenSurface(View view, Canvas canvas, Style current, boolean darkText) {
+    boolean drawFullScreenSurface(View view, Canvas canvas, Style current, boolean darkText,
+            boolean drawSurface) {
         if (current != Style.LIQUID_GLASS || view.getWidth() <= 0 || view.getHeight() <= 0) {
-            releaseBannerLiveBackdrop(view);
+            releaseBannerRim(view);
         }
         if (current == Style.OFF || view.getWidth() <= 0 || view.getHeight() <= 0) {
+            releaseBannerLiveBackdrop(view);
             return false;
         }
-        float radius = 18f * view.getResources().getDisplayMetrics().density;
+        float radius = Math.min(20f * view.getResources().getDisplayMetrics().density,
+                view.getHeight() * 0.5f);
         int left = view.getScrollX();
         int top = view.getScrollY();
         shadeGlassBounds.set(left, top, left + view.getWidth(), top + view.getHeight());
-        if (current != Style.GLASS) {
+        if (drawSurface) {
             shadeGlassArea.set(shadeGlassBounds);
             shadeGlassPath.rewind();
             shadeGlassPath.addRoundRect(shadeGlassArea, radius, radius, Path.Direction.CW);
             LiquidGlass.setUniformRadius(glassCorners, radius);
             drawProgrammaticSurface(view, canvas, current, true, darkText, 255, 0, 0, false);
+        } else {
+            liveBlur.removeBlur(view);
         }
         int artwork = bannerArt.getAsInt();
         if (artwork >= 0) {
@@ -416,7 +429,7 @@ final class NotificationOutline {
                     view.getResources().getDisplayMetrics().density, 60, 20, 12, false);
             stamp.draw(canvas);
         }
-        return current != Style.GLASS;
+        return drawSurface;
     }
 
     private DecorationArt.Stamp bannerStamp(View view, View row) throws ReflectiveOperationException {
@@ -511,13 +524,40 @@ final class NotificationOutline {
         return color >= 0 ? color : RenderOptions.DEFAULT_COLOR;
     }
 
+    static boolean solidFillPrefersDarkText(int bodyArgb, boolean darkBackdrop) {
+        float a = ((bodyArgb >>> 24) & 0xff) / 255f;
+        int bgR = darkBackdrop ? 0x24 : 0xf2;
+        int bgG = darkBackdrop ? 0x28 : 0xf4;
+        int bgB = darkBackdrop ? 0x30 : 0xf8;
+        int r = Math.round(((bodyArgb >>> 16) & 0xff) * a + bgR * (1f - a));
+        int g = Math.round(((bodyArgb >>> 8) & 0xff) * a + bgG * (1f - a));
+        int b = Math.round((bodyArgb & 0xff) * a + bgB * (1f - a));
+        float lum = 0.2126f * linearizeChannel(r)
+                + 0.7152f * linearizeChannel(g)
+                + 0.0722f * linearizeChannel(b);
+        return lum >= SOLID_DARK_TEXT_LUMA_THRESHOLD;
+    }
+
+    private static float linearizeChannel(int value) {
+        float c = Math.max(0f, Math.min(255f, value)) / 255f;
+        return c <= 0.03928f ? c / 12.92f : (float) Math.pow((c + 0.055f) / 1.055f, 2.4);
+    }
+
+    boolean solidBannerPrefersDarkText(View view, boolean darkBackdrop) {
+        MaterialParams mp = MaterialParams.current();
+        int body = darkSolid.getAsBoolean()
+                ? mp.applySolidArgb(notificationColor(view), 0xea)
+                : mp.applySolidArgb(solidCardColor(view), 255);
+        return solidFillPrefersDarkText(body, darkBackdrop);
+    }
+
     private void drawProgrammaticSurface(View view, Canvas canvas, Style current, boolean banner,
             boolean darkText, int alpha, int top, int bottom, boolean opaqueFallback) {
         LockWallpaper follow = lockWallpaper.get();
         boolean night = ThemeBackgrounds.systemNight(view.getResources());
         boolean hasBackdrop = !banner && follow != null && follow.enabled()
                 && follow.params().transparency() < 100;
-        if (current == Style.GLASS && !hasBackdrop
+        if (current == Style.GLASS && !banner && !hasBackdrop
                 && !(opaqueFallback && follow != null && follow.enabled())) {
             return;
         }
@@ -582,7 +622,39 @@ final class NotificationOutline {
                 }
             } else if (current == Style.FLAT_GLASS) {
                 releaseBannerRim(view);
-                if (!banner && !hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                if (banner) {
+                    bannerBlurBounds.set(shadeGlassBounds.left, shadeGlassBounds.top + top,
+                            shadeGlassBounds.right, shadeGlassBounds.bottom - bottom);
+                    boolean hardware = false;
+                    if (MaterialParams.current().glassBlur() > 0) {
+                        hardware = liveBlur.drawHardwareBlur(view, canvas, bannerBlurBounds,
+                                glassCorners, BANNER_FLAT_BLUR_DP, night, alpha);
+                        if (!hardware && bannerBackdrop != null && canvas.isHardwareAccelerated()) {
+                            Object layout = bannerLayout(view);
+                            if (layout != null) {
+                                try {
+                                    Drawable fallback = bannerBackdrop.forView(layout, view);
+                                    if (fallback != null) {
+                                        drawClipped(view, canvas, fallback, true);
+                                        hardware = true;
+                                    }
+                                } catch (ReflectiveOperationException ignored) {
+                                    // Adaptive frosted veil below keeps banner readable.
+                                }
+                            }
+                        }
+                    } else {
+                        liveBlur.removeBlur(view);
+                    }
+                    int veil = darkText
+                            ? (hardware ? 0x58f4f7fc : 0xbcf4f7fc)
+                            : (hardware ? 0x3e121826 : 0xa8121826);
+                    shadePaint.setShader(null);
+                    shadePaint.setStyle(Paint.Style.FILL);
+                    shadePaint.setColor(veil);
+                    shadePaint.setAlpha(Color.alpha(veil) * alpha / 255);
+                    canvas.drawPath(shadeGlassPath, shadePaint);
+                } else if (!hasBackdrop && MaterialParams.current().glassBlur() > 0) {
                     liveBlur.drawHardwareBlur(view, canvas, shadeGlassBounds,
                             glassCorners, 16, night, alpha);
                 } else {
@@ -606,15 +678,51 @@ final class NotificationOutline {
                 float density = view.getResources().getDisplayMetrics().density;
                 MaterialParams mp = MaterialParams.current();
                 boolean useDarkSolid = darkSolid.getAsBoolean();
-                int body = current == Style.COLOR
-                        ? (useDarkSolid ? mp.applySolidArgb(notificationColor(view), 0xea)
-                                : mp.applySolidArgb(solidCardColor(view), 255))
-                        : night ? 0x22000000 : 0x1affffff;
-                int rim = current == Style.COLOR
-                        ? (useDarkSolid
-                                ? (mp.scaleBorderAlpha(banner ? 0x36 : 0x30) << 24) | 0x00ffffff
-                                : (mp.scaleBorderAlpha(banner ? 0x2e : 0x28) << 24) | 0x00ffffff)
-                        : 0x38ffffff;
+                boolean glassBannerBlur = false;
+                int body;
+                int rim;
+                if (current == Style.COLOR) {
+                    body = useDarkSolid ? mp.applySolidArgb(notificationColor(view), 0xea)
+                            : mp.applySolidArgb(solidCardColor(view), 255);
+                    rim = useDarkSolid
+                            ? (mp.scaleBorderAlpha(banner ? 0x36 : 0x30) << 24) | 0x00ffffff
+                            : (mp.scaleBorderAlpha(banner ? 0x2e : 0x28) << 24) | 0x00ffffff;
+                    if (banner) {
+                        if (Color.alpha(body) < 255) {
+                            bannerBlurBounds.set(shadeGlassBounds.left, shadeGlassBounds.top + top,
+                                    shadeGlassBounds.right, shadeGlassBounds.bottom - bottom);
+                            boolean hardware = liveBlur.drawFixedHardwareBlur(view, canvas, bannerBlurBounds,
+                                    glassCorners, BANNER_SOLID_BLUR_DP, alpha);
+                            if (!hardware && bannerBackdrop != null && canvas.isHardwareAccelerated()) {
+                                Object layout = bannerLayout(view);
+                                if (layout != null) {
+                                    try {
+                                        Drawable fallback = bannerBackdrop.forView(layout, view);
+                                        if (fallback != null) {
+                                            drawClipped(view, canvas, fallback, true);
+                                        }
+                                    } catch (ReflectiveOperationException ignored) {
+                                        // Solid tint still covers the banner.
+                                    }
+                                }
+                            }
+                        } else {
+                            liveBlur.removeBlur(view);
+                        }
+                    }
+                } else if (banner) {
+                    bannerBlurBounds.set(shadeGlassBounds.left, shadeGlassBounds.top + top,
+                            shadeGlassBounds.right, shadeGlassBounds.bottom - bottom);
+                    glassBannerBlur = liveBlur.drawFixedHardwareBlur(view, canvas, bannerBlurBounds,
+                            glassCorners, BANNER_FLAT_BLUR_DP, alpha);
+                    body = darkText
+                            ? (glassBannerBlur ? 0x6ef4f7fc : 0xeef4f7fc)
+                            : (glassBannerBlur ? 0x5c141b28 : 0xe6141b28);
+                    rim = darkText ? 0x48ffffff : 0x38ffffff;
+                } else {
+                    body = night ? 0x22000000 : 0x1affffff;
+                    rim = 0x38ffffff;
+                }
                 shadePaint.setStyle(Paint.Style.FILL);
                 Shader gradient = null;
                 Bitmap ongoingGrad = null;
@@ -791,12 +899,12 @@ final class NotificationOutline {
     }
 
     private boolean usesLockGlass(View view) throws IllegalAccessException {
-        if (!lockGlass.isLockedIncludingDoze() || !(view.getParent() instanceof View row)) {
+        if (!lockGlass.isLockedIncludingDoze() || !lockGlass.hasLockStyle()
+                || !(view.getParent() instanceof View row)) {
             return false;
         }
-        boolean normal = lockGlass.lockNotificationGlassEnabled()
-                && rowClass.isInstance(row) && rowBackground.get(row) == view;
-        boolean custom = lockGlass.fluidCloudGlassEnabled() && isCustomRowBackground(view);
+        boolean normal = rowClass.isInstance(row) && rowBackground.get(row) == view;
+        boolean custom = isCustomRowBackground(view);
         return (normal || custom) && (onKeyguard.getBoolean(view) || bannerLayout(view) != null
                 || lockGlass.isLockScreenIncludingDoze() && isInNotificationStack(row));
     }

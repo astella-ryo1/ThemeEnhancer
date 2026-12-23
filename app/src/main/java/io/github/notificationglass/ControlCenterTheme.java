@@ -7,6 +7,7 @@ import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Color;
+import android.graphics.Outline;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
@@ -18,6 +19,7 @@ import android.util.TypedValue;
 import android.util.Xml;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
@@ -49,6 +51,8 @@ final class ControlCenterTheme {
     private static final String QS_PLUGIN = "com.oplus.systemui.plugins.qs.";
     private static final String DEVICE_SDK = "com.oplus.deviceplugin.sdk.";
     private static final String DEVICE_CARD = DEVICE_SDK + "ui.view.separatecardview.";
+    private static final float DEVICE_SQUARE_CORNER_RATIO = 16f / 62f;
+    private static final float DEVICE_RECT_CORNER_RATIO = 19f / 62f;
     private static final String REPOSITORY = QS + "res.data.repository.";
     private static final String RECEIVER = "com.oplusos.systemui.common.receiver.";
     private static final String THEME = "/data/theme/com.android.systemui";
@@ -129,6 +133,10 @@ final class ControlCenterTheme {
     private final Set<Object> listeners = Collections.synchronizedSet(
             Collections.newSetFromMap(new WeakHashMap<>()));
     private final Set<View> devicePanels = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> pendingDeviceAttach = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> pendingDeviceLayout = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> pendingBuiltAttach = Collections.newSetFromMap(new WeakHashMap<>());
+    private final Set<View> pendingBuiltLayout = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<View> resizableTiles = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<View> builtTileTargets = Collections.newSetFromMap(new WeakHashMap<>());
     private final Set<View> largeTiles = Collections.newSetFromMap(new WeakHashMap<>());
@@ -1143,24 +1151,27 @@ final class ControlCenterTheme {
         View deviceCard = findAncestorDeviceCard(target);
         if (deviceCard != null) {
             devicePanels.add(deviceCard);
-            if (target == deviceCard) {
-                syncDeviceCardGlow(deviceCard);
-                return;
+            if (target != deviceCard) {
+                backgrounds.syncTileLiquidGlass(target, false, 0f, null, useStock, 0f);
             }
+            syncDeviceCardGlow(deviceCard);
+            return;
         }
         if (!target.isAttachedToWindow()) {
-            target.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                @Override
-                public void onViewAttachedToWindow(View v) {
-                    v.removeOnAttachStateChangeListener(this);
-                    syncBuiltTileTarget(v);
-                    v.post(() -> syncBuiltTileTarget(v));
-                }
+            if (pendingBuiltAttach.add(target)) {
+                target.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                    @Override
+                    public void onViewAttachedToWindow(View v) {
+                        pendingBuiltAttach.remove(v);
+                        v.removeOnAttachStateChangeListener(this);
+                        syncBuiltTileTarget(v);
+                    }
 
-                @Override
-                public void onViewDetachedFromWindow(View v) {
-                }
-            });
+                    @Override
+                    public void onViewDetachedFromWindow(View v) {
+                    }
+                });
+            }
             return;
         }
         // If this built target lives inside a tracked small/large tile, delegate directly to
@@ -1212,12 +1223,13 @@ final class ControlCenterTheme {
         backgrounds.syncTileLiquidGlass(target,
                 artEnabled.getAsBoolean() && usesTheme(target.getResources()), cornerPx, follow, useStock,
                 fallbackInset);
-        if (!hasSize) {
+        if (!hasSize && pendingBuiltLayout.add(target)) {
             target.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                 @Override
                 public void onLayoutChange(View v, int left, int top, int right, int bottom,
                         int oldLeft, int oldTop, int oldRight, int oldBottom) {
                     if (right > left && bottom > top) {
+                        pendingBuiltLayout.remove(v);
                         v.removeOnLayoutChangeListener(this);
                         syncBuiltTileTarget(v);
                     }
@@ -1321,36 +1333,78 @@ final class ControlCenterTheme {
         return 22f * tile.getResources().getDisplayMetrics().density;
     }
 
+    private static float deviceCardGlassCornerPx(View view, int w, int h, float density,
+            int unifiedDp, boolean isLargeCard) {
+        if (unifiedDp > 0) {
+            float px = unifiedDp * density;
+            return (w > 0 && h > 0) ? Math.min(px, Math.min(w, h) * 0.5f) : px;
+        }
+        if (w > 0 && h > 0) {
+            float bmpRatio = ThemeBackgrounds.measureDrawableCornerRatio(view.getBackground());
+            if (bmpRatio > 0f) {
+                return Math.min(w, h) * bmpRatio;
+            }
+            ViewOutlineProvider provider = view.getOutlineProvider();
+            if (provider != null && provider != ViewOutlineProvider.BACKGROUND) {
+                try {
+                    Outline out = new Outline();
+                    provider.getOutline(view, out);
+                    float or = out.getRadius();
+                    if (Float.isFinite(or) && or > 0f && or <= Math.min(w, h) * 0.5f) {
+                        return or;
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+        if (isLargeCard) {
+            return (w > 0 && h > 0 && Math.min(w, h) < Math.round(110f * density))
+                    ? Math.min(w, h) * DEVICE_RECT_CORNER_RATIO : 22f * density;
+        }
+        return (w > 0 && h > 0) ? Math.min(w, h) * DEVICE_SQUARE_CORNER_RATIO : 16f * density;
+    }
+
     private void syncDeviceCardGlow(View view) {
         if (view.getClass().getName().startsWith(DEVICE_CARD)) {
+            backgrounds.applyCornerOutline(view);
             float density = view.getResources().getDisplayMetrics().density;
             int unifiedDp = backgrounds.cornerRadiusDp();
-            float cornerPx = (unifiedDp > 0 ? unifiedDp : 22f) * density;
             int w = view.getWidth();
             int h = view.getHeight();
             boolean isLargeCard = w > 0 && h > 0
                     && (Math.max(w, h) > Math.min(w, h) * 1.25f || Math.min(w, h) >= Math.round(110f * density));
-            backgrounds.syncTileGlow(view,
-                    artEnabled.getAsBoolean() && usesTheme(view.getResources()) && isLargeCard, cornerPx);
+            boolean show = artEnabled.getAsBoolean() && usesTheme(view.getResources());
+            float glassCornerPx = deviceCardGlassCornerPx(view, w, h, density, unifiedDp, isLargeCard);
+            backgrounds.syncTileGlow(view, show && isLargeCard, glassCornerPx);
             LockWallpaper follow = wallpaperSupplier != null ? wallpaperSupplier.get() : null;
-            float glassCornerPx = isLargeCard ? cornerPx : 0f;
-            backgrounds.syncTileLiquidGlass(view,
-                    artEnabled.getAsBoolean() && usesTheme(view.getResources()), glassCornerPx, follow, useStock, 0f);
+            backgrounds.syncTileLiquidGlass(view, show, glassCornerPx, follow, useStock, 0f);
             if (!view.isAttachedToWindow()) {
-                view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
-                    @Override
-                    public void onViewAttachedToWindow(View v) {
-                        v.removeOnAttachStateChangeListener(this);
-                        syncDeviceCardGlow(v);
-                        v.post(() -> syncDeviceCardGlow(v));
-                    }
+                if (pendingDeviceAttach.add(view)) {
+                    view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                        @Override
+                        public void onViewAttachedToWindow(View v) {
+                            pendingDeviceAttach.remove(v);
+                            v.removeOnAttachStateChangeListener(this);
+                            syncDeviceCardGlow(v);
+                        }
 
+                        @Override
+                        public void onViewDetachedFromWindow(View v) {
+                        }
+                    });
+                }
+            } else if ((w == 0 || h == 0) && pendingDeviceLayout.add(view)) {
+                view.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
                     @Override
-                    public void onViewDetachedFromWindow(View v) {
+                    public void onLayoutChange(View v, int left, int top, int right, int bottom,
+                            int oldLeft, int oldTop, int oldRight, int oldBottom) {
+                        if (right > left && bottom > top) {
+                            pendingDeviceLayout.remove(v);
+                            v.removeOnLayoutChangeListener(this);
+                            syncDeviceCardGlow(v);
+                        }
                     }
                 });
-            } else if (w == 0 || h == 0) {
-                view.post(() -> syncDeviceCardGlow(view));
             }
             return;
         }

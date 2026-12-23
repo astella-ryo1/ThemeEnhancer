@@ -46,6 +46,18 @@ final class ThemePreset {
 
     static final int LOCK_BLANK_TAP_ALL = (1 << 0) | (1 << 1) | (1 << 2);
 
+    static final int FLUID_DEFAULT = 0;
+    static final int FLUID_SYSTEM = 1;
+    static final int FLUID_FLAT_GLASS = 2;
+    static final int FLUID_LIQUID_GLASS = 3;
+
+    static final int LOCK_CHARGING_DEFAULT = 0;
+    static final int LOCK_CHARGING_FOLLOW = 1;
+    static final int LOCK_CHARGING_CHIBI = 2;
+
+    static final int WALLPAPER_EFFECT_DEFAULT = 0;
+    static final int WALLPAPER_EFFECT_FOLLOW = 1;
+
     private ThemePreset() {
     }
 
@@ -60,8 +72,8 @@ final class ThemePreset {
             boolean tileBlurStyle,
             boolean tileLiquidGlass,
             boolean sliderLiquidEffect,
-            boolean fluidCloudGlass,
-            boolean lockNotificationGlass,
+            int fluidCloudStyle,
+            int lockIslandStyle,
             boolean darkTheme,
             boolean colorEnabled,
             int colorMode,
@@ -76,7 +88,10 @@ final class ThemePreset {
             boolean chibiWallpaperFollow,
             boolean cardClockThemeGradient,
             boolean browserHideSearchCard,
-            boolean otaCard
+            boolean otaCard,
+            int lockChargingStyle,
+            int wallpaperEffect,
+            int desktopBgMode
     ) {}
 
     static boolean isPresetMode(int preset) {
@@ -120,50 +135,54 @@ final class ThemePreset {
                     Style.GLASS, false,
                     VOLUME_DEFAULT, POWER_DEFAULT,
                     false, false, false, false,
-                    false, false, false, false,
+                    false, false, FLUID_SYSTEM, FLUID_SYSTEM,
                     true,
                     false, RENDER_SYSTEM,
                     SURFACE_DEFAULT, BG_DEFAULT,
                     ICON_DEFAULT,
                     true, true, true, true, LOCK_BLANK_TAP_ALL,
                     true, true,
-                    false, false);
+                    false, false,
+                    LOCK_CHARGING_FOLLOW, WALLPAPER_EFFECT_FOLLOW, BG_LOCK);
             case SOLID -> new Spec(
                     Style.COLOR, true,
                     VOLUME_COLOR, POWER_COLOR,
                     true, false, false, false,
-                    false, false, false, false,
+                    false, false, FLUID_SYSTEM, FLUID_SYSTEM,
                     true,
                     true, RENDER_LOCK,
                     SURFACE_COLOR, BG_COLOR,
                     ICON_GRADIENT,
                     true, true, true, true, LOCK_BLANK_TAP_ALL,
                     true, true,
-                    false, false);
+                    false, false,
+                    LOCK_CHARGING_FOLLOW, WALLPAPER_EFFECT_FOLLOW, BG_LOCK);
             case GLASS -> new Spec(
                     Style.FLAT_GLASS, true,
                     VOLUME_FLAT_GLASS, POWER_FLAT_GLASS,
                     true, false, false, false,
-                    false, false, false, false,
+                    false, false, FLUID_FLAT_GLASS, FLUID_FLAT_GLASS,
                     true,
                     true, RENDER_LOCK,
                     SURFACE_FLAT_GLASS, glassBg,
                     ICON_GLASS,
                     true, true, true, true, LOCK_BLANK_TAP_ALL,
                     true, true,
-                    true, true);
+                    true, true,
+                    LOCK_CHARGING_FOLLOW, WALLPAPER_EFFECT_FOLLOW, BG_LOCK);
             case LIQUID_GLASS -> new Spec(
                     Style.LIQUID_GLASS, true,
                     VOLUME_LIQUID_GLASS_NO_LIQUID, POWER_LIQUID_GLASS,
                     true, false, false, false,
-                    true, false, true, true,
+                    true, false, FLUID_LIQUID_GLASS, FLUID_LIQUID_GLASS,
                     true,
                     true, RENDER_LOCK,
                     SURFACE_LIQUID_GLASS, glassBg,
                     ICON_GLASS,
                     true, true, true, true, LOCK_BLANK_TAP_ALL,
                     true, true,
-                    true, true);
+                    true, true,
+                    LOCK_CHARGING_FOLLOW, WALLPAPER_EFFECT_FOLLOW, BG_LOCK);
             default -> throw new IllegalArgumentException("Not a concrete preset mode: " + preset);
         };
     }
@@ -202,8 +221,8 @@ final class ThemePreset {
                 && current.tileBlurStyle() == target.tileBlurStyle()
                 && current.tileLiquidGlass() == target.tileLiquidGlass()
                 && current.sliderLiquidEffect() == target.sliderLiquidEffect()
-                && current.fluidCloudGlass() == target.fluidCloudGlass()
-                && current.lockNotificationGlass() == target.lockNotificationGlass()
+                && current.fluidCloudStyle() == target.fluidCloudStyle()
+                && current.lockIslandStyle() == target.lockIslandStyle()
                 && current.darkTheme() == target.darkTheme()
                 && current.colorEnabled() == target.colorEnabled()
                 && current.colorMode() == target.colorMode()
@@ -218,7 +237,10 @@ final class ThemePreset {
                 && current.chibiWallpaperFollow() == target.chibiWallpaperFollow()
                 && current.cardClockThemeGradient() == target.cardClockThemeGradient()
                 && current.browserHideSearchCard() == target.browserHideSearchCard()
-                && current.otaCard() == target.otaCard();
+                && current.otaCard() == target.otaCard()
+                && current.lockChargingStyle() == target.lockChargingStyle()
+                && current.wallpaperEffect() == target.wallpaperEffect()
+                && current.desktopBgMode() == target.desktopBgMode();
     }
 
     private static boolean isResetBaseline(Spec current, boolean supportsZipIconStyle) {
@@ -233,8 +255,8 @@ final class ThemePreset {
                 && !current.tileBlurStyle()
                 && !current.tileLiquidGlass()
                 && !current.sliderLiquidEffect()
-                && !current.fluidCloudGlass()
-                && !current.lockNotificationGlass()
+                && current.fluidCloudStyle() == FLUID_DEFAULT
+                && current.lockIslandStyle() == FLUID_DEFAULT
                 && !current.darkTheme()
                 && !current.colorEnabled()
                 && current.colorMode() == RENDER_SYSTEM
@@ -249,6 +271,9 @@ final class ThemePreset {
                 && !current.chibiWallpaperFollow()
                 && !current.cardClockThemeGradient()
                 && !current.browserHideSearchCard()
-                && !current.otaCard();
+                && !current.otaCard()
+                && current.lockChargingStyle() == LOCK_CHARGING_DEFAULT
+                && current.wallpaperEffect() == WALLPAPER_EFFECT_DEFAULT
+                && current.desktopBgMode() == BG_DEFAULT;
     }
 }

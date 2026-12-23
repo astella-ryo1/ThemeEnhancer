@@ -34,6 +34,12 @@ final class ThemePreferences {
     private static final String BANNER_KEY = "io.github.notificationglass.banner_sync";
     private static final String FLUID_CLOUD_GLASS = "io.github.notificationglass.fluid_cloud_glass";
     private static final String LOCK_NOTIFICATION_GLASS = "io.github.notificationglass.lock_notification_glass";
+    private static final String FLUID_CLOUD_STYLE = "io.github.notificationglass.fluid_cloud_style";
+    private static final String LOCK_ISLAND_STYLE = "io.github.notificationglass.lock_island_style";
+    static final int FLUID_CLOUD_STYLE_DEFAULT = 0;
+    static final int FLUID_CLOUD_STYLE_SYSTEM = 1;
+    static final int FLUID_CLOUD_STYLE_FLAT_GLASS = 2;
+    static final int FLUID_CLOUD_STYLE_LIQUID_GLASS = 3;
     private static final String VOLUME_STYLE = "io.github.notificationglass.volume_style";
     static final int VOLUME_STYLE_DEFAULT = 0;
     static final int VOLUME_STYLE_GRADIENT = 1;
@@ -515,12 +521,46 @@ final class ThemePreferences {
         return !Boolean.FALSE.equals(read(context, BANNER_KEY));
     }
 
+    static int readFluidCloudStyle(Context context) {
+        if (context != null) {
+            try {
+                String raw = Settings.Global.getString(context.getContentResolver(), FLUID_CLOUD_STYLE);
+                if (raw != null && !raw.isBlank()) {
+                    int parsed = Integer.parseInt(raw.trim());
+                    if (parsed >= FLUID_CLOUD_STYLE_DEFAULT && parsed <= FLUID_CLOUD_STYLE_LIQUID_GLASS) {
+                        return parsed;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return Boolean.TRUE.equals(read(context, FLUID_CLOUD_GLASS))
+                ? FLUID_CLOUD_STYLE_LIQUID_GLASS : FLUID_CLOUD_STYLE_DEFAULT;
+    }
+
+    static int readLockIslandStyle(Context context) {
+        if (context != null) {
+            try {
+                String raw = Settings.Global.getString(context.getContentResolver(), LOCK_ISLAND_STYLE);
+                if (raw != null && !raw.isBlank()) {
+                    int parsed = Integer.parseInt(raw.trim());
+                    if (parsed >= FLUID_CLOUD_STYLE_DEFAULT && parsed <= FLUID_CLOUD_STYLE_LIQUID_GLASS) {
+                        return parsed;
+                    }
+                }
+            } catch (RuntimeException ignored) {
+            }
+        }
+        return Boolean.TRUE.equals(read(context, LOCK_NOTIFICATION_GLASS))
+                ? FLUID_CLOUD_STYLE_LIQUID_GLASS : FLUID_CLOUD_STYLE_DEFAULT;
+    }
+
     static boolean readFluidCloudGlass(Context context) {
-        return !Boolean.FALSE.equals(read(context, FLUID_CLOUD_GLASS));
+        return readFluidCloudStyle(context) == FLUID_CLOUD_STYLE_LIQUID_GLASS;
     }
 
     static boolean readLockNotificationGlass(Context context) {
-        return !Boolean.FALSE.equals(read(context, LOCK_NOTIFICATION_GLASS));
+        return readLockIslandStyle(context) == FLUID_CLOUD_STYLE_LIQUID_GLASS;
     }
 
     static int readVolumeStyle(Context context) {
@@ -1502,12 +1542,32 @@ final class ThemePreferences {
         return write(context, BANNER_KEY, value);
     }
 
+    static boolean writeFluidCloudStyle(Context context, int style) {
+        int clamped = Math.max(FLUID_CLOUD_STYLE_DEFAULT, Math.min(FLUID_CLOUD_STYLE_LIQUID_GLASS, style));
+        boolean saved = writeStyle(context, FLUID_CLOUD_STYLE, clamped);
+        if (saved) {
+            write(context, FLUID_CLOUD_GLASS, clamped == FLUID_CLOUD_STYLE_LIQUID_GLASS);
+        }
+        return saved;
+    }
+
+    static boolean writeLockIslandStyle(Context context, int style) {
+        int clamped = Math.max(FLUID_CLOUD_STYLE_DEFAULT, Math.min(FLUID_CLOUD_STYLE_LIQUID_GLASS, style));
+        boolean saved = writeStyle(context, LOCK_ISLAND_STYLE, clamped);
+        if (saved) {
+            write(context, LOCK_NOTIFICATION_GLASS, clamped == FLUID_CLOUD_STYLE_LIQUID_GLASS);
+        }
+        return saved;
+    }
+
     static boolean writeFluidCloudGlass(Context context, boolean value) {
-        return write(context, FLUID_CLOUD_GLASS, value);
+        return writeFluidCloudStyle(context,
+                value ? FLUID_CLOUD_STYLE_LIQUID_GLASS : FLUID_CLOUD_STYLE_DEFAULT);
     }
 
     static boolean writeLockNotificationGlass(Context context, boolean value) {
-        return write(context, LOCK_NOTIFICATION_GLASS, value);
+        return writeLockIslandStyle(context,
+                value ? FLUID_CLOUD_STYLE_LIQUID_GLASS : FLUID_CLOUD_STYLE_DEFAULT);
     }
 
     static boolean writeCharacterArt(Context context, boolean value) {

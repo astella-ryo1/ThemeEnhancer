@@ -114,6 +114,8 @@ public final class ControlActivity extends Activity {
     static final String BANNER_SYNC = "banner_sync";
     static final String FLUID_CLOUD_GLASS = "fluid_cloud_glass";
     static final String LOCK_NOTIFICATION_GLASS = "lock_notification_glass";
+    static final String FLUID_CLOUD_STYLE = "fluid_cloud_style";
+    static final String LOCK_ISLAND_STYLE = "lock_island_style";
     static final String LOCK_FOLLOW = "lock_follow";
     static final String SHORTCUT_QUERY = "shortcut_query";
     static final String SHORTCUT_SIDE = "shortcut_side";
@@ -238,6 +240,13 @@ public final class ControlActivity extends Activity {
             ThemePreferences.POWER_SLIDER_FLAT_GLASS,
             ThemePreferences.POWER_SLIDER_GLASS};
     private static final String[] POWER_SLIDER_CHOICES = {"保持原样", "纯色", "玻璃", "液态玻璃"};
+    private static final int[] FLUID_CLOUD_STYLE_VALUES = {
+            ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
+            ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM,
+            ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS,
+            ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS
+    };
+    private static final String[] FLUID_CLOUD_STYLE_CHOICES = {"保持原样", "系统默认", "玻璃", "液态玻璃"};
     private static final String[] ICON_STYLE_CHOICES = {"保持原样", "主题色渐变", "玻璃"};
     private static final int[] THIRD_PARTY_RADIUS_VALUES = {0, 7, 13, 19, 25};
     private static final String[] THIRD_PARTY_RADIUS_CHOICES = {"默认 (54%)", "60%", "65%", "70%", "75%"};
@@ -357,8 +366,8 @@ public final class ControlActivity extends Activity {
     private Switch tileLiquidGlass;
     private Switch sliderLiquidEffect;
     private Switch tileBlurStyle;
-    private Switch fluidCloudGlass;
-    private Switch lockNotificationGlass;
+    private SelectorHolder fluidCloudStyleSelector;
+    private SelectorHolder lockIslandStyleSelector;
 
     private record FeatureSearchItem(String title, String subtitle, String category, int pageIndex, View targetView) {}
     private final List<FeatureSearchItem> featureSearchIndex = new ArrayList<>();
@@ -430,6 +439,7 @@ public final class ControlActivity extends Activity {
     private View bgGeneralPreviewBox;
     private View bgShadePreviewBox;
     private TextView bgPreviewNote;
+    private TextView bgBackdropBlurHint;
     private LinearLayout matPreviewCard;
     private LinearLayout matDrawerCard;
     private View matGlassDrawerWrapper;
@@ -1454,6 +1464,20 @@ public final class ControlActivity extends Activity {
                             updateQsThemeVisibility(next);
                             requestStyle(next);
                         }));
+        fluidCloudStyleSelector = addSelectorRow(styleCard, "流体云样式",
+                null, true,
+                anchor -> ui.showChoicePopup(anchor, FLUID_CLOUD_STYLE_CHOICES,
+                        choiceIndex(FLUID_CLOUD_STYLE_VALUES, ThemePreferences.readFluidCloudStyle(this)),
+                        null, index -> sendControl(
+                                controlIntent().putExtra(FLUID_CLOUD_STYLE, FLUID_CLOUD_STYLE_VALUES[index]),
+                                "正在保存流体云样式…")));
+        lockIslandStyleSelector = addSelectorRow(styleCard, "锁屏岛与卡片样式",
+                null, true,
+                anchor -> ui.showChoicePopup(anchor, FLUID_CLOUD_STYLE_CHOICES,
+                        choiceIndex(FLUID_CLOUD_STYLE_VALUES, ThemePreferences.readLockIslandStyle(this)),
+                        null, index -> sendControl(
+                                controlIntent().putExtra(LOCK_ISLAND_STYLE, FLUID_CLOUD_STYLE_VALUES[index]),
+                                "正在保存锁屏岛与卡片样式…")));
         volumeStyleSelector = addSelectorRow(styleCard, "侧边音量条样式",
                 null, true,
                 anchor -> ui.showChoicePopup(anchor, VOLUME_STYLE_CHOICES,
@@ -1470,8 +1494,8 @@ public final class ControlActivity extends Activity {
                             if (index < 0 || index >= POWER_SLIDER_VALUES.length) return;
                             sendControl(controlIntent().putExtra(POWER_SLIDER_STYLE, POWER_SLIDER_VALUES[index]), "正在保存电源滑块样式…");
                         }));
-        controls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
-        systemUiControls.addAll(List.of(styleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
+        controls.addAll(List.of(styleSelector.row, fluidCloudStyleSelector.row, lockIslandStyleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
+        systemUiControls.addAll(List.of(styleSelector.row, fluidCloudStyleSelector.row, lockIslandStyleSelector.row, volumeStyleSelector.row, powerSliderSelector.row));
 
         LinearLayout styleSpecificOptions = ui.group(notifications);
         styleSpecificOptionsCard = styleSpecificOptions;
@@ -1493,7 +1517,7 @@ public final class ControlActivity extends Activity {
                 enabled -> sendControl(controlIntent().putExtra(TILE_BLUR_STYLE, enabled), "正在保存磁贴模糊样式更改…"));
         tileBlurStyleRow = (View) tileBlurStyle.getTag();
         qsCornerSelector = addSelectorRow(controlCenterOptions, "控制中心统一圆角",
-                "统一磁贴、媒体卡片与滑块圆角", true,
+                null, true,
                 anchor -> ui.showChoicePopup(anchor, QS_CORNER_CHOICES,
                         qsCornerIndex(ThemePreferences.readQsCornerRadius(this)), null,
                         index -> {
@@ -1539,15 +1563,8 @@ public final class ControlActivity extends Activity {
         bannerSync = switchRow(notificationOptions, "启用横幅与通知卡片样式同步",
                 "悬浮横幅与下拉通知卡片保持一致材质", false,
                 enabled -> sendControl(controlIntent().putExtra(BANNER_SYNC, enabled), "正在保存横幅样式…"));
-        fluidCloudGlass = switchRow(notificationOptions, "启用流体云液态玻璃样式",
-                "流体云胶囊、展开卡与锁屏媒体液态玻璃", true,
-                enabled -> sendControl(controlIntent().putExtra(FLUID_CLOUD_GLASS, enabled), "正在保存流体云液态玻璃样式…"));
-        lockNotificationGlass = switchRow(notificationOptions, "启用锁屏通知液态玻璃样式",
-                "锁屏通知胶囊、堆叠与列表应用液态玻璃", true,
-                enabled -> sendControl(controlIntent().putExtra(LOCK_NOTIFICATION_GLASS, enabled), "正在保存锁屏通知液态玻璃样式…"));
         systemUiControls.addAll(List.of(qsTheme, tileBlurStyle, ongoingGradient, notificationDarkSolid, bannerSync, characterArt,
-                autoBrightnessDim, muteVolumeDim, largeTileGlow, tileLiquidGlass, sliderLiquidEffect,
-                fluidCloudGlass, lockNotificationGlass));
+                autoBrightnessDim, muteVolumeDim, largeTileGlow, tileLiquidGlass, sliderLiquidEffect));
         notificationsEmptyCard = addEmptyStateCard(notifications, "模块未生效或已停用「系统界面」作用域，当前无可用通知与控制中心选项");
     }
 
@@ -1596,7 +1613,7 @@ public final class ControlActivity extends Activity {
                             "正在保存主题充电动画设置…");
                 });
         lockChargingSelector = addSelectorRow(chargingFingerprint, "锁屏充电动画样式",
-                "切换原样、跟随壁纸或 Q 版充电动画", true,
+                null, true,
                 anchor -> {
                     int follow = ThemePreferences.readLockFollow(this);
                     int current = ThemePreferences.readChibiCharge(this) ? 2
@@ -1630,7 +1647,7 @@ public final class ControlActivity extends Activity {
                 "下移锁屏通知与媒体卡片避免遮挡人物", false,
                 enabled -> sendControl(controlIntent().putExtra(LOCK_CARD_SHIFT, enabled), "正在保存锁屏卡片下移设置…"));
         lockBlankTapSelector = addSelectorRow(motionGroup, "点击空白切换壁纸页面",
-                "勾选允许点击空白区域切换壁纸的锁屏页面", true,
+                null, true,
                 this::chooseLockBlankTapPages);
         lockHighRefreshRate = switchRow(motionGroup, "启用锁屏动画高帧率",
                 "解除主题引擎 60 帧上限，跟随屏幕刷新率动态调整", true,
@@ -1699,13 +1716,13 @@ public final class ControlActivity extends Activity {
                 null, true,
                 anchor -> chooseSurface(anchor, false, -1));
         pagePresetSelector = addSelectorRow(page, "选择预设壁纸",
-                "从主题 6 款预设壁纸中选择页面背景", true,
+                null, true,
                 anchor -> ui.showChoicePopup(anchor, CustomWallpaperStore.PRESET_TITLES,
                         ThemePreferences.readPagePresetWallpaper(this), null,
                         index -> sendControl(controlIntent().putExtra(PAGE_PRESET_WALLPAPER, index),
                                 "正在保存预设壁纸…")));
         pageCustomWallpaperSelector = addSelectorRow(page, "选择使用的主题壁纸",
-                "从系统主题提取桌面壁纸作为页面背景", true,
+                null, true,
                 anchor -> openThemePicker(PICKER_MODE_PAGE_WALLPAPER, WALLPAPER_PAGE));
         scopeBackgroundsSelector = addSelectorRow(page, "按作用域设置页面背景", null, true,
                 anchor -> chooseScopeSurface(anchor, false, PAGE_SCOPES));
@@ -1718,19 +1735,19 @@ public final class ControlActivity extends Activity {
         LinearLayout desktopGroup = ui.group(wallpaper);
         cardGroups.add(desktopGroup);
         desktopBgModeSelector = addSelectorRow(desktopGroup, "选择桌面背景",
-                "设置桌面壁纸的背景模式", false,
+                null, false,
                 anchor -> ui.showChoicePopup(anchor, BACKGROUND_CHOICES,
                         ThemePreferences.readDesktopBgMode(this), null,
                         index -> sendControl(controlIntent().putExtra(DESKTOP_BG_MODE, index),
                                 "正在保存桌面背景模式…")));
         desktopBgPresetSelector = addSelectorRow(desktopGroup, "选择桌面预设壁纸",
-                "从主题自带 6 款壁纸中选择桌面背景", true,
+                null, true,
                 anchor -> ui.showChoicePopup(anchor, CustomWallpaperStore.PRESET_TITLES,
                         ThemePreferences.readDesktopBgPreset(this), null,
                         index -> sendControl(controlIntent().putExtra(DESKTOP_BG_PRESET, index),
                                 "正在保存桌面预设壁纸…")));
         desktopBgCustomSelector = addSelectorRow(desktopGroup, "选择使用的主题壁纸",
-                "从系统主题中选择并提取主题桌面壁纸作为桌面背景", true,
+                null, true,
                 anchor -> openThemePicker(PICKER_MODE_DESKTOP_WALLPAPER, WALLPAPER_PAGE));
 
         LinearLayout landscapeGroup = ui.group(wallpaper);
@@ -1765,7 +1782,7 @@ public final class ControlActivity extends Activity {
                 enabled -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT_ENABLED, enabled),
                         "正在保存壁纸动态特效开关…"));
         wallpaperEffectSelector = addSelectorRow(chibiEffectGroup, "壁纸动态特效",
-                "保持原样为默认飘雪，跟随锁屏自动匹配", true,
+                null, true,
                 anchor -> ui.showChoicePopup(anchor, WALLPAPER_EFFECT_CHOICES,
                         ThemePreferences.readWallpaperEffect(this), null,
                         index -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT, index),
@@ -1789,13 +1806,13 @@ public final class ControlActivity extends Activity {
         iconGroup = ui.group(iconPage);
         cardGroups.add(iconGroup);
         iconStyleSelector = addSelectorRow(iconGroup, "全局图标样式",
-                "修改桌面图标与文件夹底板，切换后自动刷新", false,
+                null, false,
                 anchor -> { if (!GlobalIconStyle.currentIconPackProfile(this).supportsZipStyle()) return; ui.showChoicePopup(anchor, ICON_STYLE_CHOICES,
                         ThemePreferences.readIconStyle(this), null,
                         index -> sendControl(controlIntent().putExtra(ICON_STYLE, index),
                                 "正在保存全局图标样式…")); });
         customIconStyleSelector = addSelectorRow(iconGroup, "自定义图标样式",
-                "点击配置第三方图标去底、高光与渐变", true,
+                null, true,
                 anchor -> navigate(ICON_CUSTOM_STYLE_PAGE));
 
         LinearLayout iconParamsWrapper = ui.column();
@@ -3584,7 +3601,7 @@ public final class ControlActivity extends Activity {
         previewCard.addView(bgGeneralPreviewBox, previewLayoutParams(118));
         bgShadePreviewBox = buildShadePreview();
         previewCard.addView(bgShadePreviewBox, previewLayoutParams(132));
-        bgPreviewNote = ui.text("透明度和背景模糊仅作用于通知与控制中心界面；通用调整作用于全部启用页面。", 12.5f, ui.secondary);
+        bgPreviewNote = ui.text("透明度和背景模糊作用于通知、控制中心、电源与全局音量界面；通用调整作用于全部启用页面。", 12.5f, ui.secondary);
         previewCard.addView(bgPreviewNote);
 
         bgParamsSectionHeading = section(page, "背景参数调节");
@@ -3606,6 +3623,11 @@ public final class ControlActivity extends Activity {
         LinearLayout shadeRow = sliderRow(shadeContent);
         transparencySlider = backgroundSlider(shadeRow, "透明度", 100, "%", false);
         backdropBlurSlider = backgroundSlider(shadeRow, "背景模糊", 100, "%", true);
+        bgBackdropBlurHint = ui.text("需先调高「透明度」（> 0%）透出底层画面，方可调节背景模糊", 12f, ui.secondary);
+        LinearLayout.LayoutParams blurHintLp = new LinearLayout.LayoutParams(-1, -2);
+        blurHintLp.topMargin = dp(2);
+        blurHintLp.bottomMargin = dp(4);
+        shadeContent.addView(bgBackdropBlurHint, blurHintLp);
 
         addBackgroundDrawer(drawerCard, "通用调整", "图层模糊、亮度、对比度与饱和度",
                 false, true, generalContent, () -> {
@@ -3620,7 +3642,7 @@ public final class ControlActivity extends Activity {
                             surfaces.params().blurRadius()));
                     saveBackgroundParams();
                 });
-        addBackgroundDrawer(drawerCard, "通知与控制中心调整", "透明度与背景模糊",
+        addBackgroundDrawer(drawerCard, "通知与系统浮层调整", "透明度与背景模糊（控制中心、电源、全局音量）",
                 true, false, shadeContent, () -> {
                     SurfaceOptions.BackgroundParams std = SurfaceOptions.BackgroundParams.STANDARD;
                     loadBackgroundSliders(new SurfaceOptions.BackgroundParams(
@@ -5025,7 +5047,7 @@ public final class ControlActivity extends Activity {
             }
         };
         frame.addView(shadeOverlay, new FrameLayout.LayoutParams(-1, -1));
-        frame.addView(previewBadge("通知与控制中心"), badgeLayoutParams());
+        frame.addView(previewBadge("通知、控制中心、电源与全局音量"), badgeLayoutParams());
         return frame;
     }
 
@@ -5109,6 +5131,12 @@ public final class ControlActivity extends Activity {
                 saveBackgroundParams();
             }
         });
+        slider.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if ((l != ol || t != ot || r != or || b != ob) && r - l > 0 && b - t > 0) {
+                v.setSystemGestureExclusionRects(java.util.Collections.singletonList(
+                        new Rect(0, 0, r - l, b - t)));
+            }
+        });
         column.addView(slider, new LinearLayout.LayoutParams(-1, dp(34)));
         controls.add(slider);
         styledSliders.add(slider);
@@ -5116,15 +5144,19 @@ public final class ControlActivity extends Activity {
     }
 
     private void loadBackgroundSliders(SurfaceOptions.BackgroundParams params) {
-        if (layerBlurSlider == null) {
+        if (layerBlurSlider == null || params == null) {
             return;
         }
+        boolean wasSyncing = syncing;
+        syncing = true;
         layerBlurSlider.setProgress(params.layerBlur());
         brightnessSlider.setProgress(params.brightness());
         contrastSlider.setProgress(params.contrast());
         saturationSlider.setProgress(params.saturation());
         transparencySlider.setProgress(params.transparency());
         backdropBlurSlider.setProgress(params.backdropBlur());
+        syncing = wasSyncing;
+        updateDependentSliderStates();
         updateBackgroundPreviews();
     }
 
@@ -5863,8 +5895,10 @@ public final class ControlActivity extends Activity {
         sliderLiquidEffect.setChecked(ThemePreferences.readSliderLiquidEffect(this));
         tileBlurStyle.setChecked(ThemePreferences.readTileBlurStyle(this));
         applyUiBackground();
-        fluidCloudGlass.setChecked(ThemePreferences.readFluidCloudGlass(this));
-        lockNotificationGlass.setChecked(ThemePreferences.readLockNotificationGlass(this));
+        fluidCloudStyleSelector.value.setText(FLUID_CLOUD_STYLE_CHOICES[
+                choiceIndex(FLUID_CLOUD_STYLE_VALUES, ThemePreferences.readFluidCloudStyle(this))]);
+        lockIslandStyleSelector.value.setText(FLUID_CLOUD_STYLE_CHOICES[
+                choiceIndex(FLUID_CLOUD_STYLE_VALUES, ThemePreferences.readLockIslandStyle(this))]);
         lockShortcuts.setChecked(ThemePreferences.readLockShortcuts(this));
         lockSignature.setChecked((LockArtworkProvider.flags(LockArtworkProvider.preferences(this))
                 & LockArtworkProvider.SIGNATURE) != 0);
@@ -6040,7 +6074,16 @@ public final class ControlActivity extends Activity {
             backdropBlurSlider.setEnabled(active && !waiting);
             if (backdropBlurSlider.getParent() instanceof View col) {
                 col.setAlpha(active ? 1f : 0.45f);
+                if (active) {
+                    col.setOnClickListener(null);
+                    col.setClickable(false);
+                } else {
+                    col.setClickable(true);
+                    col.setOnClickListener(v -> Toast.makeText(this,
+                            "请先调高「透明度」，再调节背景模糊", Toast.LENGTH_SHORT).show());
+                }
             }
+            setVisible(bgBackdropBlurHint, !active);
         }
         if (glassDispersionSlider != null && glassRefractionSlider != null) {
             boolean active = sliderValue(glassRefractionSlider, 100) > 0;
@@ -6272,9 +6315,9 @@ public final class ControlActivity extends Activity {
         setVisible(bgShadePreviewBox, bgShadeVisible);
         if (bgPreviewNote != null) {
             bgPreviewNote.setText(bgGeneralVisible && bgShadeVisible
-                    ? "透明度和背景模糊仅作用于通知与控制中心界面；通用调整作用于全部启用页面。"
+                    ? "透明度和背景模糊作用于通知、控制中心、电源与全局音量界面；通用调整作用于全部启用页面。"
                     : bgGeneralVisible ? "通用调整作用于全部启用页面。"
-                    : "透明度和背景模糊仅作用于通知与控制中心界面。");
+                    : "透明度和背景模糊作用于通知、控制中心、电源与全局音量界面。");
         }
         if (layerBlurSlider != null && layerBlurSlider.getParent() instanceof View col) {
             setVisible(col, hasImageBg);
@@ -6291,8 +6334,9 @@ public final class ControlActivity extends Activity {
         boolean qsOptionsVisible = x && (selectedStyle == Style.OFF || qsTheme.isChecked());
         boolean hasGlassConsumer = m && (
                 (x && (selectedStyle == Style.LIQUID_GLASS || selectedStyle == Style.FLAT_GLASS
-                        || fluidCloudGlass.isChecked()
-                        || lockNotificationGlass.isChecked() || (qsOptionsVisible && tileLiquidGlass.isChecked())
+                        || ThemePreferences.readFluidCloudStyle(this) >= ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS
+                        || ThemePreferences.readLockIslandStyle(this) >= ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS
+                        || (qsOptionsVisible && tileLiquidGlass.isChecked())
                         || volumeStyle == ThemePreferences.VOLUME_STYLE_GLASS
                         || volumeStyle == ThemePreferences.VOLUME_STYLE_LIQUID_GLASS
                         || volumeStyle == ThemePreferences.VOLUME_STYLE_FLAT_GLASS
@@ -7053,6 +7097,12 @@ public final class ControlActivity extends Activity {
                 boolean powerSaveFailed = intent.hasExtra(POWER_SLIDER_STYLE)
                         && ThemePreferences.readPowerSliderStyle(ControlActivity.this)
                             != intent.getIntExtra(POWER_SLIDER_STYLE, ThemePreferences.POWER_SLIDER_GLASS);
+                boolean fluidCloudSaveFailed = intent.hasExtra(FLUID_CLOUD_STYLE)
+                        && ThemePreferences.readFluidCloudStyle(ControlActivity.this)
+                            != intent.getIntExtra(FLUID_CLOUD_STYLE, ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT);
+                boolean lockIslandSaveFailed = intent.hasExtra(LOCK_ISLAND_STYLE)
+                        && ThemePreferences.readLockIslandStyle(ControlActivity.this)
+                            != intent.getIntExtra(LOCK_ISLAND_STYLE, ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT);
                 boolean iconStyleSaveFailed = intent.hasExtra(ICON_STYLE)
                         && ThemePreferences.readIconStyle(ControlActivity.this)
                             != intent.getIntExtra(ICON_STYLE, ThemePreferences.ICON_STYLE_DEFAULT);
@@ -7109,7 +7159,8 @@ public final class ControlActivity extends Activity {
                 boolean desktopBgCustomSaveFailed = intent.hasExtra(DESKTOP_BG_CUSTOM_ID)
                         && !ThemePreferences.readDesktopBgCustomId(ControlActivity.this)
                             .equals(String.valueOf(intent.getStringExtra(DESKTOP_BG_CUSTOM_ID)));
-                boolean anySaveFailed = volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
+                boolean anySaveFailed = volumeSaveFailed || powerSaveFailed
+                        || fluidCloudSaveFailed || lockIslandSaveFailed || iconStyleSaveFailed
                         || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
                         || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
                         || thirdPartyGlossSaveFailed || thirdPartyGradientSaveFailed || thirdPartyHueSaveFailed
@@ -7117,7 +7168,8 @@ public final class ControlActivity extends Activity {
                         || pagePresetSaveFailed || pageCustomSaveFailed
                         || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed;
                 boolean isBatchConfig = pendingConfigToast != null || pendingPresetToast != null;
-                if (!isBatchConfig && (isRestart || volumeSaveFailed || powerSaveFailed || iconStyleSaveFailed
+                if (!isBatchConfig && (isRestart || volumeSaveFailed || powerSaveFailed
+                        || fluidCloudSaveFailed || lockIslandSaveFailed || iconStyleSaveFailed
                         || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
                         || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
                         || thirdPartyGlossSaveFailed || thirdPartyGradientSaveFailed || thirdPartyHueSaveFailed
@@ -9399,6 +9451,11 @@ public final class ControlActivity extends Activity {
         boolean ongoing = Boolean.TRUE.equals(ThemePreferences.readNotificationOption(this, ONGOING_SNOWFLAKES));
         boolean darkSolid = Boolean.TRUE.equals(ThemePreferences.readNotificationOption(this, NOTIFICATION_DARK_SOLID));
         boolean dark = Boolean.TRUE.equals(ThemePreferences.read(this));
+        int lockChargingStyle = ThemePreferences.readChibiCharge(this)
+                ? ThemePreset.LOCK_CHARGING_CHIBI
+                : (follow & ThemePreferences.FOLLOW_CHARGING) != 0
+                        ? ThemePreset.LOCK_CHARGING_FOLLOW
+                        : ThemePreset.LOCK_CHARGING_DEFAULT;
         ThemePreset.Spec current = new ThemePreset.Spec(
                 ThemePreferences.readModule(this).style(),
                 ThemePreferences.readBannerSync(this),
@@ -9408,8 +9465,8 @@ public final class ControlActivity extends Activity {
                 ThemePreferences.readTileBlurStyle(this),
                 ThemePreferences.readTileLiquidGlass(this),
                 ThemePreferences.readSliderLiquidEffect(this),
-                ThemePreferences.readFluidCloudGlass(this),
-                ThemePreferences.readLockNotificationGlass(this),
+                ThemePreferences.readFluidCloudStyle(this),
+                ThemePreferences.readLockIslandStyle(this),
                 dark,
                 render.colorEnabled(),
                 render.effectiveMode(-1, (follow & ThemePreferences.FOLLOW_COLOR) != 0),
@@ -9424,7 +9481,10 @@ public final class ControlActivity extends Activity {
                 ThemePreferences.readChibiWallpaperFollow(this),
                 ThemePreferences.readCardClockThemeGradient(this),
                 ThemePreferences.readBrowserHideSearchCard(this),
-                ThemePreferences.readOtaCard(this));
+                ThemePreferences.readOtaCard(this),
+                lockChargingStyle,
+                ThemePreferences.readWallpaperEffect(this),
+                ThemePreferences.readDesktopBgMode(this));
         boolean hasScopeSurfaceOverride = false;
         for (SurfaceOptions.Choice choice : surface.scopes()) {
             if (choice.cards() != SurfaceOptions.INHERIT || choice.background() != SurfaceOptions.INHERIT) {
@@ -9516,6 +9576,11 @@ public final class ControlActivity extends Activity {
                 nextScopes,
                 currentSurface.params());
 
+        int currentFollow = ThemePreferences.readLockFollow(this);
+        int nextFollow = spec.lockChargingStyle() == ThemePreset.LOCK_CHARGING_FOLLOW
+                ? (currentFollow | ThemePreferences.FOLLOW_CHARGING)
+                : (currentFollow & ~ThemePreferences.FOLLOW_CHARGING);
+        boolean nextChibiCharge = spec.lockChargingStyle() == ThemePreset.LOCK_CHARGING_CHIBI;
         Intent intent = controlIntent()
                 .putExtra(STYLE, spec.style().name())
                 .putExtra(BANNER_SYNC, spec.bannerSync())
@@ -9527,8 +9592,8 @@ public final class ControlActivity extends Activity {
                 .putExtra(TILE_BLUR_STYLE, spec.tileBlurStyle())
                 .putExtra(TILE_LIQUID_GLASS, spec.tileLiquidGlass())
                 .putExtra(SLIDER_LIQUID_EFFECT, spec.sliderLiquidEffect())
-                .putExtra(FLUID_CLOUD_GLASS, spec.fluidCloudGlass())
-                .putExtra(LOCK_NOTIFICATION_GLASS, spec.lockNotificationGlass())
+                .putExtra(FLUID_CLOUD_STYLE, spec.fluidCloudStyle())
+                .putExtra(LOCK_ISLAND_STYLE, spec.lockIslandStyle())
                 .putExtra(DARK_THEME, spec.darkTheme())
                 .putExtra(RENDER_OPTIONS, nextRender.encode())
                 .putExtra(SURFACE_OPTIONS, nextSurface.encode())
@@ -9540,7 +9605,11 @@ public final class ControlActivity extends Activity {
                 .putExtra(CHIBI_WALLPAPER_FOLLOW, spec.chibiWallpaperFollow())
                 .putExtra(CARD_CLOCK_THEME_GRADIENT, spec.cardClockThemeGradient())
                 .putExtra(BROWSER_HIDE_SEARCH_CARD, spec.browserHideSearchCard())
-                .putExtra(OTA_CARD, spec.otaCard());
+                .putExtra(OTA_CARD, spec.otaCard())
+                .putExtra(LOCK_FOLLOW, nextFollow)
+                .putExtra(CHIBI_CHARGE, nextChibiCharge)
+                .putExtra(WALLPAPER_EFFECT, spec.wallpaperEffect())
+                .putExtra(DESKTOP_BG_MODE, spec.desktopBgMode());
         if (GlobalIconStyle.currentIconPackProfile(this).supportsZipStyle()) {
             intent.putExtra(ICON_STYLE, spec.iconStyle());
         }

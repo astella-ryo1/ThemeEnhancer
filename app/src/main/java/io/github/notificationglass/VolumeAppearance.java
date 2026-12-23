@@ -81,6 +81,9 @@ final class VolumeAppearance {
     private volatile Class<?> settingsClass;
     private XC_MethodHook.Unhook drawBackgroundHook;
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
+    private final HardwareBackdrop panelBackdropBlur = new HardwareBackdrop();
+    private final ThreadLocal<Boolean> suppressPanelNativeBlur = new ThreadLocal<>();
+    private volatile WeakReference<View> activePanelView = new WeakReference<>(null);
     private final LiveScreenBackdrop liveScreen = new LiveScreenBackdrop();
     private final VolumeLiquidEngine liquidEngine = new VolumeLiquidEngine();
     private final Path trackPath = new Path();
@@ -215,6 +218,14 @@ final class VolumeAppearance {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         Object target = param.thisObject;
+                        if (target instanceof View panelView
+                                && (activePanelView.get() == panelView
+                                        || (panels.size() > 1 && panels.containsKey(panelView)))) {
+                            if (ownsPanelBackdrop(wallpaper.get())) {
+                                param.setResult(null);
+                            }
+                            return;
+                        }
                         Class<?> slider = sliderClass;
                         if (slider != null && slider.isInstance(target)) {
                             if (volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT) {
@@ -606,6 +617,11 @@ final class VolumeAppearance {
                 radius, radius, Path.Direction.CW);
     }
 
+    private boolean ownsPanelBackdrop(LockWallpaper follow) {
+        return volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT
+                && follow != null && follow.pageWallpaperReady();
+    }
+
     private void drawFlatGlassBackdrop(View view, Canvas canvas, Rect bounds, float corner, View panel,
             boolean expanded, boolean settings, boolean night, LockWallpaper follow) {
         int offsetX = !settings && bounds.left == 0 ? view.getPaddingLeft() : 0;
@@ -618,7 +634,8 @@ final class VolumeAppearance {
                 return;
             }
         }
-        if ((expanded || settings) && follow != null && follow.enabled()) {
+        if ((expanded || settings) && follow != null && follow.enabled()
+                && follow.params().transparency() < 100) {
             liveBlur.removeBlur(view);
             liveScreen.releaseTarget(view);
             boolean dim = ThemeBackgrounds.systemNight(view.getResources());
@@ -627,7 +644,7 @@ final class VolumeAppearance {
                     ? (state == null || !Float.isFinite(state.amount)
                             ? 255 : Math.max(0, Math.min(255, Math.round(255 * state.amount))))
                     : 255;
-            LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, alpha,
+            LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, follow.shadeGlassOpacity(alpha),
                     (recording, padded) -> {
                         if (offsetX != 0 || offsetY != 0) {
                             int s = recording.save();
@@ -671,7 +688,8 @@ final class VolumeAppearance {
                 return true;
             }
         }
-        if (follow != null && follow.enabled()) {
+        if (follow != null && follow.enabled()
+                && (!(expanded || settings) || follow.params().transparency() < 100)) {
             liveBlur.removeBlur(view);
             boolean dim = ThemeBackgrounds.systemNight(view.getResources());
             Panel state = panels.get(panel);
@@ -679,9 +697,10 @@ final class VolumeAppearance {
                     ? (state == null || !Float.isFinite(state.amount)
                             ? 255 : Math.max(0, Math.min(255, Math.round(255 * state.amount))))
                     : 255;
+            int glassAlpha = (expanded || settings) ? follow.shadeGlassOpacity(alpha) : alpha;
             return LiquidGlass.drawRefractedBackdrop(canvas, view, bounds, glassCorners, trackPath,
                     settings ? 4f : 3.5f, settings ? 10f : 12f, settings ? 10f : 14f,
-                    settings ? .32f : .36f, alpha,
+                    settings ? .32f : .36f, glassAlpha,
                     (recording, padded) -> {
                         if (offsetX != 0 || offsetY != 0) {
                             int s = recording.save();
@@ -751,6 +770,7 @@ final class VolumeAppearance {
                 }
                 Object owner = param.thisObject;
                 if (owner != null && dialogRoot.get(owner) instanceof View view) {
+                    activePanelView = new WeakReference<>(view);
                     Panel panel = panels.computeIfAbsent(view, ignored -> new Panel());
                     if (panel.owner.get() == null) {
                         Object volumeInteractor = interactor.invoke(owner);
@@ -760,6 +780,7 @@ final class VolumeAppearance {
                     }
                     if (prepare.equals(param.method)) {
                         panel.amount = Float.NaN;
+                        panelBackdropBlur.removeBlur(view);
                         if (isGlassMode(volumeStyle.getAsInt())) {
                             liveScreen.prepareForShow(view);
                         }
@@ -769,9 +790,35 @@ final class VolumeAppearance {
         };
         GlassModule.addHook(hooks, initialize, register);
         GlassModule.addHook(hooks, prepare, register);
+        try {
+            Class<?> animHelper = GlassModule.load(loader, VOLUME + "utils.material.OplusVolumeAutoBlurAnimHelper");
+            Class<?> autoBlurClass = GlassModule.load(loader,
+                    "com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable");
+            GlassModule.addHook(hooks, GlassModule.exact(animHelper, "applyBlurAmount",
+                    autoBlurClass, float.class), new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (Boolean.TRUE.equals(suppressPanelNativeBlur.get())) {
+                        param.args[1] = 0f;
+                    }
+                }
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
         GlassModule.addHook(hooks, panelAmount, new XC_MethodHook() {
             @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (ownsPanelBackdrop(wallpaper.get())) {
+                    suppressPanelNativeBlur.set(Boolean.TRUE);
+                    param.setObjectExtra("suppressVolumePanelBlur", Boolean.TRUE);
+                }
+            }
+
+            @Override
             protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                if (Boolean.TRUE.equals(param.getObjectExtra("suppressVolumePanelBlur"))) {
+                    suppressPanelNativeBlur.remove();
+                }
                 if (param.hasThrowable()) {
                     return;
                 }
@@ -791,6 +838,9 @@ final class VolumeAppearance {
                     return;
                 }
                 float amount = Float.isFinite(requested) ? Math.max(0, Math.min(1, requested)) : 0;
+                if (amount <= 0f) {
+                    panelBackdropBlur.removeBlur(view);
+                }
                 if (amount != panel.amount) {
                     panel.amount = amount;
                     if (volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT) {
@@ -808,7 +858,12 @@ final class VolumeAppearance {
             protected void beforeHookedMethod(MethodHookParam param) {
                 View view = (View) param.thisObject;
                 Panel panel = panels.get(view);
-                if (panel == null || volumeStyle.getAsInt() == VOLUME_STYLE_DEFAULT) {
+                if (panel == null) {
+                    return;
+                }
+                LockWallpaper follow = wallpaper.get();
+                if (!ownsPanelBackdrop(follow)) {
+                    panelBackdropBlur.removeBlur(view);
                     return;
                 }
                 try {
@@ -816,17 +871,26 @@ final class VolumeAppearance {
                     float amount = !Float.isFinite(panel.amount)
                             ? owner != null && expanded.getBoolean(owner) ? 1 : 0
                             : Math.max(0f, Math.min(1f, panel.amount));
-                    LockWallpaper follow = wallpaper.get();
-                    if (follow != null) {
-                        follow.observeView(view);
-                        if (follow.enabled() && amount > 0 && param.args[0] instanceof Canvas canvas) {
-                            window.set(view.getScrollX(), view.getScrollY(),
-                                    view.getScrollX() + view.getWidth(), view.getScrollY() + view.getHeight());
-                            follow.drawPanel(canvas, window,
-                                    ThemeBackgrounds.systemNight(view.getResources()), Math.round(255 * amount));
+                    follow.observeView(view);
+                    int alpha = Math.round(255 * amount);
+                    if (alpha > 0 && param.args[0] instanceof Canvas canvas) {
+                        window.set(view.getScrollX(), view.getScrollY(),
+                                view.getScrollX() + view.getWidth(), view.getScrollY() + view.getHeight());
+                        SurfaceOptions.BackgroundParams params = follow.params();
+                        int transparency = params.transparency();
+                        int blurPct = params.backdropBlur();
+                        if (transparency > 0 && blurPct > 0) {
+                            panelBackdropBlur.drawBackdropBlur(view, canvas, window, blurPct, alpha);
+                        } else {
+                            panelBackdropBlur.removeBlur(view);
                         }
+                        follow.drawPanel(canvas, window,
+                                ThemeBackgrounds.systemNight(view.getResources()), alpha);
+                    } else {
+                        panelBackdropBlur.removeBlur(view);
                     }
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    panelBackdropBlur.removeBlur(view);
                     report("panel", error);
                 }
             }
@@ -873,6 +937,11 @@ final class VolumeAppearance {
         }
         if (!isLiquidMode(mode)) {
             liquidEngine.clear();
+        }
+        LockWallpaper follow = wallpaper.get();
+        if (!ownsPanelBackdrop(follow)
+                || follow.params().transparency() <= 0 || follow.params().backdropBlur() <= 0) {
+            panelBackdropBlur.clear();
         }
         if (resources != null && (mode == VOLUME_STYLE_GRADIENT || mode == VOLUME_STYLE_COLOR)) {
             try {

@@ -78,6 +78,7 @@ final class ThemeBackgrounds {
     private final Bitmap[] ongoingSnowflakes = new Bitmap[2];
     private final WeakHashMap<View, ViewOutlineProvider> originalOutlines = new WeakHashMap<>();
     private final WeakHashMap<View, TileGlowDrawable> tileGlows = new WeakHashMap<>();
+    private static final WeakHashMap<Bitmap, Float> bitmapCornerRatios = new WeakHashMap<>();
 
     synchronized void setCornerRadiusDp(int radiusDp) {
         int clamped = Math.max(0, Math.min(ThemePreferences.QS_CORNER_MAX, radiusDp));
@@ -1717,10 +1718,11 @@ final class ThemeBackgrounds {
                 return;
             }
             Drawable inner = getDrawable();
+            boolean isDeviceCard = host.getClass().getName().startsWith("com.oplus.deviceplugin.sdk.");
             boolean isSquare = Math.abs(w - h) <= Math.max(w, h) * 0.15f;
             float effectiveInset = insetRatio;
             if (effectiveInset <= 0f && isSquare && cornerRadiusPx <= 0f && inner != null
-                    && !host.getClass().getName().startsWith("com.oplus.deviceplugin.sdk.")) {
+                    && !isDeviceCard) {
                 // Defensive fallback for 1x1 circular QS tiles whose transparent PNG padding is ~5% per side.
                 effectiveInset = 0.048f;
             }
@@ -1731,8 +1733,17 @@ final class ThemeBackgrounds {
             if (glassBounds.isEmpty()) {
                 glassBounds.set(bounds);
             }
-            float maxR = Math.min(glassBounds.width(), glassBounds.height()) * 0.5f;
-            float r = cornerRadiusPx > 0f ? Math.min(cornerRadiusPx, maxR) : maxR;
+            float minSide = Math.min(glassBounds.width(), glassBounds.height());
+            float maxR = minSide * 0.5f;
+            float r;
+            if (cornerRadiusPx > 0f) {
+                r = Math.min(cornerRadiusPx, maxR);
+            } else if (isDeviceCard) {
+                float ratio = measureDrawableCornerRatio(inner);
+                r = ratio > 0f ? Math.min(maxR, minSide * ratio) : minSide * (16f / 62f);
+            } else {
+                r = maxR;
+            }
             area.set(glassBounds);
             clipPath.rewind();
             clipPath.addRoundRect(area, r, r, Path.Direction.CW);
@@ -1788,5 +1799,118 @@ final class ThemeBackgrounds {
         public ConstantState getConstantState() {
             return null;
         }
+    }
+
+    static float measureDrawableCornerRatio(Drawable drawable) {
+        Bitmap bitmap = unwrapBitmap(drawable, 0);
+        if (bitmap == null || bitmap.isRecycled()) {
+            return 0f;
+        }
+        synchronized (bitmapCornerRatios) {
+            Float cached = bitmapCornerRatios.get(bitmap);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        float ratio = measureBitmapCornerRatio(bitmap);
+        synchronized (bitmapCornerRatios) {
+            bitmapCornerRatios.put(bitmap, ratio);
+        }
+        return ratio;
+    }
+
+    private static Bitmap unwrapBitmap(Drawable drawable, int depth) {
+        if (drawable == null || depth > 4) {
+            return null;
+        }
+        if (drawable instanceof BitmapDrawable bd) {
+            return bd.getBitmap();
+        }
+        if (drawable instanceof DrawableWrapper wrapper) {
+            Bitmap found = unwrapBitmap(wrapper.getDrawable(), depth + 1);
+            if (found != null) {
+                return found;
+            }
+        }
+        Drawable current = drawable.getCurrent();
+        if (current != null && current != drawable) {
+            return unwrapBitmap(current, depth + 1);
+        }
+        return null;
+    }
+
+    private static float measureBitmapCornerRatio(Bitmap bitmap) {
+        int w = bitmap.getWidth();
+        int h = bitmap.getHeight();
+        if (w < 8 || h < 8) {
+            return 0f;
+        }
+        int[] pixels = new int[w * h];
+        try {
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+        } catch (RuntimeException ignored) {
+            return 0f;
+        }
+        int maxAlpha = 0;
+        for (int p : pixels) {
+            int a = Color.alpha(p);
+            if (a > maxAlpha) {
+                maxAlpha = a;
+            }
+        }
+        if (maxAlpha < 16) {
+            return 0f;
+        }
+        int thresh = Math.max(32, maxAlpha / 2);
+        int minX = w;
+        int minY = h;
+        int maxX = -1;
+        int maxY = -1;
+        for (int y = 0; y < h; y++) {
+            int row = y * w;
+            for (int x = 0; x < w; x++) {
+                if (Color.alpha(pixels[row + x]) >= thresh) {
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+        }
+        int cw = maxX - minX + 1;
+        int ch = maxY - minY + 1;
+        int minSide = Math.min(cw, ch);
+        if (minSide < 8) {
+            return 0f;
+        }
+        int limit = minSide / 2;
+        float[] samples = new float[limit];
+        int count = 0;
+        for (int y = minY + 1; y < minY + limit; y++) {
+            int row = y * w;
+            int endX = Math.min(w - 1, minX + limit);
+            int firstX = -1;
+            for (int x = minX; x <= endX; x++) {
+                if (Color.alpha(pixels[row + x]) >= thresh) {
+                    firstX = x;
+                    break;
+                }
+            }
+            if (firstX > minX) {
+                float fx = firstX - minX;
+                float fy = (y - minY) + 0.5f;
+                samples[count++] = fx + fy + (float) Math.sqrt(2.0 * fx * fy);
+            }
+        }
+        if (count == 0) {
+            return 0f;
+        }
+        java.util.Arrays.sort(samples, 0, count);
+        float med = samples[count / 2];
+        float ratio = med / minSide;
+        if (ratio >= 0.46f) {
+            return 0.5f;
+        }
+        return Math.max(0.05f, Math.min(0.5f, ratio));
     }
 }

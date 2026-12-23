@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Outline;
+import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.Rect;
 import android.graphics.RenderEffect;
@@ -18,6 +19,7 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
+import java.util.function.IntSupplier;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -50,7 +52,11 @@ final class FluidCloudGlass {
     private static final float CARD_REFRACTION_AMOUNT_DP = 26f;
     private static final float CARD_DISPERSION = 0.50f;
 
-    private final BooleanSupplier enabled;
+    private final IntSupplier unlockedStyle;
+    private final IntSupplier lockedStyle;
+    private final BooleanSupplier isLocked;
+    private final LockScreenGlass lockGlass;
+    private final Paint surfacePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
     private final LiveScreenBackdrop liveScreen = new LiveScreenBackdrop();
     private final WeakHashMap<ClassLoader, Boolean> hookedLoaders = new WeakHashMap<>();
@@ -77,8 +83,31 @@ final class FluidCloudGlass {
     private Method setBackdropRenderEffect;
     private Method getGradientOverlay;
 
-    FluidCloudGlass(BooleanSupplier enabled) {
-        this.enabled = enabled;
+    FluidCloudGlass(IntSupplier unlockedStyle, IntSupplier lockedStyle,
+            BooleanSupplier isLocked, LockScreenGlass lockGlass) {
+        this.unlockedStyle = unlockedStyle;
+        this.lockedStyle = lockedStyle;
+        this.isLocked = isLocked;
+        this.lockGlass = lockGlass;
+        this.surfacePaint.setStyle(Paint.Style.FILL);
+    }
+
+    private int activeMode() {
+        return isLocked.getAsBoolean() ? lockedStyle.getAsInt() : unlockedStyle.getAsInt();
+    }
+
+    private boolean interceptsCards() {
+        int mode = activeMode();
+        return mode == ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS
+                || mode == ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS
+                || (mode == ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM && isLocked.getAsBoolean());
+    }
+
+    private boolean interceptsCapsule() {
+        int mode = activeMode();
+        return mode == ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS
+                || mode == ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS
+                || (mode == ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM && isLocked.getAsBoolean());
     }
 
     void install(ClassLoader loader, List<XC_MethodHook.Unhook> hooks) throws ReflectiveOperationException {
@@ -110,7 +139,7 @@ final class FluidCloudGlass {
                     if (!(param.thisObject instanceof View view)) {
                         return;
                     }
-                    if (!enabled.getAsBoolean()) {
+                    if (!interceptsCards()) {
                         restoreSuppressedView(view);
                         if (view.getParent() instanceof View parent
                                 && CLONE_ROUND_CLIP_VIEW.equals(parent.getClass().getName())) {
@@ -159,13 +188,15 @@ final class FluidCloudGlass {
                         return;
                     }
                     State state = views.computeIfAbsent(view, ignored -> new State());
-                    boolean active = enabled.getAsBoolean();
+                    boolean active = interceptsCards();
                     syncOverlay(view, active);
                     if (active) {
                         cacheNativeCornerRadius(view, state);
                         disableNativeBlur(view, state);
                         stripCardBackground(view, state);
-                        liveScreen.prepareForShow(view);
+                        if (activeMode() == ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS) {
+                            liveScreen.prepareForShow(view);
+                        }
                         view.invalidate();
                     } else {
                         restoreCardBackground(view, state);
@@ -182,7 +213,7 @@ final class FluidCloudGlass {
                         if (param.hasThrowable() || !(param.thisObject instanceof View view)) {
                             return;
                         }
-                        if (enabled.getAsBoolean()) {
+                        if (interceptsCards()) {
                             State state = views.computeIfAbsent(view, ignored -> new State());
                             syncOverlay(view, true);
                             cacheNativeCornerRadius(view, state);
@@ -221,7 +252,7 @@ final class FluidCloudGlass {
                     State state = views.computeIfAbsent(view, ignored -> new State());
                     float raw = (Float) param.args[0];
                     state.followAlpha = Float.isFinite(raw) ? Math.max(0f, Math.min(1f, raw)) : 1f;
-                    if (enabled.getAsBoolean()) {
+                    if (interceptsCards()) {
                         syncOverlay(view, true);
                         disableNativeBlur(view, state);
                         view.invalidate();
@@ -241,7 +272,7 @@ final class FluidCloudGlass {
                         return;
                     }
                     State state = views.computeIfAbsent(view, ignored -> new State());
-                    if (!enabled.getAsBoolean()) {
+                    if (!interceptsCards()) {
                         liveBlur.removeBlur(view);
                         liveScreen.releaseTarget(view);
                         restoreCardBackground(view, state);
@@ -280,16 +311,24 @@ final class FluidCloudGlass {
                     float corner = resolveCornerRadius(view, state, bounds, density);
                     syncCardViewOutline(view, corner, true);
                     boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                    int mode = activeMode();
                     LiquidGlass.setUniformRadius(glassCorners, corner);
                     cardPath.rewind();
                     cardPath.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
                             corner, corner, Path.Direction.CW);
-                    boolean refracted = drawFullCardLens(view, canvas, alpha);
-                    int bodyTint = refracted
-                            ? (night ? 0x18101826 : 0x1c101826)
-                            : (night ? 0x24101826 : 0x28101826);
-                    LiquidGlass.drawSpecularOverlay(canvas, view, bounds, glassCorners, cardPath,
-                            true, !refracted, alpha, bodyTint);
+                    if (mode == ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM) {
+                        liveScreen.releaseTarget(view);
+                        drawLockedSystemFrost(canvas, view, bounds, cardPath, night, alpha);
+                    } else if (mode == ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS) {
+                        drawFlatGlassSurface(canvas, view, bounds, cardPath, night, alpha);
+                    } else {
+                        boolean refracted = drawFullCardLens(view, canvas, alpha);
+                        int bodyTint = refracted
+                                ? (night ? 0x18101826 : 0x1c101826)
+                                : (night ? 0x24101826 : 0x28101826);
+                        LiquidGlass.drawSpecularOverlay(canvas, view, bounds, glassCorners, cardPath,
+                                true, !refracted, alpha, bodyTint);
+                    }
                     param.setResult(null);
                 }
             });
@@ -315,14 +354,14 @@ final class FluidCloudGlass {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.thisObject instanceof View view) {
-                            syncCapsuleDrawables(view, enabled.getAsBoolean());
+                            syncCapsuleDrawables(view, interceptsCapsule());
                         }
                     }
 
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
                         if (param.thisObject instanceof View view) {
-                            syncCapsuleDrawables(view, enabled.getAsBoolean());
+                            syncCapsuleDrawables(view, interceptsCapsule());
                         }
                     }
                 });
@@ -335,13 +374,15 @@ final class FluidCloudGlass {
                         return;
                     }
                     capsules.put(view, Boolean.TRUE);
-                    boolean active = enabled.getAsBoolean();
+                    boolean active = interceptsCapsule();
                     syncCapsuleDrawables(view, active);
                     if (active) {
                         if (view.willNotDraw()) {
                             view.setWillNotDraw(false);
                         }
-                        liveScreen.prepareAsync(view);
+                        if (activeMode() == ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS) {
+                            liveScreen.prepareAsync(view);
+                        }
                         view.invalidate();
                     }
                 }
@@ -364,7 +405,7 @@ final class FluidCloudGlass {
                         return;
                     }
                     capsules.putIfAbsent(view, Boolean.TRUE);
-                    boolean active = enabled.getAsBoolean();
+                    boolean active = interceptsCapsule();
                     syncCapsuleDrawables(view, active);
                     if (!active) {
                         liveBlur.removeBlur(view);
@@ -375,7 +416,7 @@ final class FluidCloudGlass {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
                     if (param.hasThrowable() || !(param.thisObject instanceof View view)
-                            || !enabled.getAsBoolean()) {
+                            || !interceptsCapsule()) {
                         return;
                     }
                     Canvas canvas = (Canvas) param.args[0];
@@ -394,17 +435,28 @@ final class FluidCloudGlass {
                     }
                     float corner = Math.min(bounds.width(), bounds.height()) * .5f;
                     boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                    int mode = activeMode();
                     liveBlur.removeBlur(view);
                     LiquidGlass.setUniformRadius(glassCorners, corner);
                     cardPath.rewind();
                     cardPath.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
                             corner, corner, Path.Direction.CW);
-                    boolean refracted = drawFullCardLens(view, canvas, 255);
-                    int bodyTint = refracted
-                            ? (night ? 0x18101826 : 0x1c101826)
-                            : (night ? 0x24101826 : 0x28101826);
-                    LiquidGlass.drawSpecularOverlay(canvas, view, bounds, glassCorners, cardPath,
-                            true, !refracted, 255, bodyTint);
+                    if (mode == ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM) {
+                        liveScreen.releaseTarget(view);
+                        disableNativeBlur(view);
+                        surfacePaint.setColor(0xFF000000);
+                        surfacePaint.setAlpha(255);
+                        canvas.drawPath(cardPath, surfacePaint);
+                    } else if (mode == ThemePreferences.FLUID_CLOUD_STYLE_FLAT_GLASS) {
+                        drawFlatGlassSurface(canvas, view, bounds, cardPath, night, 255);
+                    } else {
+                        boolean refracted = drawFullCardLens(view, canvas, 255);
+                        int bodyTint = refracted
+                                ? (night ? 0x18101826 : 0x1c101826)
+                                : (night ? 0x24101826 : 0x28101826);
+                        LiquidGlass.drawSpecularOverlay(canvas, view, bounds, glassCorners, cardPath,
+                                true, !refracted, 255, bodyTint);
+                    }
                 }
             });
             XposedBridge.log("NotificationGlass: FluidCloudGlass capsule hooks installed");
@@ -424,7 +476,7 @@ final class FluidCloudGlass {
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.thisObject instanceof View view) {
                             trackedCardViews.putIfAbsent(view, Boolean.TRUE);
-                            boolean active = enabled.getAsBoolean();
+                            boolean active = interceptsCards();
                             if (active) {
                                 suppressBlackForeground(view);
                             } else {
@@ -436,7 +488,7 @@ final class FluidCloudGlass {
 
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
-                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                        if (interceptsCards() && param.thisObject instanceof View view) {
                             suppressBlackForeground(view);
                         }
                     }
@@ -453,7 +505,7 @@ final class FluidCloudGlass {
                 XposedBridge.hookMethod(setBackdropRenderEffect, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (enabled.getAsBoolean()) {
+                        if (interceptsCards()) {
                             if (param.thisObject instanceof View view
                                     && param.args[0] instanceof RenderEffect effect) {
                                 savedMediaBlurEffects.put(view, effect);
@@ -477,7 +529,7 @@ final class FluidCloudGlass {
                         if (!(param.thisObject instanceof View view)) {
                             return;
                         }
-                        if (enabled.getAsBoolean()) {
+                        if (interceptsCards()) {
                             trackedInstantContainers.putIfAbsent(view, Boolean.TRUE);
                             SuppressedState suppressed = suppressedViews.computeIfAbsent(view, ignored -> new SuppressedState());
                             int prevBlur = disableNativeBlur(view);
@@ -493,7 +545,7 @@ final class FluidCloudGlass {
 
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
-                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                        if (interceptsCards() && param.thisObject instanceof View view) {
                             suppressInstantMasks(view, getInstantView, getOldInstantView);
                         }
                     }
@@ -510,7 +562,7 @@ final class FluidCloudGlass {
                 XposedBridge.hookMethod(onSize, new XC_MethodHook() {
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
-                        if (enabled.getAsBoolean() && param.thisObject instanceof View view) {
+                        if (interceptsCards() && param.thisObject instanceof View view) {
                             hideGradientOverlay(view);
                         }
                     }
@@ -829,13 +881,14 @@ final class FluidCloudGlass {
     }
 
     void refresh() {
-        boolean active = enabled.getAsBoolean();
-        if (!active) {
+        boolean cardActive = interceptsCards();
+        boolean capsuleActive = interceptsCapsule();
+        if (!cardActive && !capsuleActive) {
             liveBlur.clear();
             liveScreen.clear();
         }
         for (View view : List.copyOf(views.keySet())) {
-            if (!active) {
+            if (!cardActive) {
                 liveBlur.removeBlur(view);
                 liveScreen.releaseTarget(view);
                 State state = views.get(view);
@@ -846,21 +899,21 @@ final class FluidCloudGlass {
                 }
                 syncCardViewOutline(view, 0f, false);
             }
-            syncOverlay(view, active);
+            syncOverlay(view, cardActive);
             view.invalidate();
         }
         for (View view : List.copyOf(capsules.keySet())) {
-            if (!active) {
+            if (!capsuleActive) {
                 liveBlur.removeBlur(view);
                 liveScreen.releaseTarget(view);
             }
-            syncCapsuleDrawables(view, active);
-            if (active && view.willNotDraw()) {
+            syncCapsuleDrawables(view, capsuleActive);
+            if (capsuleActive && view.willNotDraw()) {
                 view.setWillNotDraw(false);
             }
             view.invalidate();
         }
-        if (!active) {
+        if (!cardActive) {
             for (View card : List.copyOf(trackedCardViews.keySet())) {
                 restoreSuppressedView(card);
                 syncMediaMasks(card, false);
@@ -1057,6 +1110,52 @@ final class FluidCloudGlass {
         if (changed) {
             cardView.invalidateOutline();
         }
+    }
+
+    private void drawLockedSystemFrost(Canvas canvas, View view, Rect area, Path mask,
+            boolean night, int alpha) {
+        int save = canvas.save();
+        try {
+            canvas.clipPath(mask);
+            if (lockGlass != null) {
+                lockGlass.drawFrostedBackdrop(canvas, view);
+            }
+            int frost = night ? 0x3414181F : 0x2A14181F;
+            surfacePaint.setColor(frost);
+            surfacePaint.setAlpha(((frost >>> 24) & 0xff) * alpha / 255);
+            canvas.drawRect(area, surfacePaint);
+        } finally {
+            canvas.restoreToCount(save);
+        }
+    }
+
+    private void drawFlatGlassSurface(Canvas canvas, View view, Rect area, Path mask,
+            boolean night, int alpha) {
+        boolean locked = isLocked.getAsBoolean();
+        boolean drawn = LiquidGlass.drawFlatGlassBackdrop(canvas, view, area, mask, alpha,
+                (recording, padded) -> locked && lockGlass != null
+                        ? lockGlass.drawLiveBackdrop(recording, view)
+                        : liveScreen.drawLensBackdrop(recording, padded, view, 0, 0));
+        if (!drawn && locked && lockGlass != null) {
+            int fallbackSave = canvas.save();
+            try {
+                canvas.clipPath(mask);
+                lockGlass.drawFrostedBackdrop(canvas, view);
+            } finally {
+                canvas.restoreToCount(fallbackSave);
+            }
+        }
+        int backingSave = canvas.save();
+        try {
+            canvas.clipPath(mask);
+            int backing = night ? 0x20101826 : 0x28141E2E;
+            surfacePaint.setColor(backing);
+            surfacePaint.setAlpha(((backing >>> 24) & 0xff) * alpha / 255);
+            canvas.drawRect(area, surfacePaint);
+        } finally {
+            canvas.restoreToCount(backingSave);
+        }
+        LiquidGlass.drawFlatGlassOverlay(canvas, view, area, mask, alpha, false);
     }
 
     private boolean drawFullCardLens(View view, Canvas canvas, int alpha) {

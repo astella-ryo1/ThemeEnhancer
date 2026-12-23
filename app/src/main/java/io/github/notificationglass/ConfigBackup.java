@@ -44,8 +44,8 @@ final class ConfigBackup {
             boolean tileBlurStyle,
             boolean darkTheme,
             boolean bannerSync,
-            boolean fluidCloudGlass,
-            boolean lockNotificationGlass,
+            int fluidCloudStyle,
+            int lockIslandStyle,
             boolean characterArt,
             boolean autoBrightnessDim,
             boolean muteVolumeDim,
@@ -157,8 +157,8 @@ final class ConfigBackup {
                 ThemePreferences.readTileBlurStyle(context),
                 Boolean.TRUE.equals(dark),
                 ThemePreferences.readBannerSync(context),
-                ThemePreferences.readFluidCloudGlass(context),
-                ThemePreferences.readLockNotificationGlass(context),
+                ThemePreferences.readFluidCloudStyle(context),
+                ThemePreferences.readLockIslandStyle(context),
                 ThemePreferences.readCharacterArt(context),
                 ThemePreferences.readAutoBrightnessDim(context),
                 ThemePreferences.readMuteVolumeDim(context),
@@ -259,8 +259,8 @@ final class ConfigBackup {
                 false,
                 false,
                 false,
-                false,
-                false, // lockNotificationGlass
+                ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
+                ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
                 false, // characterArt
                 false, // autoBrightnessDim
                 false, // muteVolumeDim
@@ -361,8 +361,8 @@ final class ConfigBackup {
                 false,
                 false,
                 true,
-                true,
-                true,
+                ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS,
+                ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS,
                 true,
                 false,
                 false,
@@ -468,8 +468,8 @@ final class ConfigBackup {
                 data.tileBlurStyle(),
                 data.darkTheme(),
                 data.bannerSync(),
-                data.fluidCloudGlass(),
-                data.lockNotificationGlass(),
+                data.fluidCloudStyle(),
+                data.lockIslandStyle(),
                 data.characterArt(),
                 data.autoBrightnessDim(),
                 data.muteVolumeDim(),
@@ -560,8 +560,10 @@ final class ConfigBackup {
         s.put("tile_blur_style", data.tileBlurStyle());
         s.put("dark_theme", data.darkTheme());
         s.put("banner_sync", data.bannerSync());
-        s.put("fluid_cloud_glass", data.fluidCloudGlass());
-        s.put("lock_notification_glass", data.lockNotificationGlass());
+        s.put("fluid_cloud_style", data.fluidCloudStyle());
+        s.put("lock_island_style", data.lockIslandStyle());
+        s.put("fluid_cloud_glass", data.fluidCloudStyle() == ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS);
+        s.put("lock_notification_glass", data.lockIslandStyle() == ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS);
         s.put("character_art", data.characterArt());
         s.put("auto_brightness_dim", data.autoBrightnessDim());
         s.put("mute_volume_dim", data.muteVolumeDim());
@@ -753,8 +755,24 @@ final class ConfigBackup {
                 s.optBoolean("tile_blur_style", base.tileBlurStyle()),
                 s.optBoolean("dark_theme", base.darkTheme()),
                 s.optBoolean("banner_sync", base.bannerSync()),
-                s.optBoolean("fluid_cloud_glass", base.fluidCloudGlass()),
-                s.optBoolean("lock_notification_glass", base.lockNotificationGlass()),
+                s.has("fluid_cloud_style")
+                        ? Math.max(ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
+                                Math.min(ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS,
+                                        s.optInt("fluid_cloud_style", base.fluidCloudStyle())))
+                        : (s.has("fluid_cloud_glass")
+                                ? (s.optBoolean("fluid_cloud_glass", false)
+                                        ? ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS
+                                        : ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT)
+                                : base.fluidCloudStyle()),
+                s.has("lock_island_style")
+                        ? Math.max(ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
+                                Math.min(ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS,
+                                        s.optInt("lock_island_style", base.lockIslandStyle())))
+                        : (s.has("lock_notification_glass")
+                                ? (s.optBoolean("lock_notification_glass", false)
+                                        ? ThemePreferences.FLUID_CLOUD_STYLE_LIQUID_GLASS
+                                        : ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT)
+                                : base.lockIslandStyle()),
                 s.optBoolean("character_art", base.characterArt()),
                 s.optBoolean("auto_brightness_dim", base.autoBrightnessDim()),
                 s.optBoolean("mute_volume_dim", base.muteVolumeDim()),
@@ -848,8 +866,8 @@ final class ConfigBackup {
                 .putExtra(ControlActivity.TILE_BLUR_STYLE, data.tileBlurStyle())
                 .putExtra(ControlActivity.DARK_THEME, data.darkTheme())
                 .putExtra(ControlActivity.BANNER_SYNC, data.bannerSync())
-                .putExtra(ControlActivity.FLUID_CLOUD_GLASS, data.fluidCloudGlass())
-                .putExtra(ControlActivity.LOCK_NOTIFICATION_GLASS, data.lockNotificationGlass())
+                .putExtra(ControlActivity.FLUID_CLOUD_STYLE, data.fluidCloudStyle())
+                .putExtra(ControlActivity.LOCK_ISLAND_STYLE, data.lockIslandStyle())
                 .putExtra(ControlActivity.CHARACTER_ART, data.characterArt())
                 .putExtra(ControlActivity.AUTO_BRIGHTNESS_DIM, data.autoBrightnessDim())
                 .putExtra(ControlActivity.MUTE_VOLUME_DIM, data.muteVolumeDim())

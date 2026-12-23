@@ -835,7 +835,12 @@ final class PanelTint {
                         }
                         if (radii == null && uniformRadius <= 0f
                                 && (isMirror || Math.abs(bounds.width() - bounds.height()) <= 4)) {
-                            uniformRadius = Math.min(bounds.width(), bounds.height()) * 0.5f;
+                            float ratio = 0.5f;
+                            if (isDeviceCardView(view)) {
+                                float bmpRatio = ThemeBackgrounds.measureDrawableCornerRatio(fallback);
+                                ratio = bmpRatio > 0f ? bmpRatio : (16f / 62f);
+                            }
+                            uniformRadius = Math.min(bounds.width(), bounds.height()) * ratio;
                         }
                         hasShape = radii != null || uniformRadius > 0f;
                         if (!hasShape) {
@@ -939,6 +944,15 @@ final class PanelTint {
         } catch (IllegalAccessException | RuntimeException ignored) {
             return 0f;
         }
+    }
+
+    private static boolean isDeviceCardView(View view) {
+        for (View cur = view; cur != null; cur = cur.getParent() instanceof View p ? p : null) {
+            if (cur.getClass().getName().startsWith("com.oplus.deviceplugin.sdk.ui.view.separatecardview.")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static float resolveViewOutlineRadius(View view, Outline tmpOutline) {

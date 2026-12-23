@@ -168,14 +168,18 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private final DecorationArt decoration = new DecorationArt();
         private final FingerprintTheme fingerprintTheme = new FingerprintTheme();
         private final ThemeBackgrounds backgrounds = new ThemeBackgrounds();
-        private volatile boolean fluidCloudGlass = true;
-        private volatile boolean lockNotificationGlass = true;
+        private volatile int fluidCloudStyle = ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT;
+        private volatile int lockIslandStyle = ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT;
         private volatile boolean lockCardShift = true;
         private final LockScreenGlass lockGlass = new LockScreenGlass(this::systemUiModificationsEnabled,
-                this::hasThemedLockWallpaper, () -> fluidCloudGlass, () -> lockNotificationGlass,
+                this::hasThemedLockWallpaper,
+                () -> systemUiModificationsEnabled() ? lockIslandStyle : ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
                 () -> lockCardShift);
         private final FluidCloudGlass fluidCloud = new FluidCloudGlass(
-                () -> systemUiModificationsEnabled() && fluidCloudGlass);
+                () -> systemUiModificationsEnabled() ? fluidCloudStyle : ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
+                () -> systemUiModificationsEnabled() ? lockIslandStyle : ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT,
+                lockGlass::isLockedIncludingDoze,
+                lockGlass);
         private final LockScreenShortcuts lockShortcuts = new LockScreenShortcuts(lockGlass);
         private volatile boolean lockThemeChargingEnabled = true;
         private volatile boolean chibiCharge;
@@ -347,7 +351,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 headsUp.install(installed);
                 installOptional(installed, (loader, hooks) ->
                         headsUp.installFullScreenBannerAppearance(loader, hooks,
-                                () -> systemUiModificationsEnabled() && bannerSync && activeStyle != Style.OFF));
+                                () -> systemUiModificationsEnabled() && activeStyle != Style.OFF));
                 shadeDetails.install(installed);
                 installControlCenterTheme(installed);
                 installOptional(installed, lockGlass::installState);
@@ -532,8 +536,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 fingerprintThemeStyleEnabled = ThemePreferences.readFingerprintThemeStyle(app);
                 fingerprintAccentFollowEnabled = ThemePreferences.readFingerprintAccentFollow(app);
                 bannerSync = ThemePreferences.readBannerSync(app);
-                fluidCloudGlass = ThemePreferences.readFluidCloudGlass(app);
-                lockNotificationGlass = ThemePreferences.readLockNotificationGlass(app);
+                fluidCloudStyle = ThemePreferences.readFluidCloudStyle(app);
+                lockIslandStyle = ThemePreferences.readLockIslandStyle(app);
                 lockCardShift = ThemePreferences.readLockCardShift(app);
                 lockBlankTapPages = ThemePreferences.readLockBlankTapPages(app);
                 lockHighRefreshRate = ThemePreferences.readLockHighRefreshRate(app);
@@ -555,6 +559,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 lockBouncer.setDesktopWallpaperEnabled(this::systemUiModificationsEnabled);
                 lockBouncer.setOnBouncerStateChanged(lockPageBgSync::syncCustomPageViews);
                 lockGlass.setOnStateChanged(() -> {
+                    fluidCloud.refresh();
                     lockPageBgSync.syncCustomPageViews();
                     lockCharging.onSleepStateChanged();
                     GlassDynamicLight.setDozing(lockGlass.isDozing());
@@ -1134,26 +1139,61 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 }
             }
             boolean fluidCloudGlassSaved = true;
-            if (intent.hasExtra(ControlActivity.FLUID_CLOUD_GLASS)) {
-                boolean next = intent.getBooleanExtra(ControlActivity.FLUID_CLOUD_GLASS, true);
+            if (intent.hasExtra(ControlActivity.FLUID_CLOUD_STYLE)) {
+                int next = intent.getIntExtra(ControlActivity.FLUID_CLOUD_STYLE,
+                        ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT);
+                fluidCloudGlassSaved = ThemePreferences.writeFluidCloudStyle(context, next);
+                if (fluidCloudGlassSaved) {
+                    int applied = ThemePreferences.readFluidCloudStyle(context);
+                    if (fluidCloudStyle != applied) {
+                        fluidCloudStyle = applied;
+                        lockGlass.refresh();
+                        fluidCloud.refresh();
+                        outline.refresh();
+                        headsUp.refresh();
+                    }
+                }
+            } else if (intent.hasExtra(ControlActivity.FLUID_CLOUD_GLASS)) {
+                boolean next = intent.getBooleanExtra(ControlActivity.FLUID_CLOUD_GLASS, false);
                 fluidCloudGlassSaved = ThemePreferences.writeFluidCloudGlass(context, next);
-                if (fluidCloudGlassSaved && fluidCloudGlass != next) {
-                    fluidCloudGlass = next;
-                    lockGlass.refresh();
-                    fluidCloud.refresh();
-                    outline.refresh();
-                    headsUp.refresh();
+                if (fluidCloudGlassSaved) {
+                    int applied = ThemePreferences.readFluidCloudStyle(context);
+                    if (fluidCloudStyle != applied) {
+                        fluidCloudStyle = applied;
+                        lockGlass.refresh();
+                        fluidCloud.refresh();
+                        outline.refresh();
+                        headsUp.refresh();
+                    }
                 }
             }
             boolean lockNotificationGlassSaved = true;
-            if (intent.hasExtra(ControlActivity.LOCK_NOTIFICATION_GLASS)) {
-                boolean next = intent.getBooleanExtra(ControlActivity.LOCK_NOTIFICATION_GLASS, true);
+            if (intent.hasExtra(ControlActivity.LOCK_ISLAND_STYLE)) {
+                int next = intent.getIntExtra(ControlActivity.LOCK_ISLAND_STYLE,
+                        ThemePreferences.FLUID_CLOUD_STYLE_DEFAULT);
+                lockNotificationGlassSaved = ThemePreferences.writeLockIslandStyle(context, next);
+                if (lockNotificationGlassSaved) {
+                    int applied = ThemePreferences.readLockIslandStyle(context);
+                    if (lockIslandStyle != applied) {
+                        lockIslandStyle = applied;
+                        lockGlass.refresh();
+                        fluidCloud.refresh();
+                        outline.refresh();
+                        headsUp.refresh();
+                    }
+                }
+            } else if (intent.hasExtra(ControlActivity.LOCK_NOTIFICATION_GLASS)) {
+                boolean next = intent.getBooleanExtra(ControlActivity.LOCK_NOTIFICATION_GLASS, false);
                 lockNotificationGlassSaved = ThemePreferences.writeLockNotificationGlass(context, next);
-                if (lockNotificationGlassSaved && lockNotificationGlass != next) {
-                    lockNotificationGlass = next;
-                    lockGlass.refresh();
-                    outline.refresh();
-                    headsUp.refresh();
+                if (lockNotificationGlassSaved) {
+                    int applied = ThemePreferences.readLockIslandStyle(context);
+                    if (lockIslandStyle != applied) {
+                        lockIslandStyle = applied;
+                        lockGlass.refresh();
+                        fluidCloud.refresh();
+                        outline.refresh();
+                        headsUp.refresh();
+                    }
                 }
             }
             boolean volumeSaved = true;
@@ -1668,6 +1708,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 outline.refresh();
                 fluidCloud.refresh();
                 shutdownAppearance.refresh();
+                volume.refresh();
                 try {
                     panelTint.refresh();
                 } catch (ReflectiveOperationException ignored) {
@@ -1748,10 +1789,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 result += "。未能保存横幅样式。";
             }
             if (!fluidCloudGlassSaved) {
-                result += "。未能保存流体云液态玻璃样式。";
+                result += "。未能保存流体云样式。";
             }
             if (!lockNotificationGlassSaved) {
-                result += "。未能保存锁屏通知液态玻璃样式。";
+                result += "。未能保存锁屏岛与卡片样式。";
             }
             if (!volumeSaved) {
                 result += "。未能保存侧边音量条样式。";

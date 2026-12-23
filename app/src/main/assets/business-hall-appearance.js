@@ -12,12 +12,12 @@
     const pal = palette && typeof palette === "object" ? palette : null;
     const palSig = pal ? JSON.stringify(pal) : "";
     const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig, detail, palSig]);
-    if (previous && previous.signature === signature) {
-        previous.refresh();
-        return previous.report;
+    if (previous && previous.signature === signature && previous.valid?.()) {
+        return previous.refresh();
     }
     if (previous) previous.dispose();
-    if ((!cards && !background) || !document.body || !document.head) return;
+    if (!cards && !background) return [0, false, false, 0, 0];
+    if (!document.body || !document.head) return;
 
     function makeGrainUrl(pct) {
         if (pct <= 0) return "";
@@ -55,10 +55,16 @@
     const simPillRe = /^(?:中国电信|中国移动|中国联通|中国广电|电信|移动|联通|广电|SIM|sim|卡)\s*[12一二]?$/;
     const assigned = new Set();
     const simPills = new Set();
+    const simBars = new Set();
     const blueFixed = new Set();
     const iconMasks = new Set();
     const iconImgs = new Set();
     const changes = new Set();
+    const captions = new Set();
+    const menus = new Set();
+    const protectedArea = "form,dialog,[role=dialog],[role=alertdialog],[aria-modal=true],"
+        + "[role=menu],[popover],.color-overlay,.van-overlay,.van-popup,.modal,.mask,.toast,.popup";
+    const protectedName = /(?:^|[-_ ])(?:overlay|scrim|backdrop|mask|modal|popup|toast|dialog|sheet|drawer|captcha|payment|banner|advert)(?:$|[-_ ])/i;
     const detailNavs = new Set();
     const detailNavPseudos = new Set();
     const style = document.createElement("style");
@@ -175,7 +181,68 @@
             + `inset 1px 0 1px rgba(255,255,255,${flatRimSide}),inset -1px 0 1px rgba(255,255,255,${flatRimSide})`
         : "none";
     const subGlassAlpha = Math.min(0.28, 0.10 * tintScale).toFixed(2);
+    const detailCss = detail && background ? `
+        html body .sim-segment-tab.sim-segment-tab, html body .broad-band-filter.is-fixed {
+            background:rgb(${pal?.page || outer}) !important;
+            transition-property:none !important;
+            overscroll-behavior-y:none !important;
+            opacity:1 !important;
+        }
+        html body .sim-segment-tab.sim-segment-tab {
+            transform:none !important;
+            visibility:visible !important;
+            top:0 !important;
+        }
+        html body .sim-segment-tab .sim-segment-tab__track {
+            background:rgba(0,0,0,.13) !important;
+            border-radius:24px !important;
+        }
+        html body .sim-segment-tab .sim-segment-tab__track :is(button,[role=tab]) {
+            color:${textSecondary} !important;
+            border-radius:24px !important;
+        }
+        html body .sim-segment-tab .sim-segment-tab__track :is(.active,.is-active,[aria-selected=true],[aria-checked=true]) {
+            color:${textPrimary} !important;
+            background:rgba(255,255,255,.2) !important;
+        }
+        html body .broadband-home .broadband-home__list--bg {
+            background:transparent !important;
+        }
+        html body .broadband-home :is(.head-item-title,.card-title,.list-head-title,.info-title,.filter-text,.item-tag) {
+            color:${textPrimary} !important;
+        }
+        html body .broadband-home :is(.card-subtitle,.info-subTitle,.item-right-contract,.list-head-location,
+                .list-head-location-text,.color-toptip__wrap,.color-toptip__text,.color-toptip__text *),
+        html body .business-aggregate :is(.sku-cell__desc,.service-area__desc,.business-aggregate__location,.business-aggregate__location *) {
+            color:${textSecondary} !important;
+        }
+        html body .broadband-home .head-item-icon {
+            background:rgb(${outer}) !important;
+            box-shadow:inset 0 0 0 1px ${cardBorder} !important;
+        }
+        html body .broadband-home :is(.head-item-icon img,.color-toptip__left-icon,.location-icon,.info-subTitle-icon) {
+            filter:brightness(0) invert(1) !important;
+        }
+        html body .broadband-home .filter-item.active .filter-text {
+            font-weight:700 !important;
+            text-decoration:underline !important;
+            text-underline-offset:4px !important;
+        }
+        html body .broadband-home .item-left-product {
+            color:#204573 !important;
+        }
+        html body .broadband-home .item-right-price :is(.item-price,.item-price *) {
+            color:#ffdbac !important;
+        }
+        html body .broadband-home .item-tag {
+            background:rgba(255,255,255,.12) !important;
+        }
+        html body .broadband-home .broad-band-filter.is-fixed {
+            box-shadow:0 2px 6px rgba(0,0,0,.12) !important;
+        }
+    ` : "";
     style.textContent = `
+        ${detailCss}
         html[data-ng-page], body[data-ng-page], html body [data-ng-page][data-ng-page] {
             background:transparent !important;
             background-color:transparent !important;
@@ -183,6 +250,23 @@
             --lightBg:transparent !important;
             --darkBg:transparent !important;
         }
+        html body [data-ng-menu][data-ng-menu] {
+            border-radius:20px !important;
+            overflow:hidden !important;
+            background:rgba(${outer},${cards >= 2 ? .91 : 1}) !important;
+            box-shadow:inset 0 0 0 1px ${cardBorder},0 6px 20px rgba(0,0,0,.16) !important;
+            backdrop-filter:${cards >= 2 && blurPx ? "blur("+blurPx+"px)" : "none"} !important;
+        }
+        html body [data-ng-menu], html body [data-ng-menu] :is(div,span,li,p,a,button) {
+            color:${textPrimary} !important;
+            border-color:${cardBorder} !important;
+        }
+        html body [data-ng-menu] :is(div,li,button):not(:active) {
+            background-color:transparent !important;
+        }
+        html body [data-ng-menu] img {filter:brightness(0) invert(1) !important;}
+        html body [data-ng-caption="primary"] {color:${textPrimary} !important;}
+        html body [data-ng-caption="secondary"] {color:${textSecondary} !important;}
         html body [data-ng-detail-nav][data-ng-detail-nav] {
             background:transparent !important;
             background-color:transparent !important;
@@ -282,6 +366,9 @@
             box-shadow:${flatShadow} !important;
         }
         [data-ng-service-row] { border-radius:22px !important; }
+        html body [data-ng-sim-bar][data-ng-sim-bar][data-ng-sim-bar] {
+            background:rgba(${pal?.page || outer},${background === 1 ? 1 : .89}) !important;
+        }
         [data-ng-sim-pill="active"] {
             background:rgba(${pillActive},.62) !important;
             background-image:none !important;
@@ -466,6 +553,7 @@
         for (const el of document.querySelectorAll("div,span,button,a,li,p")) {
             const text = compact(el.textContent);
             if (!text || text.length > 14 || !simPillRe.test(text)) continue;
+            if (detail && background && el.closest(".sim-segment-tab")) continue;
             let pill = el;
             for (let cur = el; cur && cur !== document.body; cur = cur.parentElement) {
                 const r = cur.getBoundingClientRect();
@@ -482,6 +570,22 @@
             const rect = pill.getBoundingClientRect();
             if (rect.width < 44 || rect.height < 20 || rect.height > 76) continue;
             if (!found.includes(pill)) found.push(pill);
+        }
+        simBars.forEach(el => el.removeAttribute("data-ng-sim-bar"));
+        simBars.clear();
+        if (detail && background) {
+            for (const pill of found) {
+                for (let row = pill.parentElement; row && row !== document.body; row = row.parentElement) {
+                    const r = row.getBoundingClientRect();
+                    // The WebView extends under the native toolbar, including its inset in the sticky row.
+                    if (r.height > 184 || r.height > innerHeight * .38 || r.bottom < 16) break;
+                    if (r.top <= 10 && r.width >= innerWidth * .94 && !row.closest(protectedArea)
+                            && !row.querySelector("form,iframe,input") && !row.hasAttribute("data-ng-card")) {
+                        row.setAttribute("data-ng-sim-bar", "");
+                        simBars.add(row);
+                    }
+                }
+            }
         }
         if (found.length > 0) {
             const scores = found.map(el => {
@@ -504,7 +608,7 @@
         }
         // Neutralize any remaining blue-tinted pill/tag/tab/chip background or blue highlight text.
         for (const el of document.querySelectorAll("div,span,button,a,li,label")) {
-            if (nextPills.has(el) || panels.has(el)
+            if (nextPills.has(el) || panels.has(el) || el.closest(".sim-segment-tab,.broad-band-filter")
                     || el.hasAttribute("data-ng-icon-mask") || el.hasAttribute("data-ng-icon-img")
                     || el.hasAttribute("data-ng-detail-nav") || el.closest("[data-ng-detail-nav]")) continue;
             const rect = el.getBoundingClientRect();
@@ -577,7 +681,7 @@
         });
         groups.clear();
         for (const el of document.querySelectorAll("div,section,ul")) {
-            if (el.childElementCount < 2 || el.closest("form,[role=dialog]")) continue;
+            if (el.childElementCount < 2 || el.closest(protectedArea)) continue;
             const rows = visibleGroupRows(el);
             if (rows.length < 2) continue;
             const r = el.getBoundingClientRect();
@@ -605,7 +709,8 @@
                 ? Math.min(...panelList.map(p => p.getBoundingClientRect().top))
                 : Math.min(innerHeight * 0.25, 160);
             for (const el of document.querySelectorAll("div,section,header,nav,ul,li")) {
-                if (panels.has(el) || el.closest("form,[role=dialog]")) continue;
+                if (panels.has(el) || el.closest(protectedArea) || el.closest("[data-ng-menu],.sim-segment-tab,.broad-band-filter,.broadband-home__head,.broadband-home__list")
+                        || protectedName.test(el.className) || getComputedStyle(el).backgroundImage.includes("url(")) continue;
                 if (panelList.some(p => el.contains(p))) continue;
                 const r = el.getBoundingClientRect();
                 if (r.width < innerWidth * 0.85 || r.height < 24 || r.height > 120
@@ -620,7 +725,8 @@
                 }
                 for (const child of el.querySelectorAll("div,section,nav,ul,li,a,span,button")) {
                     const cr = child.getBoundingClientRect();
-                    if (cr.height >= 20 && cr.width >= 36) {
+                    if (cr.height >= 20 && cr.width >= 36 && !child.closest(protectedArea)
+                            && !getComputedStyle(child).backgroundImage.includes("url(")) {
                         nextNavs.add(child);
                     }
                 }
@@ -642,17 +748,11 @@
         detailNavs.forEach(el => {
             if (!nextNavs.has(el)) {
                 el.removeAttribute("data-ng-detail-nav");
-                el.style.removeProperty("background");
-                el.style.removeProperty("background-color");
-                el.style.removeProperty("background-image");
             }
         });
         detailNavs.clear();
         nextNavs.forEach(el => {
             el.setAttribute("data-ng-detail-nav", "");
-            el.style.setProperty("background", "transparent", "important");
-            el.style.setProperty("background-color", "transparent", "important");
-            el.style.setProperty("background-image", "none", "important");
             detailNavs.add(el);
         });
         detailNavPseudos.forEach(el => {
@@ -666,6 +766,50 @@
     }
 
     function update() {
+        observer.disconnect();
+        try {
+            if (document.body && document.head) {
+                if (!style.isConnected) document.head.appendChild(style);
+                render();
+                return window[key].report;
+            }
+        } finally {
+            observer.observe(document, {childList:true, subtree:true, characterData:true,
+                attributes:true, attributeFilter:["class","style","hidden","aria-busy","aria-hidden"]});
+        }
+    }
+
+    function updateMenus() {
+        const next = new Set();
+        if (detail && (background || cards)) {
+            for (const el of document.querySelectorAll("div,ul,nav,[role=menu]")) {
+                const r = el.getBoundingClientRect();
+                if (r.top < -2 || r.top > innerHeight * .25 || r.right < innerWidth * .78
+                        || r.width < 94 || r.width > innerWidth * .78 || r.height < 48
+                        || r.height > innerHeight * .65 || el.closest("dialog,form,[role=dialog]")
+                        || el.querySelector("input,textarea,iframe")) continue;
+                const name = String(el.className);
+                const labels = compact(el.textContent);
+                if (labels !== "历史订单常见问题" && labels !== "常见问题历史订单"
+                        && !(el.matches("[role=menu]") || /menu|popover|dropdown/i.test(name)
+                            && el.children.length >= 2 && getComputedStyle(el).position !== "static")) continue;
+                next.add(el);
+            }
+        }
+        for (const el of menus) if (!next.has(el)) el.removeAttribute("data-ng-menu");
+        menus.clear();
+        for (const el of next) {
+            if (Array.from(next).some(other => other !== el && other.contains(el))) {
+                el.removeAttribute("data-ng-menu");
+                continue;
+            }
+            el.setAttribute("data-ng-menu", "");
+            menus.add(el);
+        }
+    }
+
+    function render() {
+        updateMenus();
         const panels = new Set();
         let recharge = null;
         const labels = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -684,11 +828,16 @@
         }
         if (detail && (cards || background)) {
             collectDetailGroups(panels);
+            for (const tile of document.querySelectorAll(".service-area__card,.broad-band-optional .card")) {
+                const r = tile.getBoundingClientRect();
+                if (r.width >= 90 && r.width <= innerWidth * .55 && r.height >= 48
+                        && !tile.closest(protectedArea)) panels.add(tile);
+            }
             for (const el of document.querySelectorAll("div,section,article,ul,ol,li")) {
                 const rect = el.getBoundingClientRect();
                 if (rect.width < innerWidth * .55 || rect.width > innerWidth * .98
                         || !visibleRounded(el, 100, 54) || !el.textContent.trim()
-                        || el.closest("form,[role=dialog]") || el.querySelector("input,textarea,iframe")
+                        || el.closest(protectedArea) || el.querySelector("input,textarea,iframe")
                         || Array.from(panels).some(p => p.contains(el) || el.contains(p))) continue;
                 const css = getComputedStyle(el);
                 if (css.backgroundImage.includes("url(") || css.position === "fixed") continue;
@@ -698,46 +847,80 @@
                 panels.add(el);
             }
         }
+        for (const panel of panels) {
+            if (panel.closest("[data-ng-menu]") || panel.closest(protectedArea)) panels.delete(panel);
+        }
         const services = servicePanel(panels, recharge);
         if (services) panels.add(services);
         collectExtraCards(panels, recharge);
         collectDetailNavs(panels);
         protectIcons(panels);
         styleSimPillsAndBlueTags(panels);
-        const detailPage = Boolean(detail && background);
-        window[key].report = [panels.size, services !== null, detailPage];
-        if (background && (panels.size > 0 || detail)) {
-            const nextChanges = new Set();
-            nextChanges.add(document.documentElement);
-            nextChanges.add(document.body);
-            for (const element of panels) {
-                for (let parent = element.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-                    if (!panels.has(parent) && parent.getBoundingClientRect().width >= innerWidth * .92) {
-                        nextChanges.add(parent);
-                    }
-                }
+        const next = new Set();
+        const panelList = Array.from(panels);
+        let fixed = 0;
+        if (background && (panels.size || detail)) {
+            next.add(document.documentElement);
+            next.add(document.body);
+            const ancestors = new Set();
+            for (const panel of panels) {
+                for (let p = panel.parentElement; p && p !== document.body; p = p.parentElement) ancestors.add(p);
             }
-            if (detail) {
-                const panelList = Array.from(panels);
-                for (const el of document.querySelectorAll("div,section,main,article,ul")) {
-                    if (panels.has(el) || el.closest("form,[role=dialog]")) continue;
-                    if (panelList.some(p => p.contains(el))) continue;
-                    const r = el.getBoundingClientRect();
-                    if (r.width < innerWidth * .92 || r.height < 40) continue;
-                    const css = getComputedStyle(el);
-                    if (css.position === "fixed" || parseFloat(css.borderTopLeftRadius) > 4) continue;
-                    nextChanges.add(el);
-                }
+            const candidates = detail ? document.querySelectorAll("div,section,main,article,ul") : ancestors;
+            for (const el of candidates) {
+                if (panels.has(el) || el.closest(protectedArea) || el.closest(".sim-segment-tab,.broad-band-filter") || protectedName.test(el.className)
+                        || panelList.some(p => p.contains(el))) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width < innerWidth * .88 || r.height < 40) continue;
+                const css = getComputedStyle(el);
+                if (css.visibility === "hidden" || css.backgroundImage.includes("url(")
+                        || isMaskIcon(el, css) || parseFloat(css.borderTopLeftRadius) > 4) continue;
+                const name = el.className + " " + el.id;
+                const shell = /(?:page|layout|wrap|container|root|content|loading|skeleton|__nuxt|__next)/i.test(name);
+                if (css.position === "fixed") {
+                    if (!detail || !shell || r.left > 4 || r.top > 4 || r.right < innerWidth - 4
+                            || r.bottom < innerHeight * .85 || Number(css.opacity) < .95
+                            || el.querySelector("dialog,[role=dialog],iframe,form,input,textarea")) continue;
+                    fixed++;
+                } else if (!ancestors.has(el) && !shell && el.tagName !== "MAIN"
+                        && (r.width < innerWidth * .96 || r.height < innerHeight * .65)) continue;
+                next.add(el);
             }
-            changes.forEach(node => {
-                if (!nextChanges.has(node)) node.removeAttribute("data-ng-page");
-            });
-            changes.clear();
-            nextChanges.forEach(node => {
-                node.setAttribute("data-ng-page", "");
-                changes.add(node);
-            });
         }
+        for (const el of changes) if (!next.has(el)) el.removeAttribute("data-ng-page");
+        changes.clear();
+        for (const el of next) {
+            el.setAttribute("data-ng-page", "");
+            changes.add(el);
+        }
+        for (const el of captions) el.removeAttribute("data-ng-caption");
+        captions.clear();
+        if (detail && background) {
+            for (const el of document.querySelectorAll('[class*="empty"],[class*="loading"],[class*="no-data"],'
+                    + '[class*="nodata"],[class*="error"],[role=status],[aria-busy=true]')) {
+                if (el.closest(protectedArea) || el.closest("[data-ng-menu],button,a,[role=button]")
+                        || panelList.some(p => p.contains(el))) continue;
+                const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+                while (walker.nextNode()) {
+                    const node = walker.currentNode;
+                    const label = node.parentElement;
+                    if (!node.data.trim() || captions.has(label) || panelList.some(p => p.contains(label)) || label.closest(protectedArea)
+                            || label.closest("button,a,[role=button],script,style,svg")) continue;
+                    const fg = parseRgba(getComputedStyle(label).color);
+                    if (!fg || fg[3] < .2 || Math.max(...fg.slice(0,3)) > 175
+                            || Math.max(...fg.slice(0,3)) - Math.min(...fg.slice(0,3)) > 32) continue;
+                    label.setAttribute("data-ng-caption", fg[3] < .7 ? "secondary" : "primary");
+                    captions.add(label);
+                }
+            }
+        }
+        let blocked = 0;
+        for (const el of next) {
+            const css = getComputedStyle(el);
+            if (parseRgba(css.backgroundColor)?.[3] > .05 || css.backgroundImage !== "none") blocked++;
+        }
+        window[key].report = [panels.size, services !== null, next.size >= 2 && !blocked, fixed, blocked, captions.size, menus.size,
+            Boolean(detail && background && document.querySelector(".sim-segment-tab,.broad-band-filter"))];
         if (!cards) return;
         const current = new Set();
         const cardAttr = cards === 2 ? "glass" : cards === 3 ? (background ? "native-flat" : "flat-glass") : "color";
@@ -790,7 +973,7 @@
         pending = true;
         requestAnimationFrame(() => {
             pending = false;
-            if (window[key] && window[key].signature === signature) update();
+            if (window[key]?.refresh === update) update();
         });
     }
     function onClick() {
@@ -809,10 +992,14 @@
         clearTimeout(scrollTimer);
         scrollTimer = setTimeout(scheduleUpdate, 60);
     }
-    const observer = new MutationObserver(scheduleUpdate);
+    const observer = new MutationObserver(records => {
+        if (records.some(r => r.type !== "attributes" || r.attributeName !== "style"
+                || (!assigned.has(r.target) && r.target !== document.documentElement))) scheduleUpdate();
+    });
     window[key] = {
         signature,
-        refresh: scheduleUpdate,
+        valid: () => style.isConnected && !!document.body,
+        refresh: update,
         geometry() {
             const rows = [];
             for (const el of assigned) {
@@ -848,17 +1035,17 @@
                 el.style.removeProperty("--ng-group-rad");
             });
             assigned.forEach(clearCard);
+            simBars.forEach(el => el.removeAttribute("data-ng-sim-bar"));
             simPills.forEach(el => el.removeAttribute("data-ng-sim-pill"));
             blueFixed.forEach(el => el.removeAttribute("data-ng-blue-fix"));
             iconMasks.forEach(el => el.removeAttribute("data-ng-icon-mask"));
             iconImgs.forEach(el => el.removeAttribute("data-ng-icon-img"));
             detailNavs.forEach(el => {
                 el.removeAttribute("data-ng-detail-nav");
-                el.style.removeProperty("background");
-                el.style.removeProperty("background-color");
-                el.style.removeProperty("background-image");
             });
             detailNavPseudos.forEach(el => el.removeAttribute("data-ng-detail-nav-pseudo"));
+            menus.forEach(node => node.removeAttribute("data-ng-menu"));
+            captions.forEach(node => node.removeAttribute("data-ng-caption"));
             changes.forEach(node => node.removeAttribute("data-ng-page"));
             if (wpLayer) wpLayer.remove();
             style.remove();
@@ -868,7 +1055,5 @@
     document.addEventListener("click", onClick, true);
     document.addEventListener("scroll", onScroll, {capture:true, passive:true});
     window.addEventListener("resize", scheduleUpdate);
-    observer.observe(document.body, {childList:true,subtree:true,characterData:true});
-    update();
-    return window[key].report;
+    return update();
 })

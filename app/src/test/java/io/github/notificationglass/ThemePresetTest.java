@@ -29,8 +29,8 @@ public final class ThemePresetTest {
         check(!def.tileBlurStyle(), "DEFAULT tileBlurStyle must be false");
         check(!def.tileLiquidGlass(), "DEFAULT tileLiquidGlass must be false");
         check(!def.sliderLiquidEffect(), "DEFAULT sliderLiquidEffect must be false");
-        check(!def.fluidCloudGlass(), "DEFAULT fluidCloudGlass must be false");
-        check(!def.lockNotificationGlass(), "DEFAULT lockNotificationGlass must be false");
+        check(def.fluidCloudStyle() == ThemePreset.FLUID_SYSTEM, "DEFAULT fluidCloudStyle must be SYSTEM");
+        check(def.lockIslandStyle() == ThemePreset.FLUID_SYSTEM, "DEFAULT lockIslandStyle must be SYSTEM");
         check(def.darkTheme(), "DEFAULT darkTheme must be true");
         check(!def.colorEnabled(), "DEFAULT colorEnabled must be false");
         check(def.colorMode() == ThemePreset.RENDER_SYSTEM, "DEFAULT colorMode must be SYSTEM");
@@ -52,8 +52,8 @@ public final class ThemePresetTest {
         check(!solid.tileBlurStyle(), "SOLID tileBlurStyle must be false");
         check(!solid.tileLiquidGlass(), "SOLID tileLiquidGlass must be false");
         check(!solid.sliderLiquidEffect(), "SOLID sliderLiquidEffect must be false");
-        check(!solid.fluidCloudGlass(), "SOLID fluidCloudGlass must be false");
-        check(!solid.lockNotificationGlass(), "SOLID lockNotificationGlass must be false");
+        check(solid.fluidCloudStyle() == ThemePreset.FLUID_SYSTEM, "SOLID fluidCloudStyle must be SYSTEM");
+        check(solid.lockIslandStyle() == ThemePreset.FLUID_SYSTEM, "SOLID lockIslandStyle must be SYSTEM");
         check(solid.darkTheme(), "SOLID darkTheme must be true");
         check(solid.colorEnabled() && solid.colorMode() == ThemePreset.RENDER_LOCK,
                 "SOLID must follow lock theme color");
@@ -71,8 +71,9 @@ public final class ThemePresetTest {
         check(glass.powerSliderStyle() == ThemePreset.POWER_FLAT_GLASS, "GLASS powerSliderStyle mismatch");
         check(glass.qsTheme(), "GLASS qsTheme must be true");
         check(!glass.tileLiquidGlass() && !glass.sliderLiquidEffect()
-                && !glass.fluidCloudGlass() && !glass.lockNotificationGlass(),
-                "GLASS must disable liquid effects");
+                && glass.fluidCloudStyle() == ThemePreset.FLUID_FLAT_GLASS
+                && glass.lockIslandStyle() == ThemePreset.FLUID_FLAT_GLASS,
+                "GLASS must use flat glass fluid/lock styles and disable tile/slider liquid");
         check(glass.darkTheme(), "GLASS darkTheme must be true");
         check(glass.colorEnabled() && glass.colorMode() == ThemePreset.RENDER_LOCK,
                 "GLASS must follow lock theme color");
@@ -91,7 +92,9 @@ public final class ThemePresetTest {
         check(liquid.powerSliderStyle() == ThemePreset.POWER_LIQUID_GLASS,
                 "LIQUID_GLASS powerSliderStyle mismatch");
         check(liquid.qsTheme(), "LIQUID_GLASS qsTheme must be true");
-        check(liquid.tileLiquidGlass() && liquid.fluidCloudGlass() && liquid.lockNotificationGlass(),
+        check(liquid.tileLiquidGlass()
+                && liquid.fluidCloudStyle() == ThemePreset.FLUID_LIQUID_GLASS
+                && liquid.lockIslandStyle() == ThemePreset.FLUID_LIQUID_GLASS,
                 "LIQUID_GLASS must enable tile/fluid/lock liquid glass");
         check(!liquid.sliderLiquidEffect(), "LIQUID_GLASS sliderLiquidEffect must be false");
         check(liquid.darkTheme(), "LIQUID_GLASS darkTheme must be true");
@@ -122,6 +125,12 @@ public final class ThemePresetTest {
                 label + " lockBlankTapPages must be LOCK_BLANK_TAP_ALL");
         check(spec.chibiWallpaperFollow(), label + " chibiWallpaperFollow must be true");
         check(spec.cardClockThemeGradient(), label + " cardClockThemeGradient must be true");
+        check(spec.lockChargingStyle() == ThemePreset.LOCK_CHARGING_FOLLOW,
+                label + " lockChargingStyle must be LOCK_CHARGING_FOLLOW");
+        check(spec.wallpaperEffect() == ThemePreset.WALLPAPER_EFFECT_FOLLOW,
+                label + " wallpaperEffect must be WALLPAPER_EFFECT_FOLLOW");
+        check(spec.desktopBgMode() == ThemePreset.BG_LOCK,
+                label + " desktopBgMode must be BG_LOCK");
     }
 
     private static void testResolveGlassBackground() {
@@ -162,14 +171,15 @@ public final class ThemePresetTest {
                 Style.COLOR, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
                 true, false, false, false,
-                false, false, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
                 true,
                 true, ThemePreset.RENDER_LOCK,
                 ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
                 ThemePreset.ICON_DEFAULT,
                 true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
                 true, true,
-                false, false);
+                false, false,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
         check(ThemePreset.detectInitialPreset(solidDefaultIcon, false, false, true) == ThemePreset.CUSTOM,
                 "With zip icon support, wrong iconStyle must yield CUSTOM");
         check(ThemePreset.detectInitialPreset(solidDefaultIcon, false, false, false) == ThemePreset.SOLID,
@@ -180,14 +190,15 @@ public final class ThemePresetTest {
                 Style.COLOR, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
                 true, false, false, false,
-                false, false, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
                 true,
                 true, ThemePreset.RENDER_LOCK,
                 ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
                 ThemePreset.ICON_GRADIENT,
                 false, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
                 true, true,
-                false, false);
+                false, false,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
         check(ThemePreset.detectInitialPreset(solidMissingShift, false, false, true) == ThemePreset.CUSTOM,
                 "Missing lockCardShift must yield CUSTOM");
 
@@ -195,30 +206,80 @@ public final class ThemePresetTest {
                 Style.COLOR, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
                 true, false, false, false,
-                false, false, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
                 true,
                 true, ThemePreset.RENDER_LOCK,
                 ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
                 ThemePreset.ICON_GRADIENT,
                 true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
                 true, true,
-                false, true);
+                false, true,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
         check(ThemePreset.detectInitialPreset(solidWithOta, false, false, true) == ThemePreset.CUSTOM,
                 "SOLID with otaCard=true must yield CUSTOM");
+
+        ThemePreset.Spec defaultWrongDesktopBg = new ThemePreset.Spec(
+                Style.GLASS, false,
+                ThemePreset.VOLUME_DEFAULT, ThemePreset.POWER_DEFAULT,
+                false, false, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
+                true,
+                false, ThemePreset.RENDER_SYSTEM,
+                ThemePreset.SURFACE_DEFAULT, ThemePreset.BG_DEFAULT,
+                ThemePreset.ICON_DEFAULT,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, false,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_DEFAULT);
+        check(ThemePreset.detectInitialPreset(defaultWrongDesktopBg, false, false, true) == ThemePreset.CUSTOM,
+                "Deviating desktopBgMode must yield CUSTOM");
+
+        ThemePreset.Spec defaultWrongEffect = new ThemePreset.Spec(
+                Style.GLASS, false,
+                ThemePreset.VOLUME_DEFAULT, ThemePreset.POWER_DEFAULT,
+                false, false, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
+                true,
+                false, ThemePreset.RENDER_SYSTEM,
+                ThemePreset.SURFACE_DEFAULT, ThemePreset.BG_DEFAULT,
+                ThemePreset.ICON_DEFAULT,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, false,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_DEFAULT, ThemePreset.BG_LOCK);
+        check(ThemePreset.detectInitialPreset(defaultWrongEffect, false, false, true) == ThemePreset.CUSTOM,
+                "Deviating wallpaperEffect must yield CUSTOM");
+
+        ThemePreset.Spec defaultWrongCharging = new ThemePreset.Spec(
+                Style.GLASS, false,
+                ThemePreset.VOLUME_DEFAULT, ThemePreset.POWER_DEFAULT,
+                false, false, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
+                true,
+                false, ThemePreset.RENDER_SYSTEM,
+                ThemePreset.SURFACE_DEFAULT, ThemePreset.BG_DEFAULT,
+                ThemePreset.ICON_DEFAULT,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, false,
+                ThemePreset.LOCK_CHARGING_DEFAULT, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
+        check(ThemePreset.detectInitialPreset(defaultWrongCharging, false, false, true) == ThemePreset.CUSTOM,
+                "Deviating lockChargingStyle must yield CUSTOM");
 
         // ConfigBackup.defaults() reset baseline (Style.OFF, qsTheme=true, rest off) -> NONE (-1).
         ThemePreset.Spec resetBaseline = new ThemePreset.Spec(
                 Style.OFF, false,
                 ThemePreset.VOLUME_DEFAULT, ThemePreset.POWER_DEFAULT,
                 true, false, false, false,
-                false, false, false, false,
+                false, false, ThemePreset.FLUID_DEFAULT, ThemePreset.FLUID_DEFAULT,
                 false,
                 false, ThemePreset.RENDER_SYSTEM,
                 ThemePreset.SURFACE_DEFAULT, ThemePreset.BG_DEFAULT,
                 ThemePreset.ICON_DEFAULT,
                 false, false, false, false, 0,
                 false, false,
-                false, false);
+                false, false,
+                ThemePreset.LOCK_CHARGING_DEFAULT, ThemePreset.WALLPAPER_EFFECT_DEFAULT, ThemePreset.BG_DEFAULT);
         check(ThemePreset.detectInitialPreset(resetBaseline, false, false, true) == ThemePreset.NONE,
                 "Reset baseline must yield NONE");
 
@@ -227,14 +288,15 @@ public final class ThemePresetTest {
                 Style.LIQUID_GLASS, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_LIQUID_GLASS,
                 true, false, false, false,
-                true, true, true, true,
+                true, true, ThemePreset.FLUID_LIQUID_GLASS, ThemePreset.FLUID_LIQUID_GLASS,
                 true,
                 true, ThemePreset.RENDER_LOCK,
                 ThemePreset.SURFACE_LIQUID_GLASS, ThemePreset.BG_LOCK,
                 ThemePreset.ICON_GLASS,
                 true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
                 true, true,
-                true, true);
+                true, true,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
         check(ThemePreset.detectInitialPreset(mixed, false, false, true) == ThemePreset.CUSTOM,
                 "Mixed config must yield CUSTOM");
         check(ThemePreset.detectInitialPreset(null, false, false, true) == ThemePreset.NONE,

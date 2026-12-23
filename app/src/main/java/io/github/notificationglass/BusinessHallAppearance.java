@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.view.ViewParent;
 import android.view.ViewTreeObserver;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.TextView;
 
 import java.io.IOException;
@@ -44,14 +45,76 @@ final class BusinessHallAppearance {
     private static final String SIM_PILL_LAYER = "ngBhSimPillLayer";
 
     static void install(Supplier<LockWallpaper> wallpaper) throws ReflectiveOperationException {
-        GlassModule.addHook(new ArrayList<>(), GlassModule.exact(WebView.class, "onDraw", Canvas.class),
-                new XC_MethodHook() {
+        class HallHook extends XC_MethodHook {
                     private final WeakHashMap<WebView, State> states = new WeakHashMap<>();
                     private final WeakHashMap<WebView, Drawable> backgrounds = new WeakHashMap<>();
                     private final WeakHashMap<WebView, String> reported = new WeakHashMap<>();
                     private final WeakHashMap<WebView, Integer> lastOffYs = new WeakHashMap<>();
                     private final WeakHashMap<WebView, FlatPanels> panels = new WeakHashMap<>();
                     private String script;
+                    private final WeakHashMap<WebView, Boolean> rebound = new WeakHashMap<>();
+
+                    private void pinHeader(WebView web, boolean enable) {
+                        // TimeoutCheckWebView repositions itself with layout() during overscroll.
+                        if (enable == rebound.containsKey(web)
+                                || !"com.finshell.webview.web.TimeoutCheckWebView".equals(web.getClass().getName())) return;
+                        try {
+                            if (enable) {
+                                java.lang.reflect.Field flag = web.getClass().getDeclaredField("needRebound");
+                                flag.setAccessible(true);
+                                rebound.put(web, flag.getBoolean(web));
+                            }
+                            web.getClass().getMethod("setNeedRebound", boolean.class)
+                                    .invoke(web, !enable && rebound.get(web));
+                            if (!enable) rebound.remove(web);
+                        } catch (ReflectiveOperationException | RuntimeException ignored) {
+                            rebound.remove(web);
+                        }
+                    }
+
+                    private final WeakHashMap<WebView, Object> documents = new WeakHashMap<>();
+                    private final WeakHashMap<WebView, State> applied = new WeakHashMap<>();
+                    private final java.util.Set<java.lang.reflect.Method> callbacks = new java.util.HashSet<>();
+
+                    private synchronized void watch(WebViewClient client) {
+                        if (client == null) return;
+                        for (String name : new String[]{"onPageCommitVisible", "onPageFinished"}) {
+                            try {
+                                java.lang.reflect.Method method = client.getClass().getMethod(name, WebView.class, String.class);
+                                if (!callbacks.add(method)) continue;
+                                GlassModule.addHook(new ArrayList<>(), method, new XC_MethodHook() {
+                                    @Override
+                                    protected void afterHookedMethod(MethodHookParam param) {
+                                        if (!(param.args[0] instanceof WebView web) || pageHost(web) == null) return;
+                                        if (param.args[1] != null && !param.args[1].equals(web.getUrl())) return;
+                                        pinHeader(web, false);
+                                        documents.remove(web);
+                                        states.remove(web);
+                                        panels.remove(web);
+                                        applied.remove(web);
+                                        reported.remove(web);
+                                        if (web.isAttachedToWindow()) web.post(() -> apply(web, false));
+                                    }
+                                });
+                            } catch (ReflectiveOperationException | RuntimeException error) {
+                                XposedBridge.log(error);
+                            }
+                        }
+                    }
+
+                    private void begin(WebView web, String page) {
+                        Object token = new Object();
+                        documents.put(web, token);
+                        watch(web.getWebViewClient());
+                        for (int delay : new int[]{250, 700, 1500}) {
+                            web.postDelayed(() -> {
+                                if (documents.get(web) != token || !web.isAttachedToWindow()
+                                        || !page.equals(web.getUrl()) || pageHost(web) == null) return;
+                                State state = states.get(web);
+                                if (state == null || applied.get(web) != state || delay == 1500) apply(web, true);
+                            }, delay);
+                        }
+                    }
 
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
@@ -66,7 +129,11 @@ final class BusinessHallAppearance {
 
                     @Override
                     protected void afterHookedMethod(MethodHookParam param) {
-                        WebView web = (WebView) param.thisObject;
+                        apply((WebView) param.thisObject, false);
+                    }
+
+                    private void apply(WebView web, boolean retry) {
+                        if (!web.isAttachedToWindow()) return;
                         LockWallpaper follow = wallpaper.get();
                         if (follow == null || !web.isShown()) return;
                         View host = pageHost(web);
@@ -85,9 +152,12 @@ final class BusinessHallAppearance {
                         int glassGrain = mp.glassGrain();
                         int transparency = follow.params().transparency();
                         long now = SystemClock.uptimeMillis();
-                        if (page == null || before == null && cards == SurfaceOptions.DEFAULT
+                        if (page == null || before == null && !backgrounds.containsKey(web) && cards == SurfaceOptions.DEFAULT
                                 && background == SurfaceOptions.DEFAULT) return;
                         boolean useNativeBackground = host != null && follow.hasCustomPageBackdrop();
+                        if (host != null && (!documents.containsKey(web) || before != null && !page.equals(before.page()))) {
+                            begin(web, page);
+                        }
                         boolean supportsGlass = host != null && follow.supportsGlassSampling();
                         if (supportsGlass && cards == SurfaceOptions.FLAT_GLASS) {
                             if (before != null && !page.equals(before.page())) panels.remove(web);
@@ -110,7 +180,7 @@ final class BusinessHallAppearance {
                         String paletteJson = buildPaletteJson(palette);
                         int paletteHash = paletteJson.hashCode();
                         if (before != null && page.equals(before.page()) && cards == before.cards()
-                                && background == before.background() && accent == before.accent()
+                                && useNativeBackground == before.nativeReady() && background == before.background() && accent == before.accent()
                                 && paletteHash == before.paletteHash()
                                 && glassBlur == before.glassBlur() && glassSpecular == before.glassSpecular()
                                 && glassTint == before.glassTint() && glassGrain == before.glassGrain()
@@ -134,7 +204,7 @@ final class BusinessHallAppearance {
                                     });
                                 }
                             }
-                            if (now - before.at() < 1000) return;
+                            if (!retry && now - before.at() < (applied.get(web) == before ? 1000 : 220)) return;
                         }
                         lastOffYs.put(web, wpOffYInt);
 
@@ -155,8 +225,9 @@ final class BusinessHallAppearance {
                             if (original != wrapped) host.setBackground(wrapped);
                         }
                         State request = new State(page, cards, background, accent, paletteHash, glassBlur, glassSpecular,
-                                glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt, now);
+                                glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt, useNativeBackground, now);
                         states.put(web, request);
+                        if (useNativeBackground && host.getId() == DETAIL_WEB_CONTAINER) revealBackground(web);
                         int pageBackground = useNativeBackground ? background : SurfaceOptions.DEFAULT;
                         String command = script + "(" + cards + "," + pageBackground + "," + accent + ","
                                 + glassBlur + "," + glassSpecular + "," + glassTint + "," + glassGrain + ","
@@ -167,33 +238,40 @@ final class BusinessHallAppearance {
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                     || !page.equals(web.getUrl()) || pageHost(web) != host) return;
-                            if (!useNativeBackground || before != null && !page.equals(before.page())) {
+                            if (!useNativeBackground) {
+                                pinHeader(web, false);
                                 restoreBackground(web);
                             }
                             web.evaluateJavascript(command, result -> {
                                 if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                         || !page.equals(web.getUrl()) || pageHost(web) != host) return;
-                                if (result == null || !result.startsWith("[")) return;
+                                if (result == null || !result.startsWith("[")) {
+                                    if (!"pending".equals(reported.put(web, "pending"))) {
+                                        Log.i("NotificationGlass", "Business Hall document pending");
+                                    }
+                                    return;
+                                }
                                 try {
                                     JSONArray report = new JSONArray(result);
                                     int count = report.getInt(0);
-                                    boolean detailPage = report.length() > 2 && report.optBoolean(2);
+                                    boolean ready = report.optBoolean(2);
+                                    if (ready || background == SurfaceOptions.DEFAULT) applied.put(web, request);
                                     FlatPanels layout = panels.get(web);
                                     if (layout != null) layout.measure(web);
                                     boolean wallpaperReady = useNativeBackground && follow.pageWallpaperReady();
-                                    if (wallpaperReady && (count > 0 || detailPage)) {
-                                        if (!backgrounds.containsKey(web)) {
-                                            backgrounds.put(web, web.getBackground());
-                                            web.setBackgroundColor(Color.TRANSPARENT);
-                                        }
+                                    pinHeader(web, wallpaperReady && ready && report.optBoolean(7));
+                                    if (wallpaperReady && ready) {
+                                        revealBackground(web);
                                     } else {
                                         restoreBackground(web);
                                     }
                                     String status = result + ":" + cards + ":" + wallpaperReady;
-                                    if (count > 0 && !status.equals(reported.put(web, status))) {
+                                    if (!status.equals(reported.put(web, status))) {
                                         Log.i("NotificationGlass", "Business Hall cards=" + count
                                                 + ", service row=" + report.getBoolean(1)
-                                                + ", native wallpaper=" + wallpaperReady + ", style=" + cards);
+                                                + ", page=" + ready + ", fixed=" + report.optInt(3)
+                                                + ", blocked=" + report.optInt(4) + ", captions=" + report.optInt(5)
+                                                + ", pinned=" + report.optBoolean(7) + ", menus=" + report.optInt(6) + ", native wallpaper=" + wallpaperReady + ", style=" + cards);
                                     }
                                 } catch (JSONException ignored) {
                                     // The document can change before the script runs.
@@ -202,13 +280,31 @@ final class BusinessHallAppearance {
                         });
                     }
 
+                    private void revealBackground(WebView web) {
+                        if (backgrounds.containsKey(web)) return;
+                        Drawable original = web.getBackground();
+                        backgrounds.put(web, original instanceof android.graphics.drawable.ColorDrawable color
+                                ? new android.graphics.drawable.ColorDrawable(color.getColor()) : original);
+                        web.setBackgroundColor(Color.TRANSPARENT);
+                    }
+
                     private void restoreBackground(WebView web) {
                         if (!backgrounds.containsKey(web)) return;
                         Drawable original = backgrounds.remove(web);
 
+                        web.setBackgroundColor(original instanceof android.graphics.drawable.ColorDrawable color
+                                ? color.getColor() : Color.WHITE);
                         web.setBackground(original);
                     }
-
+        }
+        HallHook hook = new HallHook();
+        GlassModule.addHook(new ArrayList<>(), GlassModule.exact(WebView.class, "onDraw", Canvas.class), hook);
+        GlassModule.addHook(new ArrayList<>(), GlassModule.exact(WebView.class, "setWebViewClient", WebViewClient.class),
+                new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args[0] instanceof WebViewClient client) hook.watch(client);
+                    }
                 });
         installNativeSimPillHooks(wallpaper);
     }
@@ -530,6 +626,7 @@ final class BusinessHallAppearance {
 
     private static String buildPaletteJson(SurfacePalette palette) {
         return "{\"outer\":\"" + rgbTriplet(palette.cardComposite())
+                + "\",\"page\":\"" + rgbTriplet(palette.pageBg())
                 + "\",\"inner\":\"" + rgbTriplet(palette.subCardComposite())
                 + "\",\"pillActive\":\"" + rgbTriplet(palette.cardComposite())
                 + "\",\"border\":\"" + cssRgba(palette.cardBorder())
@@ -552,7 +649,7 @@ final class BusinessHallAppearance {
 
     private record State(String page, int cards, int background, int accent, int paletteHash,
             int glassBlur, int glassSpecular, int glassTint, int glassGrain, int transparency,
-            int wpHash, int wpOffX, int wpOffY, int wpW, int wpH, long at) {}
+            int wpHash, int wpOffX, int wpOffY, int wpW, int wpH, boolean nativeReady, long at) {}
 
     private static final class HeaderBackdrop extends View implements ViewTreeObserver.OnPreDrawListener {
         private final View host;

@@ -580,6 +580,10 @@ final class DarkOverlayAppearance {
         if (overlay != null) {
             return isActive(overlay) && isAncestor(overlay.panel.get(), view) && !isArtwork(view);
         }
+        if (view instanceof TextView && view.getParent() instanceof View bar
+                && bar.getId() == 0x7f0b0746 && AppThemeBackgrounds.isBusinessWebPage(view)) {
+            return pageActive.test(view);
+        }
         if (isAppListPage(view)) {
             return controlsAllowed.test(view) && pageActive.test(view);
         }
