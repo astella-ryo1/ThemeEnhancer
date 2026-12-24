@@ -224,7 +224,7 @@ public final class ControlActivity extends Activity {
             & ~(1 << ThemePreferences.modificationScopeIndex("com.heytap.themestore"));
     private static final int CARD_SCOPES = PAGE_SCOPES
             & ~((1 << LockWallpaper.scopeIndex(SYSTEM_UI)) | (1 << LockWallpaper.scopeIndex("com.android.incallui")));
-    private static final String[] PAGE_TITLES = {"ColorTE测试", "功能", "更多", "通知与控制中心", "锁屏",
+    private static final String[] PAGE_TITLES = {"ColorTE", "功能", "更多", "通知与控制中心", "锁屏",
             "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标",
             "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数", "自定义图标样式", "设备信息", "关于模块"};
     private static final Style[] NOTIFICATION_STYLES = new Style[]{
@@ -973,7 +973,7 @@ public final class ControlActivity extends Activity {
         nameLp.topMargin = dp(20);
         hero.addView(aboutNameView, nameLp);
 
-        aboutVersionView = ui.text("版本: " + appVersionName() + " 测试", 14.5f, ui.secondary);
+        aboutVersionView = ui.text(aboutVersionText(), 14.5f, ui.secondary);
         aboutVersionView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams versionLp = new LinearLayout.LayoutParams(-2, -2);
         versionLp.topMargin = dp(8);
@@ -2445,6 +2445,13 @@ public final class ControlActivity extends Activity {
         }
     }
 
+    private String aboutVersionText() {
+        String tag = getString(R.string.about_version_tag).trim();
+        return tag.isEmpty()
+                ? "版本: " + appVersionName()
+                : "版本: " + appVersionName() + " " + tag;
+    }
+
     private void readDevice() {
         new Thread(() -> {
             DeviceStatus.Device device = DeviceStatus.read();
@@ -2583,6 +2590,8 @@ public final class ControlActivity extends Activity {
         title.setEllipsize(screen == SYSTEM_LOCK_STYLES_PAGE ? TextUtils.TruncateAt.END : null);
         if (screen == SYSTEM_LOCK_STYLES_PAGE) {
             title.setText(themePickerTitle());
+        } else if (screen == 0) {
+            title.setText(getString(R.string.app_name));
         } else {
             title.setText(PAGE_TITLES[screen]);
         }

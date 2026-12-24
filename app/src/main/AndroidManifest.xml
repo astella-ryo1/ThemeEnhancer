@@ -39,7 +39,7 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent>
     </queries>
-    <application android:allowBackup="false" android:label="ColorTE测试"
+    <application android:allowBackup="false" android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.NotificationGlass">
         <meta-data android:name="xposedmodule" android:value="true" />
