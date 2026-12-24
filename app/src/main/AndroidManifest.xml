@@ -43,7 +43,7 @@
         android:icon="@mipmap/ic_launcher"
         android:theme="@style/Theme.NotificationGlass">
         <meta-data android:name="xposedmodule" android:value="true" />
-        <meta-data android:name="xposeddescription" android:value="通知与控制中心样式及主题背景深色跟随" />
+        <meta-data android:name="xposeddescription" android:value="ColorOS 主题增强：主题预设、通知横幅、控制中心、浮层模糊、图标材质、应用背景与锁屏外观" />
         <meta-data android:name="xposedminversion" android:value="82" />
         <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
         <provider
