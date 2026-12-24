@@ -1,6 +1,6 @@
 # 更新日志
 
-## [0.70] - develop
+## [0.70](https://github.com/astella-ryo1/ThemeEnhancer/tree/v0.70) - 2026-12-24
 
 主模块版本 0.70（70），锁屏外观版本 1.0.2（3）。以下汇总自 `v0.50` 基线以来的主要改动。
 
