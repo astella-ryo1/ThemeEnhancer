@@ -5,6 +5,7 @@ import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.ClipData;
 import android.content.Context;
@@ -207,6 +208,9 @@ public final class ControlActivity extends Activity {
     private static final int MATERIAL_GRADIENT_PAGE = 14;
     private static final int ICON_CUSTOM_STYLE_PAGE = 15;
     private static final int DEVICE_INFO_PAGE = 16;
+    private static final int ABOUT_PAGE = 17;
+    private static final String ABOUT_GITHUB_URL = "https://github.com/astella-ryo1/ThemeEnhancer";
+    private static final String ABOUT_COOLAPK_URL = "https://www.coolapk.com/u/3292811";
     private static final int MATERIAL_PREVIEW_ALL = 0;
     private static final int MATERIAL_PREVIEW_GLASS = 1;
     private static final int MATERIAL_PREVIEW_SOLID = 2;
@@ -220,9 +224,9 @@ public final class ControlActivity extends Activity {
             & ~(1 << ThemePreferences.modificationScopeIndex("com.heytap.themestore"));
     private static final int CARD_SCOPES = PAGE_SCOPES
             & ~((1 << LockWallpaper.scopeIndex(SYSTEM_UI)) | (1 << LockWallpaper.scopeIndex("com.android.incallui")));
-    private static final String[] PAGE_TITLES = {"主题增强测试", "功能", "更多", "通知与控制中心", "锁屏",
+    private static final String[] PAGE_TITLES = {"ColorTE测试", "功能", "更多", "通知与控制中心", "锁屏",
             "壁纸", "系统界面", "背景参数调整", "运行日志", "材质参数", "选择使用的锁屏主题样式", "图标",
-            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数", "自定义图标样式", "设备信息"};
+            "玻璃 / 液态玻璃", "纯色参数", "主题色渐变参数", "自定义图标样式", "设备信息", "关于模块"};
     private static final Style[] NOTIFICATION_STYLES = new Style[]{
             Style.OFF, Style.GLASS, Style.COLOR, Style.FLAT_GLASS, Style.LIQUID_GLASS};
     private static final int[] VOLUME_STYLE_VALUES = {
@@ -321,6 +325,9 @@ public final class ControlActivity extends Activity {
     private TextView deviceKernel;
     private TextView deviceSecurityPatch;
     private TextView deviceHardware;
+    private TextView aboutNameView;
+    private TextView aboutVersionView;
+    private TextView aboutAuthorView;
 
     private Switch moduleEnabled;
     private View moduleEnabledRow;
@@ -669,9 +676,11 @@ public final class ControlActivity extends Activity {
         LinearLayout materialSolidPage = ui.body();
         LinearLayout materialGradientPage = ui.body();
         LinearLayout deviceInfoPage = ui.body();
+        LinearLayout aboutPage = ui.body();
 
         buildHomePage(home);
         buildDeviceInfoPage(deviceInfoPage);
+        buildAboutPage(aboutPage);
         buildNotificationsPage(notifications);
         buildLockPage(lock);
         appearanceControls(wallpaper, themePage, iconPage, module);
@@ -752,6 +761,9 @@ public final class ControlActivity extends Activity {
         ScrollView deviceInfoScroll = ui.scroll(deviceInfoPage);
         screens.add(deviceInfoScroll);
         pages.addView(deviceInfoScroll, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView aboutScroll = ui.scroll(aboutPage);
+        screens.add(aboutScroll);
+        pages.addView(aboutScroll, new FrameLayout.LayoutParams(-1, -1));
         buildFeatureSearchIndex();
 
         buildNavigationDock(pageHost);
@@ -941,6 +953,77 @@ public final class ControlActivity extends Activity {
         device.addView(ui.divider(56));
         deviceHardware = infoIconRow(device, R.drawable.settings_icon_controls, "硬件平台", android.os.Build.HARDWARE);
         readDevice();
+    }
+
+    private void buildAboutPage(LinearLayout aboutPage) {
+        LinearLayout hero = ui.column();
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setPadding(dp(16), dp(40), dp(16), dp(36));
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(R.mipmap.ic_launcher);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        icon.setContentDescription("ColorTE 图标");
+        hero.addView(icon, new LinearLayout.LayoutParams(dp(96), dp(96)));
+
+        aboutNameView = ui.text("ColorTE", 27, ui.primary);
+        aboutNameView.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        aboutNameView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(-2, -2);
+        nameLp.topMargin = dp(20);
+        hero.addView(aboutNameView, nameLp);
+
+        aboutVersionView = ui.text("版本: " + appVersionName() + " 测试", 14.5f, ui.secondary);
+        aboutVersionView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams versionLp = new LinearLayout.LayoutParams(-2, -2);
+        versionLp.topMargin = dp(8);
+        hero.addView(aboutVersionView, versionLp);
+
+        aboutAuthorView = ui.text("作者: Astella", 14.5f, ui.secondary);
+        aboutAuthorView.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams authorLp = new LinearLayout.LayoutParams(-2, -2);
+        authorLp.topMargin = dp(4);
+        hero.addView(aboutAuthorView, authorLp);
+
+        aboutPage.addView(hero, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout linksCard = ui.group(aboutPage);
+        linksCard.setPadding(dp(14), dp(6), dp(14), dp(6));
+        addAboutLinkRow(linksCard, "在 GitHub 查看源码", ABOUT_GITHUB_URL);
+        addAboutLinkRow(linksCard, "访问作者的酷安主页", ABOUT_COOLAPK_URL);
+    }
+
+    private void addAboutLinkRow(LinearLayout card, String label, String url) {
+        LinearLayout row = ui.horizontal();
+        row.setPadding(dp(8), dp(16), dp(6), dp(16));
+        row.setMinimumHeight(dp(56));
+        row.setBackground(ui.ripple(14));
+        row.addView(ui.text(label, 16, ui.primary), new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        row.setOnClickListener(v -> openExternalUrl(url));
+        card.addView(row);
+    }
+
+    private void openExternalUrl(String url) {
+        Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException e) {
+            Toast.makeText(this, "未找到可打开链接的应用", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void updateAboutHeroColors(int primaryColor, int secondaryColor) {
+        if (aboutNameView != null) {
+            aboutNameView.setTextColor(primaryColor);
+        }
+        if (aboutVersionView != null) {
+            aboutVersionView.setTextColor(secondaryColor);
+        }
+        if (aboutAuthorView != null) {
+            aboutAuthorView.setTextColor(secondaryColor);
+        }
     }
 
     private LinearLayout buildFeaturesPage(LinearLayout features) {
@@ -1999,6 +2082,20 @@ public final class ControlActivity extends Activity {
         syncing = true;
         testModeSwitch.setChecked(isTestModeEnabled());
         syncing = false;
+        maintenance.addView(ui.divider(56));
+        LinearLayout aboutRow = paddedRow(12);
+        aboutRow.setBackground(ui.ripple(14));
+        aboutRow.addView(monochromeBadge(R.drawable.settings_icon_info));
+        LinearLayout aboutTexts = ui.column();
+        aboutTexts.addView(ui.text("关于模块", 16, ui.primary));
+        aboutTexts.addView(secondaryNote("ColorTE 版本信息、源码与作者主页"));
+        aboutRow.addView(aboutTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        aboutRow.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
+        aboutRow.setOnClickListener(v -> {
+            featureParent = 2;
+            navigate(ABOUT_PAGE);
+        });
+        maintenance.addView(aboutRow);
     }
 
     private void invalidateDock() {
@@ -2334,6 +2431,15 @@ public final class ControlActivity extends Activity {
         try {
             PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
             return info.versionName + " (" + info.getLongVersionCode() + ")";
+        } catch (PackageManager.NameNotFoundException unavailable) {
+            return "版本未知";
+        }
+    }
+
+    private String appVersionName() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), 0);
+            return info.versionName != null ? info.versionName : "版本未知";
         } catch (PackageManager.NameNotFoundException unavailable) {
             return "版本未知";
         }
@@ -2707,6 +2813,7 @@ public final class ControlActivity extends Activity {
             if (title != null) {
                 title.setTextColor(ui.primary);
             }
+            updateAboutHeroColors(ui.primary, ui.secondary);
             if (back != null) {
                 back.setBackground(ui.shape(ui.surface, 20));
             }
@@ -2734,6 +2841,8 @@ public final class ControlActivity extends Activity {
             if (title != null) {
                 title.setTextColor(lightBars ? 0xff191c2e : Color.WHITE);
             }
+            updateAboutHeroColors(lightBars ? 0xff191c2e : Color.WHITE,
+                    lightBars ? 0xff5a6073 : 0xd8eef0ff);
             ui.styleEdgeToEdgeBars(lightBars, lightBars);
             return;
         }
@@ -2772,6 +2881,8 @@ public final class ControlActivity extends Activity {
         if (title != null) {
             title.setTextColor(lightStatusBars ? 0xff191c2e : Color.WHITE);
         }
+        updateAboutHeroColors(lightStatusBars ? 0xff191c2e : Color.WHITE,
+                lightStatusBars ? 0xff5a6073 : 0xd8eef0ff);
         ui.styleEdgeToEdgeBars(lightStatusBars, lightNavBars);
     }
 
@@ -3398,6 +3509,8 @@ public final class ControlActivity extends Activity {
             navigate(themePickerParent);
         } else if (screen == DEVICE_INFO_PAGE) {
             navigate(0);
+        } else if (screen == ABOUT_PAGE) {
+            navigate(2);
         } else if (screen >= 3) {
             navigate(featureParent);
         } else if (screen != 0) {
@@ -9425,7 +9538,7 @@ public final class ControlActivity extends Activity {
 
     private static boolean isFeatureScreen(int destination) {
         return destination == 1 || (destination >= 3 && destination != RUNTIME_LOGS_PAGE
-                && destination != DEVICE_INFO_PAGE);
+                && destination != DEVICE_INFO_PAGE && destination != ABOUT_PAGE);
     }
 
     private void initThemePresetState() {

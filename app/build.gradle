@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.themeenhancer'
         minSdk 33
         targetSdk 34
-        versionCode 69
-        versionName '0.60'
+        versionCode 70
+        versionName '0.70'
     }
 
     sourceSets.main {
