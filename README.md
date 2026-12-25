@@ -2,7 +2,7 @@
 
 面向 ColorOS 的 LSPosed 模块，用于调整主题预设、通知与横幅、控制中心、系统浮层模糊、桌面图标材质、应用背景和锁屏外观。当前测试基线为 OPPO PYK110，系统版本 `PYK110_17.0.1.201(CN01)`。其他系统版本的视图和作用域会有差异。
 
-[功能说明与真机测试](docs/guide.md) | [更新日志](CHANGELOG.md) | [问题反馈](.github/ISSUE_TEMPLATE/bug_report.md) | [功能建议](.github/ISSUE_TEMPLATE/feature_request.md)
+[功能说明与真机测试](docs/guide.md) | [更新日志](CHANGELOG.md) | [问题反馈](.github/ISSUE_TEMPLATE/bug_report.md) | [功能建议](.github/ISSUE_TEMPLATE/feature_request.md) | [安全说明](SECURITY.md) | [开源协议](LICENSE)
 
 ## 选择模块
 
@@ -24,13 +24,17 @@
 
 ## 本地构建
 
-准备 JDK 17、Gradle 8.11.1、Android SDK Platform 35 和 Build Tools 35.0.0。配置 `ANDROID_HOME` 后在仓库根目录运行，首次构建需要联网下载依赖。
+准备 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。配置 `ANDROID_HOME` 后在仓库根目录使用内置 Gradle Wrapper（8.11.1）构建，无需手动安装 Gradle，首次构建需要联网下载依赖。
 
 ```shell
-gradle :app:assembleDebug :lock-artwork:assembleDebug
+# Linux / macOS
+./gradlew :app:assembleDebug :lock-artwork:assembleDebug
+
+# Windows (PowerShell / CMD)
+.\gradlew.bat :app:assembleDebug :lock-artwork:assembleDebug
 ```
 
-主模块已通过 `buildTypes` 自动区分构建类型：`debug` 构建显示为 `ColorTE测试`（「关于模块」页版本号后带「测试」标签），`release` 构建显示为 `ColorTE`（不含「测试」标签）。
+`settings.gradle` 为保持兼容性仍保留 `rootProject.name = 'NotificationGlass'`。主模块已通过 `buildTypes` 自动区分构建类型：`debug` 构建显示为 `ColorTE测试`（「关于模块」页版本号后带「测试」标签），`release` 构建显示为 `ColorTE`（不含「测试」标签）。
 
 | 目标 | 输出文件 |
 | --- | --- |
@@ -38,4 +42,21 @@ gradle :app:assembleDebug :lock-artwork:assembleDebug
 | 主模块（Release 未签名） | `app/build/outputs/apk/release/app-release-unsigned.apk` |
 | 独立模块 | `lock-artwork/build/outputs/apk/debug/lock-artwork-debug.apk` |
 
-两模块共用 `lock-artwork-shared`。通过 [Android APK 工作流](.github/workflows/android.yml) 构建的测试包可从对应 Actions 运行页的 Artifacts 下载，保留 7 天。仅修改 Markdown 的推送跳过构建。私钥和恢复材料请保存在仓库外。
+两模块共用 `lock-artwork-shared`。正式签名版本请从 GitHub Releases 下载；通过 [Android APK 工作流](.github/workflows/android.yml) 构建的 Debug 测试包可从对应 Actions 运行页的 Artifacts 下载，保留 7 天，其签名证书与正式包不同。仅修改 Markdown 的推送跳过构建。私钥和恢复材料请保存在仓库外。
+
+## 参与贡献
+
+欢迎通过 Issue 提交问题反馈或功能建议，或通过 Pull Request 参与改进：
+
+1. 提交前请确保两个模块均可正常构建，并参考 [Android APK 工作流](.github/workflows/android.yml) 运行 `app/src/test` 下的独立单元测试。
+2. 请勿提交密钥、签名配置、本地路径或含个人隐私的日志与截图，详见 [安全说明](SECURITY.md)。
+
+## 免责声明
+
+- 本项目为独立开源项目，与 OPPO、ColorOS 官方无任何关联。
+- LSPosed 模块修改系统界面存在显示异常、SystemUI 崩溃或无法开机的风险，安装与调整前请备份重要数据。若遇异常无法进入模块，可在 LSPosed 中停用对应模块后重启恢复。
+
+## 开源协议与素材声明
+
+- 本项目**源代码**采用 [GNU General Public License v3.0 (GPL-3.0)](LICENSE) 开源许可。
+- 仓库中 `app/src/main/assets/`、`lock-artwork-shared/src/main/assets/` 等目录下的官方公开二创及衍生图片素材，其原有版权与商标仍归原权利方所有，仅限非商业学习与个人交流使用，不适用上述代码开源协议的商用授权。如原权利方有任何异议，请通过 Issue 联系处理。

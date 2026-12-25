@@ -21,3 +21,12 @@ keystore.properties
 *.pfx
 **/signing/
 **/ThemeEnhancer-Recovery/
+
+# Local collaboration notes and private delivery scripts
+PROJECT_HANDOFF.md
+AGENTS.md
+GEMINI.md
+scripts/finish-task.ps1
+*.hprof
+.DS_Store
+Thumbs.db
