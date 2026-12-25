@@ -260,8 +260,10 @@ public final class ControlActivity extends Activity {
     private static final float[] THIRD_PARTY_SCALE_VALUES = {1.3f, 1.2f, 1.1f, 1.0f, 0.9f, 0.8f, 0.7f, 0.6f, 0.5f};
     private static final String[] THIRD_PARTY_SCALE_CHOICES = {
             "1.3", "1.2", "1.1", "1.0 (默认)", "0.9", "0.8", "0.7", "0.6", "0.5"};
-    private static final String[] WALLPAPER_EFFECT_CHOICES = {"保持原样", "跟随锁屏主页", "蝴蝶飞舞", "星星闪烁"};
-    private static final String[] LOCK_CHARGING_CHOICES = {"保持原样", "跟随锁屏主页壁纸", "Q 版充电动画"};
+    private static final String[] WALLPAPER_EFFECT_CHOICES = {"保持原样", "关闭", "跟随锁屏主页", "蝴蝶飞舞", "星星闪烁"};
+    private static final String[] LOCK_CHARGING_CHOICES = {"保持原样", "系统默认", "跟随锁屏主页壁纸", "Q 版充电动画"};
+    private static final String[] FINGERPRINT_STYLE_CHOICES = {"保持原样", "系统默认", "跟随主题色"};
+    private static final String[] CHIBI_WALLPAPER_CHOICES = {"保持原样", "关闭", "跟随锁屏主页"};
     private static final int[] QS_CORNER_VALUES = {0, 12, 16, 20, 24, 32};
     private static final String[] QS_CORNER_CHOICES = {"保持原样", "小圆角（12dp）", "中圆角（16dp）",
             "大圆角（20dp）", "圆润（24dp）", "胶囊 / 圆形（32dp）"};
@@ -277,6 +279,8 @@ public final class ControlActivity extends Activity {
     private static final String PREF_UI_THEME_COLOR = "ui_theme_color";
     private static final String PREF_UI_BG_MODE = "ui_bg_mode";
     private static final String PREF_THEME_PRESET = "theme_preset_mode";
+    private static final String PREF_THEME_PRESET_BASE = "theme_preset_base";
+    private static final String PREF_CUSTOM_MENU_ENABLED = "theme_preset_custom_menu";
     private static final int UI_THEME_DEFAULT = 0;
     private static final int UI_THEME_FOLLOW = 1;
     private static final int UI_THEME_CUSTOM = 2;
@@ -334,10 +338,19 @@ public final class ControlActivity extends Activity {
     private TextView moduleEnabledNote;
     private TextView currentThemeNote;
     private ThemeLockButton themeLockButton;
+    private View themeLockDivider;
     private boolean themeLocked;
     private int activeThemePreset = ThemePreset.NONE;
+    private int baseThemePreset = ThemePreset.NONE;
+    private boolean customMenuEnabled;
+    private ValueAnimator featuresTabAnimator;
+    private float featuresTabFraction;
     private TextView themePresetNote;
+    private TextView themePresetBadge;
+    private PresetStagePreviewView themePresetPreview;
     private ThemePresetPillView themePresetPill;
+    private Switch themePresetCustomSwitch;
+    private View themePresetCustomRow;
     private Integer pendingPresetTarget;
     private int pendingPresetRollback = ThemePreset.NONE;
     private String pendingPresetToast;
@@ -458,10 +471,8 @@ public final class ControlActivity extends Activity {
     private Switch lockSignature;
     private Switch lockShortcuts;
     private SelectorHolder shortcutsSelector;
-    private Switch lockThemeCharging;
     private SelectorHolder lockChargingSelector;
-    private Switch fingerprintThemeStyle;
-    private Switch fingerprintAccentFollow;
+    private SelectorHolder fingerprintStyleSelector;
     private Switch lockPageBgSync;
     private Switch lockCardShift;
     private SelectorHolder lockBlankTapSelector;
@@ -484,13 +495,7 @@ public final class ControlActivity extends Activity {
     private Switch immersive;
     private View immersiveRow;
     private Switch phoneArt;
-    private Switch chibiWallpaperEnabled;
-    private View chibiWallpaperEnabledRow;
-    private TextView chibiWallpaperEnabledNote;
-    private Switch chibiWallpaperFollow;
-    private View chibiWallpaperFollowRow;
-    private TextView chibiWallpaperFollowNote;
-    private Switch wallpaperEffectEnabled;
+    private SelectorHolder chibiWallpaperSelector;
     private SelectorHolder wallpaperEffectSelector;
     private Switch globalAdaptation;
     private Switch disableFlagSecure;
@@ -643,6 +648,8 @@ public final class ControlActivity extends Activity {
     private boolean staleScopeRetriedFallback;
     private boolean adbInstalled;
     private Switch testModeSwitch;
+    private TextView scopesSectionHeader;
+    private LinearLayout scopesSectionCard;
     private AlertDialog invalidScopeDialog;
     private boolean scopeProbeReceived;
     private int invalidScopeMask;
@@ -832,33 +839,33 @@ public final class ControlActivity extends Activity {
         versionCell.addView(monochromeBadge(R.drawable.settings_icon_info));
         LinearLayout versionTexts = ui.column();
         versionTexts.addView(ui.text("模块版本", 14.5f, ui.primary));
-        TextView versionDetail = ui.text(appVersion(), 12.5f, ui.secondary);
+        TextView versionDetail = ui.text(appVersion(), 11f, ui.secondary);
         versionDetail.setPadding(0, dp(2), 0, 0);
         versionDetail.setSingleLine(true);
         versionDetail.setEllipsize(TextUtils.TruncateAt.END);
         versionTexts.addView(versionDetail);
         versionCell.addView(versionTexts, new LinearLayout.LayoutParams(0, -2, 1f));
-        versionFrameworkRow.addView(versionCell, new LinearLayout.LayoutParams(0, -2, 0.85f));
+        versionFrameworkRow.addView(versionCell, new LinearLayout.LayoutParams(0, -2, 1.06f));
 
         View verticalDivider = new View(this);
         verticalDivider.setBackgroundColor(ui.divider);
         LinearLayout.LayoutParams verticalDividerLp = new LinearLayout.LayoutParams(
                 Math.max(1, Math.round(ui.dpF(0.75f))), dp(32));
-        verticalDividerLp.setMarginStart(dp(8));
-        verticalDividerLp.setMarginEnd(dp(8));
+        verticalDividerLp.setMarginStart(dp(4));
+        verticalDividerLp.setMarginEnd(dp(4));
         versionFrameworkRow.addView(verticalDivider, verticalDividerLp);
 
         LinearLayout frameworkCell = ui.horizontal();
         frameworkCell.addView(monochromeBadge(R.drawable.settings_icon_framework));
         LinearLayout frameworkTexts = ui.column();
         frameworkTexts.addView(ui.text("框架状态", 14.5f, ui.primary));
-        framework = ui.text("等待响应", 12.5f, ui.secondary);
+        framework = ui.text("等待响应", 11f, ui.secondary);
         framework.setPadding(0, dp(2), 0, 0);
         framework.setSingleLine(true);
         framework.setEllipsize(TextUtils.TruncateAt.END);
         frameworkTexts.addView(framework);
         frameworkCell.addView(frameworkTexts, new LinearLayout.LayoutParams(0, -2, 1f));
-        versionFrameworkRow.addView(frameworkCell, new LinearLayout.LayoutParams(0, -2, 1.15f));
+        versionFrameworkRow.addView(frameworkCell, new LinearLayout.LayoutParams(0, -2, 0.94f));
         overview.addView(versionFrameworkRow);
 
         overview.addView(ui.divider(56));
@@ -868,23 +875,81 @@ public final class ControlActivity extends Activity {
         moduleEnabledRow = (View) moduleEnabled.getTag();
         moduleEnabledNote = moduleEnabledRow != null ? moduleEnabledRow.findViewWithTag("row_note") : null;
         if (moduleEnabledNote != null) {
-            moduleEnabledNote.setSingleLine(false);
-            moduleEnabledNote.setMaxLines(2);
+            moduleEnabledNote.setSingleLine(true);
+            moduleEnabledNote.setEllipsize(TextUtils.TruncateAt.END);
         }
 
-        LinearLayout themeGroup = ui.group(home);
-        LinearLayout themeLockRow = paddedRow(12);
-        themeLockRow.setBackground(ui.ripple(14));
-        themeLockRow.addView(monochromeBadge(R.drawable.settings_icon_theme));
+        LinearLayout themePresetCard = ui.group(home);
+        LinearLayout presetContent = ui.column();
+        presetContent.setPadding(dp(6), dp(12), dp(6), dp(10));
+
+        LinearLayout presetHeader = ui.horizontal();
+        presetHeader.addView(monochromeBadge(R.drawable.settings_icon_controls));
+        LinearLayout presetTexts = ui.column();
+        TextView presetTitle = ui.text("主题预设", 16f, ui.primary);
+        presetTitle.setTypeface(null, Typeface.BOLD);
+        presetTexts.addView(presetTitle);
+        themePresetNote = secondaryNote(themePresetNoteText(activeThemePreset));
+        themePresetNote.setSingleLine(true);
+        presetTexts.addView(themePresetNote);
+        presetHeader.addView(presetTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        themePresetBadge = ui.text("", 12.5f, ui.accent);
+        themePresetBadge.setTypeface(null, Typeface.BOLD);
+        themePresetBadge.setPadding(dp(11), dp(4), dp(11), dp(4));
+        themePresetBadge.setSingleLine(true);
+        LinearLayout.LayoutParams badgePillLp = new LinearLayout.LayoutParams(-2, -2);
+        badgePillLp.setMarginStart(dp(8));
+        presetHeader.addView(themePresetBadge, badgePillLp);
+        presetContent.addView(presetHeader);
+
+        themePresetPreview = new PresetStagePreviewView();
+        LinearLayout.LayoutParams previewLp = new LinearLayout.LayoutParams(-1, -2);
+        previewLp.topMargin = dp(10);
+        presetContent.addView(themePresetPreview, previewLp);
+
+        themePresetPill = new ThemePresetPillView(this::onThemePresetSelected, this::onThemePresetPreviewHover);
+        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-1, dp(50));
+        pillLp.topMargin = dp(10);
+        presetContent.addView(themePresetPill, pillLp);
+        themePresetCard.addView(presetContent);
+
+        themePresetCustomSwitch = switchRow(themePresetCard, "启用功能菜单",
+                "展开底部「功能」菜单自由微调", true, this::onCustomPresetSwitchChanged);
+        themePresetCustomRow = (View) themePresetCustomSwitch.getTag();
+        updateThemePresetBadge(activeThemePreset);
+
+        themePresetCard.addView(ui.divider(4));
+        LinearLayout themeLockRow = ui.horizontal();
+        themeLockRow.setPadding(0, dp(2), dp(4), dp(2));
+        themeLockRow.setMinimumHeight(dp(52));
+
+        LinearLayout themeEntryArea = ui.horizontal();
+        themeEntryArea.setBackground(ui.ripple(12));
+        themeEntryArea.setPadding(dp(6), dp(9), dp(6), dp(9));
         LinearLayout themeTexts = ui.column();
         themeTexts.addView(ui.text("主题管理页面", 16, ui.primary));
         currentThemeNote = secondaryNote("正在检测当前主题…");
         currentThemeNote.setSingleLine(true);
         themeTexts.addView(currentThemeNote);
-        themeLockRow.addView(themeTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        themeEntryArea.addView(themeTexts, new LinearLayout.LayoutParams(0, -2, 1f));
+        ImageView themeArrow = rightIcon(R.drawable.settings_icon_chevron_right, 18);
+        LinearLayout.LayoutParams arrowLp = new LinearLayout.LayoutParams(dp(18), dp(18));
+        arrowLp.setMarginStart(dp(6));
+        themeEntryArea.addView(themeArrow, arrowLp);
+        themeEntryArea.setOnClickListener(v -> openSystemThemeManager());
+        themeLockRow.addView(themeEntryArea, new LinearLayout.LayoutParams(0, -2, 1f));
+
+        themeLockDivider = new View(this);
+        themeLockDivider.setBackgroundColor(ui.divider);
+        LinearLayout.LayoutParams themeDivLp = new LinearLayout.LayoutParams(
+                Math.max(1, Math.round(ui.dpF(0.75f))), dp(28));
+        themeDivLp.setMarginStart(dp(6));
+        themeDivLp.setMarginEnd(dp(6));
+        themeLockRow.addView(themeLockDivider, themeDivLp);
+
         themeLockButton = new ThemeLockButton(this);
         LinearLayout.LayoutParams lockLp = new LinearLayout.LayoutParams(dp(40), dp(40));
-        lockLp.setMarginStart(dp(8));
         themeLockRow.addView(themeLockButton, lockLp);
         View.OnClickListener toggleThemeLock = v -> {
             if (waiting) {
@@ -897,28 +962,9 @@ public final class ControlActivity extends Activity {
                     next ? "正在锁定当前主题…" : "正在解锁当前主题…");
         };
         themeLockButton.setOnClickListener(toggleThemeLock);
-        themeLockRow.setOnClickListener(v -> openSystemThemeManager());
-        themeGroup.addView(themeLockRow);
+        themePresetCard.addView(themeLockRow);
 
-        themeGroup.addView(ui.divider(56));
-        LinearLayout themePresetSection = ui.column();
-        themePresetSection.setPadding(dp(6), dp(12), dp(6), dp(14));
-        LinearLayout presetHeader = ui.horizontal();
-        presetHeader.addView(monochromeBadge(R.drawable.settings_icon_controls));
-        LinearLayout presetTexts = ui.column();
-        presetTexts.addView(ui.text("主题预设", 16, ui.primary));
-        themePresetNote = secondaryNote(ThemePreset.noteFor(activeThemePreset));
-        themePresetNote.setSingleLine(true);
-        presetTexts.addView(themePresetNote);
-        presetHeader.addView(presetTexts, new LinearLayout.LayoutParams(0, -2, 1f));
-        themePresetSection.addView(presetHeader);
-        themePresetPill = new ThemePresetPillView(this::onThemePresetSelected);
-        LinearLayout.LayoutParams pillLp = new LinearLayout.LayoutParams(-1, dp(40));
-        pillLp.topMargin = dp(12);
-        themePresetSection.addView(themePresetPill, pillLp);
-        themeGroup.addView(themePresetSection);
-
-        LinearLayout deviceEntryCard = ui.group(home);
+        LinearLayout homeQuickGroup = ui.group(home);
         LinearLayout deviceEntryRow = paddedRow(12);
         deviceEntryRow.setBackground(ui.ripple(14));
         deviceEntryRow.addView(monochromeBadge(R.drawable.settings_icon_device));
@@ -930,7 +976,7 @@ public final class ControlActivity extends Activity {
         deviceEntryRow.addView(deviceEntryTexts, new LinearLayout.LayoutParams(0, -2, 1f));
         deviceEntryRow.addView(rightIcon(R.drawable.settings_icon_chevron_right, 18));
         deviceEntryRow.setOnClickListener(v -> navigate(DEVICE_INFO_PAGE));
-        deviceEntryCard.addView(deviceEntryRow);
+        homeQuickGroup.addView(deviceEntryRow);
     }
 
     private void buildDeviceInfoPage(LinearLayout devicePage) {
@@ -1672,6 +1718,8 @@ public final class ControlActivity extends Activity {
                         lockSignature.setChecked(!enabled);
                         syncing = false;
                         Toast.makeText(this, "锁屏签名设置保存失败。", Toast.LENGTH_SHORT).show();
+                    } else {
+                        markThemePresetCustomized();
                     }
                 });
 
@@ -1688,41 +1736,35 @@ public final class ControlActivity extends Activity {
 
         LinearLayout chargingFingerprint = ui.group(lock);
         cardGroups.add(chargingFingerprint);
-        lockThemeCharging = switchRow(chargingFingerprint, "启用主题充电动画",
-                "开启显示主题充电动画，关闭还原系统原生动画", false,
-                enabled -> {
-                    updateControlAvailability();
-                    sendControl(controlIntent().putExtra(LOCK_THEME_CHARGING, enabled),
-                            "正在保存主题充电动画设置…");
-                });
         lockChargingSelector = addSelectorRow(chargingFingerprint, "锁屏充电动画样式",
-                null, true,
+                "选择主题充电样式，或还原系统原生动画", false,
                 anchor -> {
                     int follow = ThemePreferences.readLockFollow(this);
-                    int current = ThemePreferences.readChibiCharge(this) ? 2
-                            : (follow & ThemePreferences.FOLLOW_CHARGING) != 0 ? 1 : 0;
+                    int current = readLockChargingChoice(follow);
                     ui.showChoicePopup(anchor, LOCK_CHARGING_CHOICES, current, null, index -> {
-                        int nextFollow = index == 1
+                        boolean nextThemeCharging = index != 1;
+                        int nextFollow = index == 2
                                 ? (follow | ThemePreferences.FOLLOW_CHARGING)
                                 : (follow & ~ThemePreferences.FOLLOW_CHARGING);
-                        boolean nextChibi = index == 2;
+                        boolean nextChibi = index == 3;
                         sendControl(controlIntent()
+                                        .putExtra(LOCK_THEME_CHARGING, nextThemeCharging)
                                         .putExtra(LOCK_FOLLOW, nextFollow)
                                         .putExtra(CHIBI_CHARGE, nextChibi),
                                 "正在保存锁屏充电动画样式…");
                     });
                 });
-        fingerprintThemeStyle = switchRow(chargingFingerprint, "启用主题指纹样式",
-                "开启显示主题屏下指纹动效，关闭还原系统样式", true,
-                enabled -> {
-                    updateControlAvailability();
-                    sendControl(controlIntent().putExtra(FINGERPRINT_THEME_STYLE, enabled),
-                            "正在保存主题指纹样式设置…");
-                });
-        fingerprintAccentFollow = switchRow(chargingFingerprint, "启用指纹样式跟随主题色",
-                "开启后将主题指纹解锁光效由蓝光改为当前主题色", true,
-                enabled -> sendControl(controlIntent().putExtra(FINGERPRINT_ACCENT_FOLLOW, enabled),
-                        "正在保存指纹主题色跟随设置…"));
+        fingerprintStyleSelector = addSelectorRow(chargingFingerprint, "指纹动效样式",
+                "选择屏下指纹动效样式，或还原系统样式", true,
+                anchor -> ui.showChoicePopup(anchor, FINGERPRINT_STYLE_CHOICES,
+                        readFingerprintStyleChoice(), null, index -> {
+                            boolean nextThemeStyle = index != 1;
+                            boolean nextAccentFollow = index == 2;
+                            sendControl(controlIntent()
+                                            .putExtra(FINGERPRINT_THEME_STYLE, nextThemeStyle)
+                                            .putExtra(FINGERPRINT_ACCENT_FOLLOW, nextAccentFollow),
+                                    "正在保存指纹动效样式…");
+                        }));
 
         LinearLayout motionGroup = ui.group(lock);
         cardGroups.add(motionGroup);
@@ -1732,6 +1774,10 @@ public final class ControlActivity extends Activity {
         lockBlankTapSelector = addSelectorRow(motionGroup, "点击空白切换壁纸页面",
                 null, true,
                 this::chooseLockBlankTapPages);
+        lockBlankTapSelector.value.setSingleLine(false);
+        lockBlankTapSelector.value.setMaxLines(2);
+        lockBlankTapSelector.value.setMaxWidth(dp(96));
+        lockBlankTapSelector.value.setLineSpacing(dp(2), 1f);
         lockHighRefreshRate = switchRow(motionGroup, "启用锁屏动画高帧率",
                 "解除主题引擎 60 帧上限，跟随屏幕刷新率动态调整", true,
                 enabled -> sendControl(controlIntent().putExtra(LOCK_HIGH_REFRESH_RATE, enabled),
@@ -1780,8 +1826,8 @@ public final class ControlActivity extends Activity {
         lockPages.addView(pageManagerWrapper);
         lockPageManagerRow = pageManagerRow;
         controls.addAll(List.of(lockChargingSelector.row, lockBlankTapSelector.row, lockPageManagerRow));
-        systemUiControls.addAll(List.of(lockShortcuts, lockThemeCharging, lockChargingSelector.row,
-                fingerprintThemeStyle, fingerprintAccentFollow,
+        systemUiControls.addAll(List.of(lockShortcuts, lockChargingSelector.row,
+                fingerprintStyleSelector.row,
                 lockPageBgSync, lockCardShift, lockBlankTapSelector.row, lockHighRefreshRate,
                 lockEntryAnimation, lockWidgetStyleFollow, lockCyclicSwipe, lockCustomPage, lockPanoramicAod,
                 systemLockStylesRow, lockPageManagerRow));
@@ -1848,28 +1894,28 @@ public final class ControlActivity extends Activity {
 
         LinearLayout chibiEffectGroup = ui.group(wallpaper);
         cardGroups.add(chibiEffectGroup);
-        chibiWallpaperEnabled = switchRow(chibiEffectGroup, "启用 Q 版壁纸",
+        chibiWallpaperSelector = addSelectorRow(chibiEffectGroup, "Q 版壁纸",
                 "切到卡片页时，桌面与页面背景切换为 Q 版样式", false,
-                enabled -> sendControl(controlIntent().putExtra(CHIBI_WALLPAPER_ENABLED, enabled),
-                        "正在保存 Q 版壁纸开关设置…"));
-        chibiWallpaperEnabledRow = (View) chibiWallpaperEnabled.getTag();
-        chibiWallpaperEnabledNote = noteViewOf(chibiWallpaperEnabled);
-        chibiWallpaperFollow = switchRow(chibiEffectGroup, "启用 Q 版壁纸跟随锁屏主页",
-                "卡片页小人及 Q 版桌面、页面壁纸跟随锁屏款式", true,
-                enabled -> sendControl(controlIntent().putExtra(CHIBI_WALLPAPER_FOLLOW, enabled),
-                        "正在保存 Q 版壁纸跟随设置…"));
-        chibiWallpaperFollowRow = (View) chibiWallpaperFollow.getTag();
-        chibiWallpaperFollowNote = noteViewOf(chibiWallpaperFollow);
-        wallpaperEffectEnabled = switchRow(chibiEffectGroup, "启用壁纸动态特效",
-                "控制锁屏与桌面壁纸动态特效的显示或隐藏", true,
-                enabled -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT_ENABLED, enabled),
-                        "正在保存壁纸动态特效开关…"));
+                anchor -> ui.showChoicePopup(anchor, CHIBI_WALLPAPER_CHOICES,
+                        readChibiWallpaperChoice(), null, index -> {
+                            boolean nextEnabled = index != 1;
+                            boolean nextFollow = index == 2;
+                            sendControl(controlIntent()
+                                            .putExtra(CHIBI_WALLPAPER_ENABLED, nextEnabled)
+                                            .putExtra(CHIBI_WALLPAPER_FOLLOW, nextFollow),
+                                    "正在保存 Q 版壁纸设置…");
+                        }));
         wallpaperEffectSelector = addSelectorRow(chibiEffectGroup, "壁纸动态特效",
-                null, true,
+                "控制锁屏与桌面壁纸动态特效的显示与样式", true,
                 anchor -> ui.showChoicePopup(anchor, WALLPAPER_EFFECT_CHOICES,
-                        ThemePreferences.readWallpaperEffect(this), null,
-                        index -> sendControl(controlIntent().putExtra(WALLPAPER_EFFECT, index),
-                                "正在保存壁纸动态特效…")));
+                        readWallpaperEffectChoice(), null, index -> {
+                            boolean nextEnabled = index != 1;
+                            int nextEffect = index >= 2 ? index - 1 : ThemePreferences.WALLPAPER_EFFECT_DEFAULT;
+                            sendControl(controlIntent()
+                                            .putExtra(WALLPAPER_EFFECT_ENABLED, nextEnabled)
+                                            .putExtra(WALLPAPER_EFFECT, nextEffect),
+                                    "正在保存壁纸动态特效…");
+                        }));
         wallpaperEmptyCard = addEmptyStateCard(wallpaper, "模块未生效或已停用相关作用域，当前无可用壁纸选项");
 
         LinearLayout theme = ui.group(themePage);
@@ -2011,24 +2057,24 @@ public final class ControlActivity extends Activity {
         uiBgRow.setOnClickListener(this::chooseUiBackground);
         uiAppearance.addView(uiBgRow);
 
-        section(module, "作用域");
-        LinearLayout scopes = ui.group(module);
-        scopeCustomization = iconSwitchRow(scopes, R.drawable.settings_icon_scope, "启用作用域自定义",
+        scopesSectionHeader = section(module, "作用域");
+        scopesSectionCard = ui.group(module);
+        scopeCustomization = iconSwitchRow(scopesSectionCard, R.drawable.settings_icon_scope, "启用作用域自定义",
                 "单独开关应用作用域并覆盖卡片与背景",
                 enabled -> requestAppearance(new RenderOptions(enabled, appearance.colorEnabled(),
                         appearance.colorMode(), appearance.color(), appearance.immersive(), appearance.overrides())));
 
-        scopeModDrawer = addDrawerRow(scopes, R.drawable.settings_icon_apps, "启用模块修改的作用域", null, true,
+        scopeModDrawer = addDrawerRow(scopesSectionCard, R.drawable.settings_icon_apps, "启用模块修改的作用域", null, true,
                 this::toggleScopeModifications);
         disableFlagSecureDivider = ui.divider(56);
-        scopes.addView(disableFlagSecureDivider);
-        disableFlagSecure = iconSwitchRow(scopes, R.drawable.settings_icon_screenshot_shield, "启用屏蔽截屏保护",
+        scopesSectionCard.addView(disableFlagSecureDivider);
+        disableFlagSecure = iconSwitchRow(scopesSectionCard, R.drawable.settings_icon_screenshot_shield, "启用屏蔽截屏保护",
                 "移除模块作用域内界面的防截屏限制",
                 enabled -> sendControl(controlIntent().putExtra(DISABLE_FLAG_SECURE, enabled),
                         "正在保存屏蔽截屏保护设置…"));
         disableScreenRecordProtectDivider = ui.divider(56);
-        scopes.addView(disableScreenRecordProtectDivider);
-        disableScreenRecordProtect = iconSwitchRow(scopes, R.drawable.settings_icon_screen_record, "启用屏蔽录屏保护",
+        scopesSectionCard.addView(disableScreenRecordProtectDivider);
+        disableScreenRecordProtect = iconSwitchRow(scopesSectionCard, R.drawable.settings_icon_screen_record, "启用屏蔽录屏保护",
                 "解除锁屏与作用域内界面的录屏黑屏保护",
                 enabled -> sendControl(controlIntent().putExtra(DISABLE_SCREEN_RECORD_PROTECT, enabled),
                         "正在保存屏蔽录屏保护设置…"));
@@ -2062,26 +2108,53 @@ public final class ControlActivity extends Activity {
             refreshRuntimeLogs();
         });
         maintenance.addView(logsRow);
-        maintenance.addView(ui.divider(56));
-        String testModeNote = adbInstalled
-                ? "已检测 ADB 安装，跳过模块更新弹窗"
-                : "仅 ADB 安装生效，跳过模块更新弹窗";
-        testModeSwitch = iconSwitchRow(maintenance, R.drawable.settings_icon_module, "启用测试模式",
-                testModeNote, enabled -> {
-                    if (preferences != null) {
-                        preferences.edit().putBoolean(PREF_TEST_MODE, enabled).apply();
-                    }
-                    if (shouldBypassStaleScopeDialog()) {
-                        if (staleScopeDialog != null && staleScopeDialog.isShowing()) {
-                            staleScopeDialog.dismiss();
+        if (BuildConfig.DEBUG) {
+            maintenance.addView(ui.divider(56));
+            testModeSwitch = iconSwitchRow(maintenance, R.drawable.settings_icon_module, "启用测试模式",
+                    "跳过模块更新弹窗，并显示作用域自定义、全局适配与截屏/录屏解限", enabled -> {
+                        if (preferences != null) {
+                            preferences.edit().putBoolean(PREF_TEST_MODE, enabled).apply();
                         }
-                    } else if (staleScopeRequired) {
-                        showStaleScopeDialog(null);
-                    }
-                });
-        syncing = true;
-        testModeSwitch.setChecked(isTestModeEnabled());
-        syncing = false;
+                        if (shouldBypassStaleScopeDialog()) {
+                            if (staleScopeDialog != null && staleScopeDialog.isShowing()) {
+                                staleScopeDialog.dismiss();
+                            }
+                        } else if (staleScopeRequired) {
+                            showStaleScopeDialog(null);
+                        }
+                        if (!enabled) {
+                            boolean resetFlag = ThemePreferences.readDisableFlagSecure(this);
+                            boolean resetRecord = ThemePreferences.readDisableScreenRecordProtect(this);
+                            boolean resetGlobal = !ThemePreferences.readGlobalAdaptation(this);
+                            boolean resetPerScope = appearance != null && appearance.perScope();
+                            if (resetFlag || resetRecord || resetGlobal || resetPerScope) {
+                                Intent resetIntent = controlIntent();
+                                if (resetFlag) {
+                                    resetIntent.putExtra(DISABLE_FLAG_SECURE, false);
+                                }
+                                if (resetRecord) {
+                                    resetIntent.putExtra(DISABLE_SCREEN_RECORD_PROTECT, false);
+                                }
+                                if (resetGlobal) {
+                                    resetIntent.putExtra(GLOBAL_ADAPTATION, true);
+                                }
+                                if (resetPerScope) {
+                                    RenderOptions flattened = new RenderOptions(false, appearance.colorEnabled(),
+                                            appearance.colorMode(), appearance.color(), appearance.immersive(),
+                                            appearance.overrides());
+                                    appearance = flattened;
+                                    resetIntent.putExtra(RENDER_OPTIONS, flattened.encode());
+                                }
+                                sendControl(resetIntent, "正在还原测试模式开关…");
+                            }
+                        }
+                        updateAppearance();
+                        updateScopeHealthUi(false);
+                    });
+            syncing = true;
+            testModeSwitch.setChecked(isTestModeEnabled());
+            syncing = false;
+        }
         maintenance.addView(ui.divider(56));
         LinearLayout aboutRow = paddedRow(12);
         aboutRow.setBackground(ui.ripple(14));
@@ -2123,6 +2196,8 @@ public final class ControlActivity extends Activity {
             LinearLayout container = ui.column();
             container.setGravity(Gravity.CENTER);
             container.setPadding(0, dp(6), 0, dp(6));
+            container.setClipChildren(true);
+            container.setClipToPadding(true);
             container.setContentDescription(tabLabels[i]);
             container.setOnClickListener(v -> navigate(destination));
 
@@ -2133,6 +2208,9 @@ public final class ControlActivity extends Activity {
 
             TextView label = ui.text(tabLabels[i], 12, ui.secondary);
             label.setGravity(Gravity.CENTER);
+            label.setSingleLine(true);
+            label.setMaxLines(1);
+            label.setEllipsize(null);
             LinearLayout.LayoutParams labelLp = new LinearLayout.LayoutParams(-2, -2);
             labelLp.topMargin = dp(2);
             container.addView(label, labelLp);
@@ -2299,7 +2377,7 @@ public final class ControlActivity extends Activity {
         row.setBackground(ui.ripple(14));
         LinearLayout texts = ui.column();
         TextView titleView = ui.text(label, 16, ui.primary);
-        titleView.setMaxLines(1);
+        titleView.setMaxLines(2);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(titleView);
         TextView noteView = null;
@@ -2311,7 +2389,7 @@ public final class ControlActivity extends Activity {
 
         TextView value = ui.text("", 13.5f, ui.secondary);
         value.setSingleLine(true);
-        value.setMaxWidth(dp(120));
+        value.setMaxWidth(dp(144));
         value.setEllipsize(TextUtils.TruncateAt.END);
         value.setGravity(Gravity.END);
         LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
@@ -2334,7 +2412,7 @@ public final class ControlActivity extends Activity {
         row.addView(monochromeBadge(iconRes));
         LinearLayout texts = ui.column();
         TextView titleView = ui.text(label, 16, ui.primary);
-        titleView.setMaxLines(1);
+        titleView.setMaxLines(2);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         texts.addView(titleView);
         TextView noteView = null;
@@ -2346,7 +2424,7 @@ public final class ControlActivity extends Activity {
 
         TextView value = ui.text("", 13.5f, ui.secondary);
         value.setSingleLine(true);
-        value.setMaxWidth(dp(120));
+        value.setMaxWidth(dp(144));
         value.setEllipsize(TextUtils.TruncateAt.END);
         value.setGravity(Gravity.END);
         LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(-2, -2);
@@ -2557,7 +2635,7 @@ public final class ControlActivity extends Activity {
     }
 
     private void navigate(int destination) {
-        if (!ThemePreset.showsFeaturesTab(activeThemePreset) && isFeatureScreen(destination)) {
+        if (!customMenuEnabled && isFeatureScreen(destination)) {
             destination = 0;
         }
         if (activeDrawer != null) {
@@ -2823,6 +2901,9 @@ public final class ControlActivity extends Activity {
                 title.setTextColor(ui.primary);
             }
             updateAboutHeroColors(ui.primary, ui.secondary);
+            if (themePresetPreview != null) {
+                themePresetPreview.invalidate();
+            }
             if (back != null) {
                 back.setBackground(ui.shape(ui.surface, 20));
             }
@@ -2852,6 +2933,9 @@ public final class ControlActivity extends Activity {
             }
             updateAboutHeroColors(lightBars ? 0xff191c2e : Color.WHITE,
                     lightBars ? 0xff5a6073 : 0xd8eef0ff);
+            if (themePresetPreview != null) {
+                themePresetPreview.invalidate();
+            }
             ui.styleEdgeToEdgeBars(lightBars, lightBars);
             return;
         }
@@ -2892,6 +2976,9 @@ public final class ControlActivity extends Activity {
         }
         updateAboutHeroColors(lightStatusBars ? 0xff191c2e : Color.WHITE,
                 lightStatusBars ? 0xff5a6073 : 0xd8eef0ff);
+        if (themePresetPreview != null) {
+            themePresetPreview.invalidate();
+        }
         ui.styleEdgeToEdgeBars(lightStatusBars, lightNavBars);
     }
 
@@ -2910,9 +2997,16 @@ public final class ControlActivity extends Activity {
         if (themeLockButton != null) {
             themeLockButton.restyle(ui.accent, ui.secondary);
         }
+        if (themeLockDivider != null) {
+            themeLockDivider.setBackgroundColor(ui.divider);
+        }
         if (themePresetPill != null) {
             themePresetPill.restyle();
         }
+        if (themePresetPreview != null) {
+            themePresetPreview.invalidate();
+        }
+        updateThemePresetBadge(activeThemePreset);
         for (FrameLayout badge : monochromeBadges) {
             recolorBadge(badge, ui.selection, ui.accent, 10);
         }
@@ -3576,6 +3670,10 @@ public final class ControlActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (featuresTabAnimator != null) {
+            featuresTabAnimator.cancel();
+            featuresTabAnimator = null;
+        }
         if (systemAodObserver != null) {
             try {
                 getContentResolver().unregisterContentObserver(systemAodObserver);
@@ -5977,6 +6075,65 @@ public final class ControlActivity extends Activity {
         sendControl(controlIntent().putExtra(SURFACE_OPTIONS, options.encode()), "正在保存页面外观…");
     }
 
+    static int lockChargingChoiceIndex(boolean themeCharging, boolean chibiCharge, int follow) {
+        if (!themeCharging) {
+            return 1;
+        }
+        if (chibiCharge) {
+            return 3;
+        }
+        return (follow & ThemePreferences.FOLLOW_CHARGING) != 0 ? 2 : 0;
+    }
+
+    static int fingerprintStyleChoiceIndex(boolean themeStyle, boolean accentFollow) {
+        if (!themeStyle) {
+            return 1;
+        }
+        return accentFollow ? 2 : 0;
+    }
+
+    static int chibiWallpaperChoiceIndex(boolean enabled, boolean follow) {
+        if (!enabled) {
+            return 1;
+        }
+        return follow ? 2 : 0;
+    }
+
+    static int wallpaperEffectChoiceIndex(boolean enabled, int effect) {
+        if (!enabled) {
+            return 1;
+        }
+        if (effect <= 0) {
+            return 0;
+        }
+        return Math.min(effect + 1, WALLPAPER_EFFECT_CHOICES.length - 1);
+    }
+
+    private int readLockChargingChoice(int follow) {
+        return lockChargingChoiceIndex(
+                ThemePreferences.readLockThemeCharging(this),
+                ThemePreferences.readChibiCharge(this),
+                follow);
+    }
+
+    private int readFingerprintStyleChoice() {
+        return fingerprintStyleChoiceIndex(
+                ThemePreferences.readFingerprintThemeStyle(this),
+                ThemePreferences.readFingerprintAccentFollow(this));
+    }
+
+    private int readChibiWallpaperChoice() {
+        return chibiWallpaperChoiceIndex(
+                ThemePreferences.readChibiWallpaperEnabled(this),
+                ThemePreferences.readChibiWallpaperFollow(this));
+    }
+
+    private int readWallpaperEffectChoice() {
+        return wallpaperEffectChoiceIndex(
+                ThemePreferences.readWallpaperEffectEnabled(this),
+                ThemePreferences.readWallpaperEffect(this));
+    }
+
     private void updateAppearance() {
         boolean wasSyncing = syncing;
         syncing = true;
@@ -5985,10 +6142,8 @@ public final class ControlActivity extends Activity {
         scopeCustomization.setChecked(appearance.perScope());
         immersive.setChecked(appearance.immersive());
         phoneArt.setChecked(ThemePreferences.readPhoneArt(this));
-        chibiWallpaperEnabled.setChecked(ThemePreferences.readChibiWallpaperEnabled(this));
-        chibiWallpaperFollow.setChecked(ThemePreferences.readChibiWallpaperFollow(this));
-        wallpaperEffectEnabled.setChecked(ThemePreferences.readWallpaperEffectEnabled(this));
-        wallpaperEffectSelector.value.setText(WALLPAPER_EFFECT_CHOICES[ThemePreferences.readWallpaperEffect(this)]);
+        chibiWallpaperSelector.value.setText(CHIBI_WALLPAPER_CHOICES[readChibiWallpaperChoice()]);
+        wallpaperEffectSelector.value.setText(WALLPAPER_EFFECT_CHOICES[readWallpaperEffectChoice()]);
         globalAdaptation.setChecked(ThemePreferences.readGlobalAdaptation(this));
         disableFlagSecure.setChecked(ThemePreferences.readDisableFlagSecure(this));
         disableScreenRecordProtect.setChecked(ThemePreferences.readDisableScreenRecordProtect(this));
@@ -6024,14 +6179,8 @@ public final class ControlActivity extends Activity {
         lockShortcuts.setChecked(ThemePreferences.readLockShortcuts(this));
         lockSignature.setChecked((LockArtworkProvider.flags(LockArtworkProvider.preferences(this))
                 & LockArtworkProvider.SIGNATURE) != 0);
-        boolean themeChargingOn = ThemePreferences.readLockThemeCharging(this);
-        lockThemeCharging.setChecked(themeChargingOn);
-        int chargingStyle = ThemePreferences.readChibiCharge(this) ? 2
-                : (follow & ThemePreferences.FOLLOW_CHARGING) != 0 ? 1 : 0;
-        lockChargingSelector.value.setText(LOCK_CHARGING_CHOICES[chargingStyle]);
-        boolean fpStyleOn = ThemePreferences.readFingerprintThemeStyle(this);
-        fingerprintThemeStyle.setChecked(fpStyleOn);
-        fingerprintAccentFollow.setChecked(ThemePreferences.readFingerprintAccentFollow(this));
+        lockChargingSelector.value.setText(LOCK_CHARGING_CHOICES[readLockChargingChoice(follow)]);
+        fingerprintStyleSelector.value.setText(FINGERPRINT_STYLE_CHOICES[readFingerprintStyleChoice()]);
         boolean bgSyncOn = ThemePreferences.readLockPageBgSync(this);
         lockPageBgSync.setChecked(bgSyncOn);
         lockCardShift.setChecked(ThemePreferences.readLockCardShift(this));
@@ -6070,7 +6219,7 @@ public final class ControlActivity extends Activity {
         desktopBgCustomSelector.value.setText(
                 CustomWallpaperStore.themeLabel(ThemePreferences.readDesktopBgCustomId(this)));
 
-        boolean perScope = appearance.perScope();
+        boolean perScope = effectivePerScope();
         scopeCardsSelector.value.setText(scopeSummary(CARD_SCOPES,
                 i -> surfaces.scopes().get(i).cards() != SurfaceOptions.INHERIT));
         scopeBackgroundsSelector.value.setText(scopeSummary(PAGE_SCOPES,
@@ -6093,6 +6242,9 @@ public final class ControlActivity extends Activity {
         applyThemeColors();
         updateBackgroundPreviews();
         invalidateMaterialPreviews();
+        if (themePresetPreview != null) {
+            themePresetPreview.invalidate();
+        }
         updateScopeHealthUi(false);
         updateControlAvailability();
         syncing = wasSyncing;
@@ -6110,7 +6262,7 @@ public final class ControlActivity extends Activity {
     }
 
     private boolean isSystemUiAvailable() {
-        return appearance == null || !appearance.perScope()
+        return !effectivePerScope()
                 || (modificationScopes & (1 << ThemePreferences.modificationScopeIndex(SYSTEM_UI))) != 0;
     }
 
@@ -6118,7 +6270,7 @@ public final class ControlActivity extends Activity {
         if (scopeIndex < 0) {
             return false;
         }
-        return appearance == null || !appearance.perScope()
+        return !effectivePerScope()
                 || (modificationScopes & (1 << scopeIndex)) != 0;
     }
 
@@ -6126,7 +6278,7 @@ public final class ControlActivity extends Activity {
         if (surfaces == null) {
             return SurfaceOptions.DEFAULT;
         }
-        if (appearance != null && appearance.perScope()
+        if (effectivePerScope()
                 && scopeIndex >= 0 && scopeIndex < surfaces.scopes().size()) {
             int override = surfaces.scopes().get(scopeIndex).background();
             if (override != SurfaceOptions.INHERIT) {
@@ -6140,7 +6292,7 @@ public final class ControlActivity extends Activity {
         if (surfaces == null) {
             return false;
         }
-        boolean perScope = appearance != null && appearance.perScope();
+        boolean perScope = effectivePerScope();
         if (!perScope) {
             return surfaces.background() == targetMode;
         }
@@ -6166,7 +6318,7 @@ public final class ControlActivity extends Activity {
         if (surfaces == null) {
             return false;
         }
-        boolean perScope = appearance != null && appearance.perScope();
+        boolean perScope = effectivePerScope();
         if (!perScope) {
             return surfaces.cards() == targetMode;
         }
@@ -6274,8 +6426,16 @@ public final class ControlActivity extends Activity {
         if (moduleEnabledRow != null) {
             setRowEnabled(moduleEnabledRow, moduleSwitchAvailable);
         }
+        boolean presetAvailable = moduleSwitchAvailable && moduleEnabled.isChecked();
         if (themePresetPill != null) {
-            themePresetPill.setEnabled(moduleSwitchAvailable && moduleEnabled.isChecked());
+            themePresetPill.setEnabled(presetAvailable);
+        }
+        if (themePresetCustomSwitch != null) {
+            themePresetCustomSwitch.setEnabled(!waiting);
+            themePresetCustomSwitch.setAlpha(1f);
+        }
+        if (themePresetCustomRow != null) {
+            setRowEnabled(themePresetCustomRow, !waiting);
         }
         updateModuleEnabledNote();
         if (appearance == null || surfaces == null) {
@@ -6299,8 +6459,6 @@ public final class ControlActivity extends Activity {
         setVisible(lockPanoramicAodRow, x && ThemePreferences.isSystemAodEnabled(this));
         setVisible(systemLockStylesRow, x && lockCustomPage.isChecked() && hasSystemLockPage);
         setVisible(shortcutsSelector.wrapper, x && lockShortcuts.isChecked());
-        setVisible(lockChargingSelector.wrapper, x && lockThemeCharging.isChecked());
-        setVisible(wrapperOf(fingerprintAccentFollow), x && fingerprintThemeStyle.isChecked());
         setVisible(wrapperOf(lockWidgetStyleFollow),
                 x && ThemePreferences.readIconStyle(this) != ThemePreferences.ICON_STYLE_DEFAULT);
         setVisible(wrapperOf(lockPageBgSync), x && activeLockPages.length > 1);
@@ -6312,7 +6470,8 @@ public final class ControlActivity extends Activity {
         setVisible(lockEmptyCard, !x);
 
         // Wallpaper page linkages
-        boolean perScope = appearance.perScope();
+        boolean testMode = isTestModeActive();
+        boolean perScope = effectivePerScope();
         boolean hasPageScopes = !perScope || (modificationScopes & PAGE_SCOPES) != 0;
         boolean hasCardScopes = !perScope || (modificationScopes & CARD_SCOPES) != 0;
         boolean hasColorful = isScopeEnabled(ThemePreferences.modificationScopeIndex(DesktopWallpaperArt.PACKAGE));
@@ -6327,7 +6486,7 @@ public final class ControlActivity extends Activity {
                 SurfaceOptions.LOCK, SurfaceOptions.PRESET);
         int desktopMode = ThemePreferences.readDesktopBgMode(this);
 
-        setVisible(wrapperOf(globalAdaptation), m && hasAnyPageBgNonDefault);
+        setVisible(wrapperOf(globalAdaptation), testMode && m && hasAnyPageBgNonDefault);
         setVisible(backgroundModeSelector.wrapper, m && hasPageScopes);
         setVisible(pagePresetSelector.wrapper, m && hasPageScopes && hasEffectivePageBgMode(SurfaceOptions.PRESET));
         setVisible(pageCustomWallpaperSelector.wrapper,
@@ -6345,7 +6504,7 @@ public final class ControlActivity extends Activity {
         boolean phoneArtRelevant = m && (
                 (hasPageScopes && hasAnyEffectivePageBg(SurfaceOptions.LOCK, SurfaceOptions.PRESET))
                 || (hasDesktopScope && desktopMode != SurfaceOptions.COLOR && desktopMode != SurfaceOptions.CUSTOM)
-                || (x && (hasCardPage || lockThemeCharging.isChecked() || characterArt.isChecked()))
+                || (x && (hasCardPage || ThemePreferences.readLockThemeCharging(this) || characterArt.isChecked()))
                 || (hasSettings && otaCard.isChecked()));
         setVisible(wrapperOf(phoneArt), phoneArtRelevant);
 
@@ -6353,26 +6512,17 @@ public final class ControlActivity extends Activity {
                 && (desktopMode == SurfaceOptions.DEFAULT || desktopMode == SurfaceOptions.LOCK);
         boolean pageChibiEligible = hasPageScopes && hasEffectivePageBgMode(SurfaceOptions.LOCK);
         boolean chibiRelevant = m && hasCardPage && (desktopChibiEligible || pageChibiEligible);
-        setVisible(chibiWallpaperEnabledRow, chibiRelevant);
-        if (chibiWallpaperEnabledNote != null) {
-            chibiWallpaperEnabledNote.setText(desktopChibiEligible && pageChibiEligible
+        setVisible(chibiWallpaperSelector.wrapper, chibiRelevant);
+        if (chibiWallpaperSelector.note != null) {
+            chibiWallpaperSelector.note.setText(desktopChibiEligible && pageChibiEligible
                     ? "切到卡片页时，桌面与页面背景切换为 Q 版样式"
                     : desktopChibiEligible
                             ? "切到卡片页时，桌面壁纸与主题色切换为 Q 版"
                             : "切到卡片页时，页面背景与主题色切换为 Q 版");
         }
-        setVisible(chibiWallpaperFollowRow, chibiRelevant && chibiWallpaperEnabled.isChecked());
-        if (chibiWallpaperFollowNote != null) {
-            chibiWallpaperFollowNote.setText(desktopChibiEligible && pageChibiEligible
-                    ? "卡片页小人及 Q 版桌面、页面壁纸跟随锁屏款式"
-                    : desktopChibiEligible
-                            ? "卡片页小人及 Q 版桌面壁纸跟随锁屏款式"
-                            : "卡片页小人及 Q 版页面壁纸跟随锁屏款式");
-        }
 
         boolean effectRelevant = m && (x || hasColorful);
-        setVisible(wrapperOf(wallpaperEffectEnabled), effectRelevant);
-        setVisible(wallpaperEffectSelector.wrapper, effectRelevant && wallpaperEffectEnabled.isChecked());
+        setVisible(wallpaperEffectSelector.wrapper, effectRelevant);
         setVisible(wallpaperEmptyCard, !m || (!hasPageScopes && !hasDesktopScope && !x));
 
         // Theme page linkages
@@ -6414,11 +6564,16 @@ public final class ControlActivity extends Activity {
         setVisible(wrapperOf(cardClockThemeGradient), m && (hasLauncher || hasColorful));
         setVisible(themeEmptyCard, !m);
 
-        // More page module-dependent toggles
-        setVisible(disableFlagSecureDivider, m);
-        setVisible(wrapperOf(disableFlagSecure), m);
-        setVisible(disableScreenRecordProtectDivider, m);
-        setVisible(wrapperOf(disableScreenRecordProtect), m);
+        // More page test-mode-gated scopes & module-dependent toggles
+        setVisible(scopesSectionHeader, testMode);
+        setVisible(scopesSectionCard, testMode);
+        if (!testMode && scopeModDrawer != null && scopeModDrawer.open) {
+            scopeModDrawer.collapse();
+        }
+        setVisible(disableFlagSecureDivider, testMode && m);
+        setVisible(wrapperOf(disableFlagSecure), testMode && m);
+        setVisible(disableScreenRecordProtectDivider, testMode && m);
+        setVisible(wrapperOf(disableScreenRecordProtect), testMode && m);
 
         // Background params page linkages
         boolean hasImageBg = (hasPageScopes && hasAnyEffectivePageBg(
@@ -6557,11 +6712,11 @@ public final class ControlActivity extends Activity {
             return;
         }
         if (!customThemeActive) {
-            moduleEnabledNote.setText("未启用适配主题\n模块修改暂未生效");
+            moduleEnabledNote.setText("主题未适配 · 模块暂未生效");
         } else if (moduleEnabled.isChecked()) {
-            moduleEnabledNote.setText("已启用适配主题\n模块修改已生效");
+            moduleEnabledNote.setText("主题已适配 · 模块已生效");
         } else {
-            moduleEnabledNote.setText("已启用适配主题\n开启开关后即可生效");
+            moduleEnabledNote.setText("主题已适配 · 开启即可生效");
         }
     }
 
@@ -7069,7 +7224,7 @@ public final class ControlActivity extends Activity {
     }
 
     private void toggleScopeModifications() {
-        String[] labels = scopeChoices().labels();
+        String[] labels = restartScopeChoices().labels();
         boolean[] selected = new boolean[labels.length];
         for (int i = 0; i < labels.length; i++) {
             selected[i] = (modificationScopes & (1 << i)) != 0;
@@ -7115,25 +7270,46 @@ public final class ControlActivity extends Activity {
         return new ScopeChoices(packages, labels.toArray(new String[0]));
     }
 
+    private ScopeChoices restartScopeChoices() {
+        ScopeChoices base = scopeChoices();
+        List<String> packages = new ArrayList<>(base.packages());
+        List<String> labels = new ArrayList<>(Arrays.asList(base.labels()));
+        if (!packages.contains(UxDesignApplyGuard.PACKAGE)) {
+            packages.add(UxDesignApplyGuard.PACKAGE);
+            labels.add("壁纸与个性化（主题锁）");
+        }
+        if (!packages.contains(ThemeStoreApplyGuard.PACKAGE)) {
+            packages.add(ThemeStoreApplyGuard.PACKAGE);
+            labels.add("主题商店（主题锁）");
+        }
+        return new ScopeChoices(packages, labels.toArray(new String[0]));
+    }
+
     private void toggleRestartScopes() {
-        ScopeChoices choices = scopeChoices();
+        ScopeChoices choices = restartScopeChoices();
         boolean[] selected = new boolean[choices.labels().length];
         Arrays.fill(selected, true);
         restartDrawer.toggle(choices.labels(), selected, null, "重启", true, nextChecked -> {
-            int bitmask = mask(nextChecked);
-            if (bitmask == 0) {
+            boolean anySelected = false;
+            for (boolean checked : nextChecked) {
+                if (checked) {
+                    anySelected = true;
+                    break;
+                }
+            }
+            if (!anySelected) {
                 Toast.makeText(this, "请至少勾选一个作用域。", Toast.LENGTH_SHORT).show();
                 return false;
             }
-            restartScopes(choices.packages(), bitmask);
+            restartScopes(choices.packages(), nextChecked);
             return true;
         });
     }
 
-    private void restartScopes(List<String> packages, int mask) {
+    private void restartScopes(List<String> packages, boolean[] checked) {
         List<String> requested = new ArrayList<>();
-        for (int i = 0; i < packages.size(); i++) {
-            if ((mask & (1 << i)) != 0) {
+        for (int i = 0; i < packages.size() && i < checked.length; i++) {
+            if (checked[i]) {
                 requested.add(packages.get(i));
             }
         }
@@ -7301,6 +7477,13 @@ public final class ControlActivity extends Activity {
                         || (screen != 0 && getResultCode() != RESULT_OK))) {
                     Toast.makeText(ControlActivity.this, fullMessage,
                             isRestart ? Toast.LENGTH_LONG : Toast.LENGTH_SHORT).show();
+                } else if (!isBatchConfig && getResultCode() == RESULT_OK
+                        && intent.hasExtra(LOCK_SYSTEM_APPLY_GUARD)
+                        && intent.getBooleanExtra(LOCK_SYSTEM_APPLY_GUARD, false)
+                        && ThemePreferences.readLockSystemApplyGuard(ControlActivity.this)) {
+                    Toast.makeText(ControlActivity.this,
+                            "主题锁已开启。如仍被重置，请在 LSPosed 勾选「壁纸与个性化」与「主题商店」后重启作用域。",
+                            Toast.LENGTH_LONG).show();
                 }
                 if (isRestart && staleScopeRequired) {
                     if (getResultCode() == RESULT_OK) {
@@ -7335,6 +7518,7 @@ public final class ControlActivity extends Activity {
                 if (glassRefractionSlider != null) {
                     loadMaterialSliders(materialParams);
                 }
+                boolean presetHandledByBatch = false;
                 if (intent.hasExtra(SURFACE_OPTIONS)) {
                     boolean saved = surfaces.encode().equals(intent.getStringExtra(SURFACE_OPTIONS));
                     String batchToast = pendingConfigToast;
@@ -7349,6 +7533,7 @@ public final class ControlActivity extends Activity {
                     pendingPresetTarget = null;
                     pendingPresetToast = null;
                     if (batchToast != null) {
+                        presetHandledByBatch = true;
                         boolean batchErrorText = text != null
                                 && (text.contains("未能保存") || text.contains("无法识别"));
                         boolean batchOk = getResultCode() == RESULT_OK
@@ -7362,7 +7547,10 @@ public final class ControlActivity extends Activity {
                         if (batchOk) {
                             commitLocalConfigPrefs(batchData, wasReset);
                             activeThemePreset = wasReset ? ThemePreset.NONE : detectCurrentThemePreset();
+                            baseThemePreset = ThemePreset.isPresetMode(activeThemePreset)
+                                    ? activeThemePreset : ThemePreset.NONE;
                             saveThemePresetMode(activeThemePreset);
+                            saveThemePresetBase(baseThemePreset);
                             syncThemePresetUi(false);
                         }
                         if (batchOk && wasReset) {
@@ -7376,6 +7564,7 @@ public final class ControlActivity extends Activity {
                                             ? Toast.LENGTH_SHORT : Toast.LENGTH_LONG).show();
                         }
                     } else if (presetToast != null && presetTarget != null) {
+                        presetHandledByBatch = true;
                         boolean batchErrorText = text != null
                                 && (text.contains("未能保存") || text.contains("无法识别"));
                         boolean styleMatches = !intent.hasExtra(STYLE)
@@ -7387,10 +7576,15 @@ public final class ControlActivity extends Activity {
                                 && saved
                                 && styleMatches
                                 && (!intent.hasExtra(RENDER_OPTIONS)
-                                        || appearance.encode().equals(intent.getStringExtra(RENDER_OPTIONS)));
+                                        || appearance.encode().equals(intent.getStringExtra(RENDER_OPTIONS)))
+                                && (!intent.hasExtra(MATERIAL_PARAMS)
+                                        || materialParams.encode().equals(intent.getStringExtra(MATERIAL_PARAMS)));
                         if (presetOk) {
+                            commitLocalPresetDefaults(presetTarget);
                             activeThemePreset = presetTarget;
+                            baseThemePreset = presetTarget;
                             saveThemePresetMode(activeThemePreset);
+                            saveThemePresetBase(baseThemePreset);
                             syncThemePresetUi(false);
                             Toast.makeText(ControlActivity.this, presetToast, Toast.LENGTH_SHORT).show();
                         } else {
@@ -7467,6 +7661,9 @@ public final class ControlActivity extends Activity {
                 }
                 updateAppearance();
                 refreshWallpaperPickerState();
+                if (!presetHandledByBatch) {
+                    reconcileThemePresetAfterControl(intent, getResultCode() == RESULT_OK && !anySaveFailed);
+                }
                 syncing = false;
             }
         }, null, RESULT_CANCELED, null, null);
@@ -7476,10 +7673,11 @@ public final class ControlActivity extends Activity {
         if (activationTagline == null) {
             return;
         }
-        int checkedMask = appearance != null && appearance.perScope()
+        int modCheckedMask = effectivePerScope()
                 ? (modificationScopes & ThemePreferences.ALL_MODIFICATION_SCOPES)
                 : ThemePreferences.ALL_MODIFICATION_SCOPES;
-        int totalCount = ThemePreferences.SCOPE_COUNT;
+        int checkedMask = modCheckedMask | ThemePreferences.THEME_LOCK_SCOPES_MASK;
+        int totalCount = ThemePreferences.TOTAL_APP_SCOPE_COUNT;
         int checkedCount = Integer.bitCount(checkedMask);
         if (!scopeProbeReceived) {
             activationTagline.setText("共 " + totalCount + " 项 · 已选 " + checkedCount + " · 检测中");
@@ -7501,7 +7699,7 @@ public final class ControlActivity extends Activity {
         if (isFinishing() || isDestroyed() || (invalidScopeDialog != null && invalidScopeDialog.isShowing())) {
             return;
         }
-        String[] labels = scopeChoices().labels();
+        String[] labels = restartScopeChoices().labels();
         StringBuilder names = new StringBuilder();
         for (int i = 0; i < labels.length; i++) {
             if ((invalidMask & (1 << i)) != 0) {
@@ -7547,14 +7745,25 @@ public final class ControlActivity extends Activity {
     }
 
     private boolean isTestModeEnabled() {
+        if (!BuildConfig.DEBUG) {
+            return false;
+        }
         if (preferences != null && preferences.contains(PREF_TEST_MODE)) {
             return preferences.getBoolean(PREF_TEST_MODE, false);
         }
         return adbInstalled;
     }
 
+    private boolean isTestModeActive() {
+        return BuildConfig.DEBUG && isTestModeEnabled();
+    }
+
     private boolean shouldBypassStaleScopeDialog() {
-        return adbInstalled && isTestModeEnabled();
+        return isTestModeActive();
+    }
+
+    private boolean effectivePerScope() {
+        return isTestModeActive() && appearance != null && appearance.perScope();
     }
 
     private void showStaleScopeDialog(String failureMessage) {
@@ -7572,10 +7781,10 @@ public final class ControlActivity extends Activity {
                 .setNegativeButton("退出", (dialog, which) -> finish())
                 .setPositiveButton("重启作用域", (dialog, which) -> {
                     staleScopeRetriedFallback = false;
-                    ScopeChoices choices = scopeChoices();
+                    ScopeChoices choices = restartScopeChoices();
                     boolean[] selected = new boolean[choices.labels().length];
                     Arrays.fill(selected, true);
-                    restartScopes(choices.packages(), mask(selected));
+                    restartScopes(choices.packages(), selected);
                 })
                 .show();
     }
@@ -8777,15 +8986,35 @@ public final class ControlActivity extends Activity {
     }
 
     private void openSystemThemeManager() {
-        try {
-            Intent intent = new Intent(Intent.ACTION_SET_WALLPAPER)
-                    .setClassName(WallpapersApplyGuard.PACKAGE, WallpapersApplyGuard.HOME_ACTIVITY)
-                    .putExtra(WallpapersApplyGuard.OPEN_THEME_MANAGER, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION);
-            startActivityForResult(intent, REQUEST_OPEN_THEME_MANAGER);
-        } catch (RuntimeException error) {
-            Toast.makeText(this, "无法打开管理我的主题：" + error.getMessage(), Toast.LENGTH_SHORT).show();
+        Intent[] candidates = {
+                new Intent("com.oplus.themestore.action.SET_THEME")
+                        .setPackage(BuiltInThemeStore.THEME_STORE_PACKAGE),
+                new Intent("com.nearme.themespace.SET_THEME")
+                        .setPackage(BuiltInThemeStore.THEME_STORE_PACKAGE),
+                new Intent("com.heytap.themestore.action.NEW_LOCAL_RESOURCE")
+                        .setPackage(BuiltInThemeStore.THEME_STORE_PACKAGE)
+        };
+        RuntimeException lastError = null;
+        for (Intent intent : candidates) {
+            try {
+                startActivity(intent);
+                return;
+            } catch (RuntimeException error) {
+                lastError = error;
+            }
         }
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(
+                    BuiltInThemeStore.THEME_STORE_PACKAGE);
+            if (launch != null) {
+                startActivity(launch);
+                return;
+            }
+        } catch (RuntimeException error) {
+            lastError = error;
+        }
+        String detail = lastError != null ? lastError.getMessage() : "未找到主题商店";
+        Toast.makeText(this, "无法打开主题商店「我的主题」：" + detail, Toast.LENGTH_SHORT).show();
     }
 
     private final class ThemeLockButton extends View {
@@ -9558,11 +9787,48 @@ public final class ControlActivity extends Activity {
             activeThemePreset = detectCurrentThemePreset();
             saveThemePresetMode(activeThemePreset);
         }
+        int storedBase = ThemePreset.clampStoredPreset(
+                preferences.getInt(PREF_THEME_PRESET_BASE, ThemePreset.NONE));
+        if (ThemePreset.isPresetMode(activeThemePreset)) {
+            baseThemePreset = activeThemePreset;
+            if (storedBase != baseThemePreset) {
+                saveThemePresetBase(baseThemePreset);
+            }
+        } else if (activeThemePreset == ThemePreset.CUSTOM && ThemePreset.isPresetMode(storedBase)) {
+            baseThemePreset = storedBase;
+        } else {
+            baseThemePreset = ThemePreset.NONE;
+        }
+        if (preferences.contains(PREF_CUSTOM_MENU_ENABLED)) {
+            customMenuEnabled = preferences.getBoolean(PREF_CUSTOM_MENU_ENABLED, false);
+        } else {
+            customMenuEnabled = activeThemePreset == ThemePreset.CUSTOM;
+            saveCustomMenuEnabled(customMenuEnabled);
+        }
         syncThemePresetUi(false);
     }
 
     private void saveThemePresetMode(int preset) {
         preferences.edit().putInt(PREF_THEME_PRESET, ThemePreset.clampStoredPreset(preset)).apply();
+    }
+
+    private void saveThemePresetBase(int preset) {
+        preferences.edit().putInt(PREF_THEME_PRESET_BASE,
+                ThemePreset.isPresetMode(preset) ? preset : ThemePreset.NONE).apply();
+    }
+
+    private void saveCustomMenuEnabled(boolean enabled) {
+        preferences.edit().putBoolean(PREF_CUSTOM_MENU_ENABLED, enabled).apply();
+    }
+
+    private static String themePresetNoteText(int preset) {
+        if (ThemePreset.isPresetMode(preset)) {
+            return ThemePreset.noteFor(preset);
+        }
+        if (preset == ThemePreset.CUSTOM) {
+            return "已自定义修改，点选胶囊重选";
+        }
+        return "未启用预设，点选胶囊快速应用";
     }
 
     private int detectCurrentThemePreset() {
@@ -9616,94 +9882,393 @@ public final class ControlActivity extends Activity {
         }
         boolean hasScopeColorOverride = false;
         for (RenderOptions.Override override : render.overrides()) {
-            if (override.colorMode() != RenderOptions.INHERIT) {
+            if (override.colorMode() != RenderOptions.INHERIT
+                    || override.landscape() != RenderOptions.INHERIT
+                    || override.color() != RenderOptions.DEFAULT_COLOR) {
                 hasScopeColorOverride = true;
                 break;
             }
         }
         boolean supportsZipIcon = GlobalIconStyle.currentIconPackProfile(this).supportsZipStyle();
-        return ThemePreset.detectInitialPreset(current, hasScopeSurfaceOverride, hasScopeColorOverride, supportsZipIcon);
+        int detected = ThemePreset.detectInitialPreset(
+                current, hasScopeSurfaceOverride, hasScopeColorOverride, supportsZipIcon);
+        boolean hasExtraOverride = hasNonPresetFeatureOverrides(render, surface, follow,
+                ThemePreset.extrasFor(detected));
+        if (hasExtraOverride) {
+            return ThemePreset.CUSTOM;
+        }
+        return detected;
+    }
+
+    private boolean hasNonPresetFeatureOverrides(RenderOptions render, SurfaceOptions surface, int follow,
+            ThemePreset.Extras extras) {
+        if (ThemePreferences.readQsCornerRadius(this) != ThemePreferences.QS_CORNER_DEFAULT
+                || ThemePreferences.readLargeTileGlow(this) != extras.largeTileGlow()
+                || ThemePreferences.readCharacterArt(this) != extras.characterArt()
+                || ThemePreferences.readAutoBrightnessDim(this) != extras.autoBrightnessDim()
+                || ThemePreferences.readMuteVolumeDim(this) != extras.muteVolumeDim()
+                || ThemePreferences.readLockShortcuts(this)
+                || !ThemePreferences.readLockThemeCharging(this)
+                || ThemePreferences.readLockCustomPage(this)
+                || ThemePreferences.readLockPanoramicAod(this)
+                || !ThemePreferences.readLockEntryAnimation(this)
+                || ThemePreferences.readLockWidgetStyleFollow(this) != extras.lockWidgetStyleFollow()
+                || !ThemePreferences.DEFAULT_LOCK_PAGE_ORDER.equals(ThemePreferences.readLockPageOrder(this))
+                || (follow & ~ThemePreferences.FOLLOW_CHARGING) != 0
+                || LockWallpaper.options(this) != 0
+                || !ThemePreferences.readPhoneArt(this)
+                || !ThemePreferences.readChibiWallpaperEnabled(this)
+                || !ThemePreferences.readGlobalAdaptation(this)
+                || !ThemePreferences.readFingerprintTheme(this)
+                || !ThemePreferences.readFingerprintThemeStyle(this)
+                || ThemePreferences.readFingerprintAccentFollow(this) != extras.fingerprintAccentFollow()
+                || ThemePreferences.readThirdPartyIconRadius(this) != ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT
+                || Float.compare(ThemePreferences.readThirdPartyIconCrop(this),
+                        ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT) != 0
+                || Float.compare(ThemePreferences.readThirdPartyIconScale(this),
+                        ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT) != 0
+                || ThemePreferences.readThirdPartyIconRemoveBg(this)
+                || !ThemePreferences.iconRules(this).isEmpty()
+                || ThemePreferences.readThirdPartyIconTint(this) != ThemePreferences.THIRD_PARTY_ICON_TINT_OFF
+                || ThemePreferences.readThirdPartyIconGlossStrength(this)
+                        != ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT
+                || ThemePreferences.readThirdPartyIconGradientStrength(this)
+                        != ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT
+                || ThemePreferences.readThirdPartyIconGradientHue(this)
+                        != ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT
+                || !ThemePreferences.readWallpaperEffectEnabled(this)
+                || ThemePreferences.readPagePresetWallpaper(this) != 0
+                || !ThemePreferences.readPageCustomWallpaperId(this).isEmpty()
+                || ThemePreferences.readDesktopBgPreset(this) != 0
+                || !ThemePreferences.readDesktopBgCustomId(this).isEmpty()
+                || render.perScope()
+                || render.immersive()
+                || render.color() != RenderOptions.DEFAULT_COLOR
+                || !presetBackgroundParams(extras).equals(surface.params())
+                || !MaterialParams.STANDARD.equals(MaterialParams.read(this))) {
+            return true;
+        }
+        if (!standaloneArtwork) {
+            SharedPreferences art = LockArtworkProvider.preferences(this);
+            int artFlags = LockArtworkProvider.flags(art);
+            boolean signature = (artFlags & LockArtworkProvider.SIGNATURE) != 0;
+            boolean showLogo = (artFlags & LockArtworkProvider.SHOW_LOGO) != 0;
+            boolean showPhone = (artFlags & LockArtworkProvider.SHOW_PHONE) != 0;
+            boolean customArtFlags = (artFlags
+                    & (LockArtworkProvider.CUSTOM_PHONE | LockArtworkProvider.FLAT_PHONE_ART)) != 0;
+            String activeLogo = LockArtworkProvider.activeLogo(art);
+            if (signature || !showLogo || !showPhone || customArtFlags
+                    || (activeLogo != null && !activeLogo.isEmpty())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void commitLocalPresetDefaults(int preset) {
+        ThemePreset.Spec spec = ThemePreset.specFor(preset, ThemePreset.BG_DEFAULT);
+        preferences.edit()
+                .putBoolean(QS_THEME, spec.qsTheme())
+                .putBoolean(ONGOING_SNOWFLAKES, spec.ongoingSnowflakes())
+                .putBoolean(NOTIFICATION_DARK_SOLID, spec.notificationDarkSolid())
+                .putBoolean(DARK_THEME, spec.darkTheme())
+                .apply();
+        if (!standaloneArtwork) {
+            SharedPreferences art = LockArtworkProvider.preferences(this);
+            int flags = LockArtworkProvider.flags(art);
+            int nextFlags = flags;
+            nextFlags &= ~LockArtworkProvider.SIGNATURE;
+            nextFlags |= LockArtworkProvider.SHOW_LOGO | LockArtworkProvider.SHOW_PHONE;
+            nextFlags &= ~(LockArtworkProvider.CUSTOM_PHONE | LockArtworkProvider.FLAT_PHONE_ART);
+            String currentLogo = LockArtworkProvider.activeLogo(art);
+            boolean logoChanged = currentLogo != null && !currentLogo.isEmpty();
+            if (nextFlags != flags || logoChanged) {
+                SharedPreferences.Editor editor = art.edit();
+                if (nextFlags != flags) {
+                    editor.putInt(LockArtworkProvider.DISPLAY_FLAGS, nextFlags);
+                }
+                if (logoChanged) {
+                    editor.putString(LockArtworkProvider.ACTIVE_LOGO, "");
+                }
+                LockArtworkProvider.save(this, editor);
+            }
+        }
+        if (lockSignature != null) {
+            boolean prevSyncing = syncing;
+            syncing = true;
+            try {
+                lockSignature.setChecked(false);
+            } finally {
+                syncing = prevSyncing;
+            }
+        }
     }
 
     private void syncThemePresetUi(boolean animatePill) {
         if (themePresetPill != null) {
-            themePresetPill.setSelectedPreset(activeThemePreset, animatePill);
+            themePresetPill.setPresetState(activeThemePreset, baseThemePreset, animatePill);
         }
+        if (themePresetPreview != null) {
+            themePresetPreview.setVisibility(View.VISIBLE);
+            themePresetPreview.setPreviewPreset(activeThemePreset);
+            themePresetPreview.invalidate();
+        }
+        if (themePresetCustomSwitch != null) {
+            boolean prevSyncing = syncing;
+            syncing = true;
+            try {
+                themePresetCustomSwitch.setChecked(customMenuEnabled);
+            } finally {
+                syncing = prevSyncing;
+            }
+        }
+        updateThemePresetBadge(activeThemePreset);
         if (themePresetNote != null) {
-            themePresetNote.setText(ThemePreset.noteFor(activeThemePreset));
+            themePresetNote.setText(themePresetNoteText(activeThemePreset));
         }
-        boolean showFeatures = ThemePreset.showsFeaturesTab(activeThemePreset);
-        if (tabs.size() > 1) {
-            tabs.get(1).container.setVisibility(showFeatures ? View.VISIBLE : View.GONE);
-        }
-        if (navigation != null) {
-            navigation.requestLayout();
-            invalidateDock();
-        }
+        boolean showFeatures = customMenuEnabled;
+        updateFeaturesTabVisibility(showFeatures, animatePill);
         refreshTabVisuals();
         if (!showFeatures && isFeatureScreen(screen)) {
             navigate(0);
         }
     }
 
+    private void updateFeaturesTabVisibility(boolean show, boolean animate) {
+        if (tabs.size() <= 1 || navigation == null) {
+            return;
+        }
+        View tab = tabs.get(1).container;
+        if (!(tab.getLayoutParams() instanceof LinearLayout.LayoutParams lp)) {
+            tab.setVisibility(show ? View.VISIBLE : View.GONE);
+            tab.setClickable(show);
+            invalidateDock();
+            return;
+        }
+        float target = show ? 1f : 0f;
+        if (!animate || !navigation.isLaidOut()) {
+            if (featuresTabAnimator != null) {
+                featuresTabAnimator.cancel();
+                featuresTabAnimator = null;
+            }
+            featuresTabFraction = target;
+            applyFeaturesTabFraction(tab, lp, target);
+            tab.setVisibility(show ? View.VISIBLE : View.GONE);
+            tab.setClickable(show);
+            invalidateDock();
+            return;
+        }
+        if (featuresTabAnimator == null
+                && Math.abs(featuresTabFraction - target) < 0.001f
+                && tab.getVisibility() == (show ? View.VISIBLE : View.GONE)) {
+            tab.setClickable(show);
+            return;
+        }
+        if (featuresTabAnimator != null) {
+            featuresTabAnimator.cancel();
+            featuresTabAnimator = null;
+        }
+        final float start = featuresTabFraction;
+        tab.setVisibility(View.VISIBLE);
+        tab.setClickable(show);
+        final ValueAnimator animator = ValueAnimator.ofFloat(start, target);
+        animator.setDuration(280L);
+        animator.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f));
+        animator.addUpdateListener(anim -> {
+            float t = (float) anim.getAnimatedValue();
+            featuresTabFraction = t;
+            applyFeaturesTabFraction(tab, lp, t);
+            invalidateDock();
+        });
+        animator.addListener(new AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(Animator animation) {
+                if (featuresTabAnimator == animation) {
+                    featuresTabAnimator = null;
+                }
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                if (!show && featuresTabFraction <= 0.001f) {
+                    tab.setVisibility(View.GONE);
+                }
+                invalidateDock();
+            }
+        });
+        featuresTabAnimator = animator;
+        animator.start();
+    }
+
+    private void applyFeaturesTabFraction(View tab, LinearLayout.LayoutParams lp, float t) {
+        lp.weight = t;
+        int margin = Math.round(dp(3) * t);
+        lp.setMarginStart(margin);
+        lp.setMarginEnd(margin);
+        float contentAlpha = Math.max(0f, Math.min(1f, (t - 0.18f) / 0.82f));
+        tab.setAlpha(contentAlpha);
+        float scale = 0.76f + 0.24f * t;
+        tab.setScaleX(scale);
+        tab.setScaleY(scale);
+        tab.setTranslationY(dp(5) * (1f - t));
+        tab.setLayoutParams(lp);
+    }
+
+    private void onThemePresetPreviewHover(int previewPreset) {
+        if (themePresetPreview != null) {
+            themePresetPreview.setPreviewPreset(previewPreset);
+        }
+        if (themePresetNote != null) {
+            themePresetNote.setText(themePresetNoteText(previewPreset));
+        }
+        updateThemePresetBadge(previewPreset);
+    }
+
+    private void updateThemePresetBadge(int preset) {
+        if (themePresetBadge == null) {
+            return;
+        }
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(ui.dpF(14));
+        if (ThemePreset.isPresetMode(preset)) {
+            bg.setColor(SettingsUi.blend(ui.surface, ui.accent, ui.dark ? 0.30f : 0.14f));
+            int strokeColor = (ui.accent & 0x00ffffff) | (ui.dark ? 0x66000000 : 0x45000000);
+            bg.setStroke(Math.max(1, Math.round(ui.dpF(1f))), strokeColor);
+            themePresetBadge.setTextColor(ui.accent);
+            themePresetBadge.setText(ThemePreset.label(preset));
+        } else if (preset == ThemePreset.CUSTOM) {
+            bg.setColor(SettingsUi.blend(ui.surface, ui.accent, ui.dark ? 0.24f : 0.12f));
+            int strokeColor = (ui.accent & 0x00ffffff) | (ui.dark ? 0x58000000 : 0x3c000000);
+            bg.setStroke(Math.max(1, Math.round(ui.dpF(1f))), strokeColor);
+            themePresetBadge.setTextColor(ui.accent);
+            themePresetBadge.setText("自定义");
+        } else {
+            bg.setColor(ui.dark ? 0x22ffffff : 0x10000000);
+            bg.setStroke(Math.max(1, Math.round(ui.dpF(1f))), ui.dark ? 0x2effffff : 0x1c000000);
+            themePresetBadge.setTextColor(ui.secondary);
+            themePresetBadge.setText("未启用");
+        }
+        themePresetBadge.setBackground(bg);
+        themePresetBadge.setVisibility(View.VISIBLE);
+    }
+
+    private void onCustomPresetSwitchChanged(boolean enabled) {
+        if (waiting) {
+            syncThemePresetUi(false);
+            return;
+        }
+        customMenuEnabled = enabled;
+        saveCustomMenuEnabled(enabled);
+        syncThemePresetUi(true);
+    }
+
+    private void markThemePresetCustomized() {
+        if (ThemePreset.isPresetMode(activeThemePreset)) {
+            baseThemePreset = activeThemePreset;
+            saveThemePresetBase(baseThemePreset);
+        }
+        boolean changed = activeThemePreset != ThemePreset.CUSTOM;
+        activeThemePreset = ThemePreset.CUSTOM;
+        if (changed) {
+            saveThemePresetMode(ThemePreset.CUSTOM);
+        }
+        syncThemePresetUi(changed);
+    }
+
+    private void reconcileThemePresetAfterControl(Intent intent, boolean ok) {
+        if (!ok || intent == null) {
+            return;
+        }
+        if (RESTART.equals(intent.getAction()) || RESTART_PHONE.equals(intent.getAction())) {
+            return;
+        }
+        if (!isPresetAffectingControlIntent(intent)) {
+            return;
+        }
+        markThemePresetCustomized();
+    }
+
+    private static boolean isPresetAffectingControlIntent(Intent intent) {
+        Bundle extras = intent.getExtras();
+        if (extras == null || extras.isEmpty()) {
+            return false;
+        }
+        for (String key : extras.keySet()) {
+            if (!SHORTCUT_QUERY.equals(key)
+                    && !MODULE_ENABLED.equals(key)
+                    && !LOCK_SYSTEM_APPLY_GUARD.equals(key)
+                    && !DISABLE_FLAG_SECURE.equals(key)
+                    && !DISABLE_SCREEN_RECORD_PROTECT.equals(key)
+                    && !MODULE_SCOPES.equals(key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void onThemePresetSelected(int targetPreset) {
         if (!customThemeActive || moduleEnabled == null || !moduleEnabled.isChecked() || waiting) {
             if (themePresetPill != null) {
-                themePresetPill.setSelectedPreset(activeThemePreset, true);
+                themePresetPill.setPresetState(activeThemePreset, baseThemePreset, true);
             }
-            return;
-        }
-        if (targetPreset == ThemePreset.CUSTOM) {
-            activeThemePreset = ThemePreset.CUSTOM;
-            saveThemePresetMode(ThemePreset.CUSTOM);
-            syncThemePresetUi(true);
+            onThemePresetPreviewHover(activeThemePreset);
             return;
         }
         if (!ThemePreset.isPresetMode(targetPreset)) {
+            onThemePresetPreviewHover(activeThemePreset);
             return;
         }
         if (themePresetPill != null) {
-            themePresetPill.setSelectedPreset(targetPreset, true);
+            themePresetPill.setPresetState(targetPreset, targetPreset, true);
         }
+        if (themePresetPreview != null) {
+            themePresetPreview.setVisibility(View.VISIBLE);
+            themePresetPreview.setPreviewPreset(targetPreset);
+        }
+        onThemePresetPreviewHover(targetPreset);
         pendingPresetTarget = targetPreset;
         pendingPresetRollback = activeThemePreset;
         pendingPresetToast = "已切换至「" + ThemePreset.label(targetPreset) + "」预设";
         sendControl(buildThemePresetIntent(targetPreset), "正在应用主题预设…");
     }
 
-    private Intent buildThemePresetIntent(int preset) {
-        RenderOptions currentRender = appearance != null ? appearance : RenderOptions.read(this);
-        SurfaceOptions currentSurface = surfaces != null ? surfaces : SurfaceOptions.read(this, currentRender);
-        ThemePreset.Spec spec = ThemePreset.specFor(preset, currentSurface.background());
-
-        List<RenderOptions.Override> nextOverrides = new ArrayList<>(currentRender.overrides().size());
-        for (RenderOptions.Override old : currentRender.overrides()) {
-            nextOverrides.add(new RenderOptions.Override(RenderOptions.INHERIT, old.color(), old.landscape()));
+    private static SurfaceOptions.BackgroundParams presetBackgroundParams(ThemePreset.Extras extras) {
+        if (extras.bgTransparency() == 0 && extras.bgBackdropBlur() == 0) {
+            return SurfaceOptions.BackgroundParams.STANDARD;
         }
+        SurfaceOptions.BackgroundParams std = SurfaceOptions.BackgroundParams.STANDARD;
+        return new SurfaceOptions.BackgroundParams(extras.bgTransparency(), std.layerBlur(),
+                extras.bgBackdropBlur(), std.brightness(), std.contrast(), std.saturation(), std.blurRadius());
+    }
+
+    private Intent buildThemePresetIntent(int preset) {
+        ThemePreset.Spec spec = ThemePreset.specFor(preset, ThemePreset.BG_DEFAULT);
+
         RenderOptions nextRender = new RenderOptions(
-                currentRender.perScope(),
+                false,
                 spec.colorEnabled(),
                 spec.colorMode(),
-                currentRender.color(),
-                currentRender.immersive(),
-                nextOverrides);
+                RenderOptions.DEFAULT_COLOR,
+                false,
+                java.util.Collections.nCopies(ThemePreferences.SCOPE_COUNT,
+                        new RenderOptions.Override(RenderOptions.INHERIT, RenderOptions.DEFAULT_COLOR,
+                                RenderOptions.INHERIT)));
 
-        List<SurfaceOptions.Choice> nextScopes = new ArrayList<>(currentSurface.scopes().size());
-        for (int i = 0; i < currentSurface.scopes().size(); i++) {
-            nextScopes.add(new SurfaceOptions.Choice(SurfaceOptions.INHERIT, SurfaceOptions.INHERIT));
-        }
+        ThemePreset.Extras extras = ThemePreset.extrasFor(preset);
         SurfaceOptions nextSurface = new SurfaceOptions(
                 spec.cards(),
                 spec.background(),
-                nextScopes,
-                currentSurface.params());
+                java.util.Collections.nCopies(ThemePreferences.SCOPE_COUNT,
+                        new SurfaceOptions.Choice(SurfaceOptions.INHERIT, SurfaceOptions.INHERIT)),
+                presetBackgroundParams(extras));
 
-        int currentFollow = ThemePreferences.readLockFollow(this);
         int nextFollow = spec.lockChargingStyle() == ThemePreset.LOCK_CHARGING_FOLLOW
-                ? (currentFollow | ThemePreferences.FOLLOW_CHARGING)
-                : (currentFollow & ~ThemePreferences.FOLLOW_CHARGING);
+                ? ThemePreferences.FOLLOW_CHARGING
+                : 0;
         boolean nextChibiCharge = spec.lockChargingStyle() == ThemePreset.LOCK_CHARGING_CHIBI;
-        Intent intent = controlIntent()
+        boolean supportsZipIcon = GlobalIconStyle.currentIconPackProfile(this).supportsZipStyle();
+        int nextIconStyle = supportsZipIcon ? spec.iconStyle() : ThemePreferences.ICON_STYLE_DEFAULT;
+
+        return controlIntent()
                 .putExtra(STYLE, spec.style().name())
                 .putExtra(BANNER_SYNC, spec.bannerSync())
                 .putExtra(VOLUME_STYLE, spec.volumeStyle())
@@ -9722,7 +10287,9 @@ public final class ControlActivity extends Activity {
                 .putExtra(LOCK_CARD_SHIFT, spec.lockCardShift())
                 .putExtra(LOCK_HIGH_REFRESH_RATE, spec.lockHighRefreshRate())
                 .putExtra(LOCK_PAGE_BG_SYNC, spec.lockPageBgSync())
+                .putExtra(LOCK_CUSTOM_PAGE_BG_SYNC, spec.lockPageBgSync())
                 .putExtra(LOCK_CYCLIC_SWIPE, spec.lockCyclicSwipe())
+                .putExtra(LOCK_BLANK_TAP_SWITCH, spec.lockBlankTapPages() != 0)
                 .putExtra(LOCK_BLANK_TAP_PAGES, spec.lockBlankTapPages())
                 .putExtra(CHIBI_WALLPAPER_FOLLOW, spec.chibiWallpaperFollow())
                 .putExtra(CARD_CLOCK_THEME_GRADIENT, spec.cardClockThemeGradient())
@@ -9731,23 +10298,534 @@ public final class ControlActivity extends Activity {
                 .putExtra(LOCK_FOLLOW, nextFollow)
                 .putExtra(CHIBI_CHARGE, nextChibiCharge)
                 .putExtra(WALLPAPER_EFFECT, spec.wallpaperEffect())
-                .putExtra(DESKTOP_BG_MODE, spec.desktopBgMode());
-        if (GlobalIconStyle.currentIconPackProfile(this).supportsZipStyle()) {
-            intent.putExtra(ICON_STYLE, spec.iconStyle());
+                .putExtra(DESKTOP_BG_MODE, spec.desktopBgMode())
+                .putExtra(ICON_STYLE, nextIconStyle)
+                .putExtra(QS_CORNER_RADIUS, ThemePreferences.QS_CORNER_DEFAULT)
+                .putExtra(LARGE_TILE_GLOW, extras.largeTileGlow())
+                .putExtra(CHARACTER_ART, extras.characterArt())
+                .putExtra(AUTO_BRIGHTNESS_DIM, extras.autoBrightnessDim())
+                .putExtra(MUTE_VOLUME_DIM, extras.muteVolumeDim())
+                .putExtra(LOCK_SHORTCUTS, false)
+                .putExtra(LOCK_THEME_CHARGING, true)
+                .putExtra(LOCK_CUSTOM_PAGE, false)
+                .putExtra(LOCK_PANORAMIC_AOD, false)
+                .putExtra(LOCK_ENTRY_ANIMATION, true)
+                .putExtra(LOCK_WIDGET_STYLE_FOLLOW, extras.lockWidgetStyleFollow())
+                .putExtra(LOCK_PAGE_ORDER, ThemePreferences.DEFAULT_LOCK_PAGE_ORDER)
+                .putExtra(LOCK_WALLPAPER, 0)
+                .putExtra(PHONE_ART, true)
+                .putExtra(CHIBI_WALLPAPER_ENABLED, true)
+                .putExtra(GLOBAL_ADAPTATION, true)
+                .putExtra(FINGERPRINT_THEME, true)
+                .putExtra(FINGERPRINT_THEME_STYLE, true)
+                .putExtra(FINGERPRINT_ACCENT_FOLLOW, extras.fingerprintAccentFollow())
+                .putExtra(THIRD_PARTY_ICON_RADIUS, ThemePreferences.THIRD_PARTY_ICON_RADIUS_DEFAULT)
+                .putExtra(THIRD_PARTY_ICON_CROP, ThemePreferences.THIRD_PARTY_ICON_CROP_DEFAULT)
+                .putExtra(THIRD_PARTY_ICON_SCALE, ThemePreferences.THIRD_PARTY_ICON_SCALE_DEFAULT)
+                .putExtra(THIRD_PARTY_ICON_REMOVE_BG, false)
+                .putExtra(ICON_RULES, "")
+                .putExtra(THIRD_PARTY_ICON_TINT, ThemePreferences.THIRD_PARTY_ICON_TINT_OFF)
+                .putExtra(THIRD_PARTY_ICON_GLOSS_STRENGTH, ThemePreferences.THIRD_PARTY_ICON_GLOSS_STRENGTH_DEFAULT)
+                .putExtra(THIRD_PARTY_ICON_GRADIENT_STRENGTH,
+                        ThemePreferences.THIRD_PARTY_ICON_GRADIENT_STRENGTH_DEFAULT)
+                .putExtra(THIRD_PARTY_ICON_GRADIENT_HUE, ThemePreferences.THIRD_PARTY_ICON_GRADIENT_HUE_DEFAULT)
+                .putExtra(WALLPAPER_EFFECT_ENABLED, true)
+                .putExtra(PAGE_PRESET_WALLPAPER, 0)
+                .putExtra(PAGE_CUSTOM_WALLPAPER_ID, "")
+                .putExtra(DESKTOP_BG_PRESET, 0)
+                .putExtra(DESKTOP_BG_CUSTOM_ID, "")
+                .putExtra(MATERIAL_PARAMS, MaterialParams.STANDARD.encode());
+    }
+
+    private final class PresetStagePreviewView extends View {
+        private int previewPreset = ThemePreset.NONE;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint strokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bounds = new RectF();
+        private final RectF leftCard = new RectF();
+        private final Rect leftCardRect = new Rect();
+        private final RectF rightTileA = new RectF();
+        private final RectF rightTileB = new RectF();
+        private final RectF sliderRect = new RectF();
+        private final RectF tmpRect = new RectF();
+        private final Path clipPath = new Path();
+        private final Path leftCardPath = new Path();
+        private final float[] leftCorners = new float[4];
+
+        PresetStagePreviewView() {
+            super(ControlActivity.this);
+            strokePaint.setStyle(Paint.Style.STROKE);
         }
-        return intent;
+
+        void setPreviewPreset(int preset) {
+            int clamped = ThemePreset.clampStoredPreset(preset);
+            if (previewPreset != clamped) {
+                previewPreset = clamped;
+                invalidate();
+            }
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int width = MeasureSpec.getSize(widthMeasureSpec);
+            if (width > 0 && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+                android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                float longSide = Math.max(dm.widthPixels, dm.heightPixels);
+                float shortSide = Math.max(1f, Math.min(dm.widthPixels, dm.heightPixels));
+                float landscapeRatio = Math.max(1.6f, Math.min(2.35f, longSide / shortSide));
+                setMeasuredDimension(width, Math.round(width / landscapeRatio));
+                return;
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+
+        private void drawStageWallpaper(Canvas canvas, int w, int h, Bitmap wallpaper) {
+            paint.setStyle(Paint.Style.FILL);
+            if (wallpaper != null && !wallpaper.isRecycled()) {
+                float scale = Math.max((float) w / wallpaper.getWidth(), (float) h / wallpaper.getHeight());
+                float dw = wallpaper.getWidth() * scale;
+                float dh = wallpaper.getHeight() * scale;
+                float left = (w - dw) * 0.5f;
+                float top = (h - dh) * 0.5f;
+                tmpRect.set(left, top, left + dw, top + dh);
+                paint.setShader(null);
+                paint.setColor(Color.WHITE);
+                canvas.drawBitmap(wallpaper, null, tmpRect, paint);
+            } else {
+                paint.setShader(new LinearGradient(0, 0, w, h,
+                        new int[]{0xff1e3a8a, 0xff6d28d9, 0xffbe185d}, null, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, 0, w, h, paint);
+                paint.setShader(null);
+            }
+        }
+
+        private void drawEffectiveBackdrop(Canvas canvas, int w, int h, Bitmap wallpaper,
+                int bgMode, int solidBg, boolean dark, Style cardStyle) {
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            if (bgMode == SurfaceOptions.COLOR) {
+                paint.setColor(solidBg);
+                canvas.drawRect(bounds, paint);
+                return;
+            }
+            drawStageWallpaper(canvas, w, h, wallpaper);
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            if (bgMode == SurfaceOptions.LOCK || bgMode == SurfaceOptions.PRESET
+                    || bgMode == SurfaceOptions.CUSTOM) {
+                paint.setColor(cardStyle == Style.LIQUID_GLASS
+                        ? (dark ? 0x1a0c1220 : 0x0c0c1220)
+                        : (dark ? 0x38101524 : 0x22101828));
+            } else {
+                paint.setColor(dark ? 0xc2181c2a : 0xd0eef1f7);
+            }
+            canvas.drawRect(bounds, paint);
+        }
+
+        private void drawCardIcon(Canvas canvas, RectF card, int iconStyleMode, boolean glossyGlass,
+                int defaultColor, int previewAccent, int themeMid) {
+            if (iconStyleMode == ThemePreferences.ICON_STYLE_GRADIENT) {
+                float ch = card.height();
+                float iconSize = ch * 0.48f;
+                float iconX = card.left + ch * 0.22f;
+                float iconY = card.top + ch * 0.19f;
+                tmpRect.set(iconX, iconY, iconX + iconSize, iconY + iconSize);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setShader(new LinearGradient(tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom,
+                        themeMid, previewAccent, Shader.TileMode.CLAMP));
+                canvas.drawRoundRect(tmpRect, iconSize * 0.30f, iconSize * 0.30f, paint);
+                paint.setShader(null);
+            } else if (iconStyleMode == ThemePreferences.ICON_STYLE_GLASS) {
+                drawStageGlassIcon(canvas, card,
+                        glossyGlass ? 0x38ffffff : 0x55ffffff,
+                        glossyGlass ? 0xe6ffffff : 0x88ffffff,
+                        Math.max(1f, ui.dpF(glossyGlass ? 1.2f : 0.9f)),
+                        glossyGlass);
+            } else {
+                float ch = card.height();
+                float iconSize = ch * 0.48f;
+                float iconX = card.left + ch * 0.22f;
+                float iconY = card.top + ch * 0.19f;
+                tmpRect.set(iconX, iconY, iconX + iconSize, iconY + iconSize);
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(defaultColor);
+                canvas.drawRoundRect(tmpRect, iconSize * 0.30f, iconSize * 0.30f, paint);
+            }
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            int w = getWidth();
+            int h = getHeight();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            float corner = ui.dpF(15);
+            bounds.set(0f, 0f, w, h);
+            clipPath.reset();
+            clipPath.addRoundRect(bounds, corner, corner, Path.Direction.CW);
+            int save = canvas.save();
+            canvas.clipPath(clipPath);
+
+            MaterialParams mp = materialParams != null ? materialParams : MaterialParams.STANDARD;
+            MaterialParams.setActive(mp);
+            Bitmap wallpaper = loadPreviewWallpaper();
+
+            int themeRgb = 0xff000000 | (resolveThemeColor() & 0x00ffffff);
+            int previewAccent = themeRgb;
+            if (!ui.dark && Color.luminance(previewAccent) > 0.68f) {
+                float[] hsv = new float[3];
+                Color.colorToHSV(previewAccent, hsv);
+                hsv[1] = Math.max(0.32f, hsv[1]);
+                hsv[2] = Math.min(0.76f, hsv[2]);
+                previewAccent = Color.HSVToColor(hsv);
+            }
+            int themeMid = SettingsUi.blend(0xffffffff, previewAccent, 0.72f);
+            boolean dark = ui.dark;
+            int solidBg = LockWallpaper.resolvePageColor(themeRgb, dark);
+
+            final Style cardStyle;
+            final int bgMode;
+            final boolean qsThemeEnabled;
+            final boolean liquidTiles;
+            final int iconStyleMode;
+            if (previewPreset == ThemePreset.DEFAULT) {
+                cardStyle = Style.GLASS;
+                bgMode = SurfaceOptions.DEFAULT;
+                qsThemeEnabled = false;
+                liquidTiles = false;
+                iconStyleMode = ThemePreferences.ICON_STYLE_DEFAULT;
+            } else if (previewPreset == ThemePreset.SOLID) {
+                cardStyle = Style.COLOR;
+                bgMode = SurfaceOptions.COLOR;
+                qsThemeEnabled = true;
+                liquidTiles = false;
+                iconStyleMode = ThemePreferences.ICON_STYLE_GRADIENT;
+            } else if (previewPreset == ThemePreset.GLASS) {
+                cardStyle = Style.FLAT_GLASS;
+                bgMode = SurfaceOptions.LOCK;
+                qsThemeEnabled = true;
+                liquidTiles = false;
+                iconStyleMode = ThemePreferences.ICON_STYLE_GLASS;
+            } else if (previewPreset == ThemePreset.LIQUID_GLASS) {
+                cardStyle = Style.LIQUID_GLASS;
+                bgMode = SurfaceOptions.LOCK;
+                qsThemeEnabled = true;
+                liquidTiles = true;
+                iconStyleMode = ThemePreferences.ICON_STYLE_GLASS;
+            } else {
+                cardStyle = selectedStyle != null
+                        ? selectedStyle
+                        : ThemePreferences.readModule(ControlActivity.this).style();
+                bgMode = surfaces != null ? surfaces.background() : SurfaceOptions.DEFAULT;
+                boolean rawQs = !Boolean.FALSE.equals(
+                        ThemePreferences.readNotificationOption(ControlActivity.this, QS_THEME));
+                qsThemeEnabled = !(cardStyle == Style.OFF && bgMode == SurfaceOptions.DEFAULT) && rawQs;
+                liquidTiles = ThemePreferences.readTileLiquidGlass(ControlActivity.this);
+                iconStyleMode = ThemePreferences.readIconStyle(ControlActivity.this);
+            }
+
+            float padX = w * 0.042f;
+            float padY = h * 0.16f;
+            float gap = w * 0.035f;
+            float leftW = (w - padX * 2f - gap) * 0.60f;
+            float rightX = padX + leftW + gap;
+            float rightW = w - padX - rightX;
+
+            leftCard.set(padX, padY, padX + leftW, h - padY);
+            float cardR = leftCard.height() * 0.22f;
+            leftCardRect.set(Math.round(leftCard.left), Math.round(leftCard.top),
+                    Math.round(leftCard.right), Math.round(leftCard.bottom));
+            leftCardPath.rewind();
+            leftCardPath.addRoundRect(leftCardRect.left, leftCardRect.top,
+                    leftCardRect.right, leftCardRect.bottom, cardR, cardR, Path.Direction.CW);
+            LiquidGlass.setUniformRadius(leftCorners, cardR);
+
+            float tileGap = rightW * 0.10f;
+            float sliderH = h * 0.19f;
+            float sliderTop = (h - padY) - sliderH;
+            float tileSize = Math.min(sliderTop - padY - h * 0.08f, (rightW - tileGap) * 0.5f);
+            float tileTop = padY;
+            rightTileA.set(rightX, tileTop, rightX + tileSize, tileTop + tileSize);
+            rightTileB.set(rightX + tileSize + tileGap, tileTop, rightX + tileSize * 2f + tileGap, tileTop + tileSize);
+            sliderRect.set(rightX, sliderTop, rightX + rightW, h - padY);
+
+            // Layer 1: effective stage backdrop
+            drawEffectiveBackdrop(canvas, w, h, wallpaper, bgMode, solidBg, dark, cardStyle);
+
+            // Shared solid colors for COLOR card and/or themed tiles
+            int solidCardBase = dark
+                    ? SettingsUi.blend(solidBg, previewAccent, 0.26f)
+                    : SettingsUi.blend(0xffffffff, previewAccent, 0.34f);
+            int solidFill = mp.applySolidArgb(solidCardBase, 255);
+            if (Color.alpha(solidFill) < 0xe8) {
+                solidFill = (solidFill & 0x00ffffff) | 0xe8000000;
+            }
+            int solidBorderAlpha = Math.max(0x28, mp.scaleBorderAlpha(0x3a));
+            int solidStrokeCol = dark
+                    ? (solidBorderAlpha << 24) | 0x00ffffff
+                    : (solidBorderAlpha << 24) | (previewAccent & 0x00ffffff);
+            boolean darkSolidCard = Color.luminance(0xff000000 | (solidFill & 0x00ffffff)) < 0.45f;
+            int solidTextStrong = darkSolidCard ? 0xfff3f5ff : SettingsUi.blend(0xff181d30, previewAccent, 0.42f);
+            int solidTextSoft = darkSolidCard ? 0xaadbe0f8 : ((solidTextStrong & 0x00ffffff) | 0x77000000);
+            int neutralStrokeCol = dark ? 0x26ffffff : 0x99ffffff;
+
+            // Layer 2: effective left card material
+            if (cardStyle == Style.LIQUID_GLASS) {
+                boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, this, leftCardRect,
+                        leftCorners, leftCardPath, 6f, 16f, 20f, 0.42f, 255,
+                        (recording, padded) -> {
+                            drawEffectiveBackdrop(recording, w, h, wallpaper, bgMode, solidBg, dark, cardStyle);
+                            return true;
+                        });
+                LiquidGlass.drawSpecularOverlay(canvas, this, leftCardRect, leftCorners, leftCardPath,
+                        true, !refracted, 255, 0x34101826);
+                boolean darkTextOnLightBg = bgMode == SurfaceOptions.DEFAULT && !dark;
+                drawCardIcon(canvas, leftCard, iconStyleMode, true,
+                        darkTextOnLightBg ? 0xffcfd7e6 : 0x99ffffff, previewAccent, themeMid);
+                drawStageCardTextBars(canvas, leftCard,
+                        darkTextOnLightBg ? 0xff222a3f : 0xf8ffffff,
+                        darkTextOnLightBg ? 0x88424d66 : 0xb5ffffff);
+            } else if (cardStyle == Style.FLAT_GLASS) {
+                LiquidGlass.drawFlatGlassBackdrop(canvas, this, leftCardRect, leftCardPath, 255,
+                        (recording, padded) -> {
+                            drawEffectiveBackdrop(recording, w, h, wallpaper, bgMode, solidBg, dark, cardStyle);
+                            return true;
+                        });
+                LiquidGlass.drawFlatGlassOverlay(canvas, this, leftCardRect, leftCardPath, 255, false);
+                boolean darkTextOnLightBg = bgMode == SurfaceOptions.DEFAULT && !dark;
+                drawCardIcon(canvas, leftCard, iconStyleMode, false,
+                        darkTextOnLightBg ? 0xffcfd7e6 : 0x88ffffff, previewAccent, themeMid);
+                drawStageCardTextBars(canvas, leftCard,
+                        darkTextOnLightBg ? 0xff283148 : 0xf0ffffff,
+                        darkTextOnLightBg ? 0x884d5870 : 0xa8ffffff);
+            } else if (cardStyle == Style.COLOR) {
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(solidFill);
+                canvas.drawRoundRect(leftCard, cardR, cardR, paint);
+                strokePaint.setShader(null);
+                strokePaint.setColor(solidStrokeCol);
+                strokePaint.setStrokeWidth(Math.max(1f, ui.dpF(1.1f)));
+                canvas.drawRoundRect(leftCard, cardR, cardR, strokePaint);
+                drawCardIcon(canvas, leftCard, iconStyleMode, false, previewAccent, previewAccent, themeMid);
+                drawStageCardTextBars(canvas, leftCard, solidTextStrong, solidTextSoft);
+            } else {
+                int cardFill = dark ? 0xcc2c3246 : 0xe8ffffff;
+                paint.setShader(null);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(cardFill);
+                canvas.drawRoundRect(leftCard, cardR, cardR, paint);
+                strokePaint.setShader(null);
+                strokePaint.setColor(neutralStrokeCol);
+                strokePaint.setStrokeWidth(Math.max(1f, ui.dpF(1f)));
+                canvas.drawRoundRect(leftCard, cardR, cardR, strokePaint);
+                drawCardIcon(canvas, leftCard, iconStyleMode, false,
+                        dark ? 0xff495070 : 0xffcfd7e6, previewAccent, themeMid);
+                drawStageCardTextBars(canvas, leftCard,
+                        dark ? 0xffd5daf0 : 0xff3b4358,
+                        dark ? 0x779ca6c8 : 0x666d7894);
+            }
+
+            // Layer 3: effective right circular tiles & brightness slider
+            if (liquidTiles) {
+                int activeDot = qsThemeEnabled && cardStyle == Style.COLOR ? previewAccent : 0xf8ffffff;
+                drawLiquidCircleTile(canvas, rightTileA, activeDot);
+                drawLiquidCircleTile(canvas, rightTileB, 0xd8eef6ff);
+                drawLiquidSliderTrack(canvas, sliderRect, 0.72f);
+            } else if (cardStyle == Style.FLAT_GLASS) {
+                int tileRim = 0x78ffffff;
+                drawCircleTile(canvas, rightTileA, 0x48ffffff, tileRim, 0xf2ffffff);
+                drawCircleTile(canvas, rightTileB, 0x2effffff, tileRim, 0xc8ffffff);
+                drawSliderTrackWithRim(canvas, sliderRect, 0x2effffff, 0x78ffffff, 0xc8ffffff, 0.58f);
+            } else if (cardStyle == Style.COLOR || (qsThemeEnabled && bgMode == SurfaceOptions.COLOR)) {
+                drawCircleTile(canvas, rightTileA, previewAccent, solidStrokeCol,
+                        Color.luminance(previewAccent) > 0.72f ? 0xff191c2e : Color.WHITE);
+                drawCircleTile(canvas, rightTileB, solidFill, solidStrokeCol, solidTextStrong);
+                drawSliderTrack(canvas, sliderRect, solidFill, previewAccent, 0.64f);
+            } else if (qsThemeEnabled) {
+                drawCircleTile(canvas, rightTileA, previewAccent, neutralStrokeCol,
+                        Color.luminance(previewAccent) > 0.72f ? 0xff191c2e : Color.WHITE);
+                drawCircleTile(canvas, rightTileB, dark ? 0x66363c54 : 0xd8ffffff, neutralStrokeCol,
+                        dark ? 0x99c6cce6 : 0x886b7590);
+                drawSliderTrack(canvas, sliderRect, dark ? 0x66363c54 : 0xd0e0e6f2, previewAccent, 0.58f);
+            } else {
+                int sysBlue = dark ? 0xff4b8bff : 0xff2b6ef6;
+                drawCircleTile(canvas, rightTileA, sysBlue, dark ? 0x33ffffff : 0x22000000, Color.WHITE);
+                drawCircleTile(canvas, rightTileB, dark ? 0x66363c54 : 0xd8ffffff, neutralStrokeCol,
+                        dark ? 0x99c6cce6 : 0x886b7590);
+                drawSliderTrack(canvas, sliderRect, dark ? 0x66363c54 : 0xd0e0e6f2, sysBlue, 0.56f);
+            }
+
+            paint.setShader(null);
+            strokePaint.setShader(null);
+            strokePaint.setColor(dark ? 0x26ffffff : 0x14000000);
+            strokePaint.setStrokeWidth(Math.max(1f, ui.dpF(0.75f)));
+            canvas.drawRoundRect(bounds, corner, corner, strokePaint);
+            canvas.restoreToCount(save);
+        }
+
+        private void drawStageCard(Canvas canvas, RectF card, int fill, int stroke, float strokeW,
+                int iconColor, int titleColor, int subColor, boolean gradientIcon, int gradA, int gradB) {
+            float r = card.height() * 0.22f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(fill);
+            canvas.drawRoundRect(card, r, r, paint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(stroke);
+            strokePaint.setStrokeWidth(strokeW);
+            canvas.drawRoundRect(card, r, r, strokePaint);
+            float ch = card.height();
+            float iconSize = ch * 0.48f;
+            float iconX = card.left + ch * 0.22f;
+            float iconY = card.top + ch * 0.19f;
+            tmpRect.set(iconX, iconY, iconX + iconSize, iconY + iconSize);
+            if (gradientIcon) {
+                paint.setShader(new LinearGradient(tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom,
+                        gradB, gradA, Shader.TileMode.CLAMP));
+                canvas.drawRoundRect(tmpRect, iconSize * 0.30f, iconSize * 0.30f, paint);
+                paint.setShader(null);
+            } else {
+                paint.setColor(iconColor);
+                canvas.drawRoundRect(tmpRect, iconSize * 0.30f, iconSize * 0.30f, paint);
+            }
+            drawStageCardTextBars(canvas, card, titleColor, subColor);
+        }
+
+        private void drawStageGlassIcon(Canvas canvas, RectF card, int fill, int stroke, float strokeW, boolean glossy) {
+            float ch = card.height();
+            float iconSize = ch * 0.48f;
+            float iconX = card.left + ch * 0.22f;
+            float iconY = card.top + ch * 0.19f;
+            tmpRect.set(iconX, iconY, iconX + iconSize, iconY + iconSize);
+            float iconR = iconSize * 0.30f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(fill);
+            canvas.drawRoundRect(tmpRect, iconR, iconR, paint);
+            if (glossy) {
+                strokePaint.setShader(new LinearGradient(tmpRect.left, tmpRect.top, tmpRect.right, tmpRect.bottom,
+                        new int[]{0xf5ffffff, 0x44ffffff, 0xcc8ed8ff}, null, Shader.TileMode.CLAMP));
+            } else {
+                strokePaint.setShader(null);
+                strokePaint.setColor(stroke);
+            }
+            strokePaint.setStrokeWidth(strokeW);
+            canvas.drawRoundRect(tmpRect, iconR, iconR, strokePaint);
+            strokePaint.setShader(null);
+        }
+
+        private void drawStageCardTextBars(Canvas canvas, RectF card, int titleColor, int subColor) {
+            float ch = card.height();
+            float iconSize = ch * 0.48f;
+            float iconX = card.left + ch * 0.22f;
+            float iconY = card.top + ch * 0.19f;
+            float textLeft = iconX + iconSize + ch * 0.16f;
+            float line1Right = card.right - ch * 0.22f;
+            float line2Right = textLeft + (line1Right - textLeft) * 0.66f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(titleColor);
+            tmpRect.set(textLeft, iconY + iconSize * 0.16f, line1Right, iconY + iconSize * 0.40f);
+            canvas.drawRoundRect(tmpRect, ch * 0.06f, ch * 0.06f, paint);
+            paint.setColor(subColor);
+            tmpRect.set(textLeft, iconY + iconSize * 0.58f, line2Right, iconY + iconSize * 0.78f);
+            canvas.drawRoundRect(tmpRect, ch * 0.05f, ch * 0.05f, paint);
+            paint.setColor((subColor & 0x00ffffff) | 0x52000000);
+            tmpRect.set(iconX, card.bottom - ch * 0.22f, card.right - ch * 0.22f, card.bottom - ch * 0.12f);
+            canvas.drawRoundRect(tmpRect, ch * 0.05f, ch * 0.05f, paint);
+        }
+
+        private void drawCircleTile(Canvas canvas, RectF rect, int fill, int stroke, int glyphColor) {
+            float r = Math.min(rect.width(), rect.height()) * 0.5f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(fill);
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r, paint);
+            strokePaint.setShader(null);
+            strokePaint.setColor(stroke);
+            strokePaint.setStrokeWidth(Math.max(1f, ui.dpF(0.95f)));
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r, strokePaint);
+            paint.setColor(glyphColor);
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r * 0.30f, paint);
+        }
+
+        private void drawLiquidCircleTile(Canvas canvas, RectF rect, int glyphColor) {
+            float r = Math.min(rect.width(), rect.height()) * 0.5f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x2cffffff);
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r, paint);
+            strokePaint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+                    new int[]{0xf5ffffff, 0x38ffffff, 0xcc8ed8ff}, null, Shader.TileMode.CLAMP));
+            strokePaint.setStrokeWidth(Math.max(1.2f, ui.dpF(1.4f)));
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r, strokePaint);
+            strokePaint.setShader(null);
+            float inset = r * 0.22f;
+            tmpRect.set(rect.centerX() - r + inset, rect.centerY() - r + inset,
+                    rect.centerX() + r - inset, rect.centerY() + r - inset);
+            strokePaint.setColor(0xaaffffff);
+            strokePaint.setStrokeWidth(Math.max(0.8f, ui.dpF(1.0f)));
+            canvas.drawArc(tmpRect, 200f, 68f, false, strokePaint);
+            paint.setColor(glyphColor);
+            canvas.drawCircle(rect.centerX(), rect.centerY(), r * 0.30f, paint);
+        }
+
+        private void drawSliderTrack(Canvas canvas, RectF rect, int trackColor, int fillColor, float progress) {
+            float r = rect.height() * 0.5f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(trackColor);
+            canvas.drawRoundRect(rect, r, r, paint);
+            tmpRect.set(rect.left, rect.top, rect.left + rect.width() * progress, rect.bottom);
+            paint.setColor(fillColor);
+            canvas.drawRoundRect(tmpRect, r, r, paint);
+        }
+
+        private void drawSliderTrackWithRim(Canvas canvas, RectF rect, int trackColor, int rimColor,
+                int fillColor, float progress) {
+            drawSliderTrack(canvas, rect, trackColor, fillColor, progress);
+            float r = rect.height() * 0.5f;
+            strokePaint.setShader(null);
+            strokePaint.setColor(rimColor);
+            strokePaint.setStrokeWidth(Math.max(1f, ui.dpF(0.95f)));
+            canvas.drawRoundRect(rect, r, r, strokePaint);
+        }
+
+        private void drawLiquidSliderTrack(Canvas canvas, RectF rect, float progress) {
+            float r = rect.height() * 0.5f;
+            paint.setShader(null);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x2cffffff);
+            canvas.drawRoundRect(rect, r, r, paint);
+            tmpRect.set(rect.left, rect.top, rect.left + rect.width() * progress, rect.bottom);
+            paint.setColor(0xc8f4fbff);
+            canvas.drawRoundRect(tmpRect, r, r, paint);
+            strokePaint.setShader(new LinearGradient(rect.left, rect.top, rect.right, rect.bottom,
+                    new int[]{0xf5ffffff, 0x38ffffff, 0xcc8ed8ff}, null, Shader.TileMode.CLAMP));
+            strokePaint.setStrokeWidth(Math.max(1.1f, ui.dpF(1.3f)));
+            canvas.drawRoundRect(rect, r, r, strokePaint);
+            strokePaint.setShader(null);
+        }
     }
 
     private final class ThemePresetPillView extends LinearLayout {
+        private static final int PILL_PRESET_COUNT = 4;
+        private static final float[] PILL_WEIGHTS = {1.0f, 1.0f, 1.0f, 1.38f};
         private final IntConsumer onSelect;
-        private final TextView[] items = new TextView[ThemePreset.PRESET_COUNT];
+        private final IntConsumer onPreviewChange;
+        private final TextView[] items = new TextView[PILL_PRESET_COUNT];
         private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint trackStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint indicatorPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint indicatorStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF trackRect = new RectF();
         private final RectF indicatorRect = new RectF();
         private final int touchSlop;
         private int selectedIndex = ThemePreset.NONE;
+        private boolean modifiedCapsule;
         private boolean indicatorVisible;
         private float indicatorLeft;
         private float indicatorRight;
@@ -9758,19 +10836,22 @@ public final class ControlActivity extends Activity {
         private float dragCenterX;
         private boolean controlEnabled = true;
 
-        ThemePresetPillView(IntConsumer onSelect) {
+        ThemePresetPillView(IntConsumer onSelect, IntConsumer onPreviewChange) {
             super(ControlActivity.this);
             this.onSelect = onSelect;
+            this.onPreviewChange = onPreviewChange;
             this.touchSlop = ViewConfiguration.get(ControlActivity.this).getScaledTouchSlop();
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
             setWillNotDraw(false);
-            int pad = dp(3);
+            int pad = dp(4);
             setPadding(pad, pad, pad, pad);
             trackStrokePaint.setStyle(Paint.Style.STROKE);
-            trackStrokePaint.setStrokeWidth(Math.max(1f, ui.dpF(0.75f)));
-            for (int i = 0; i < ThemePreset.PRESET_COUNT; i++) {
-                TextView label = ui.text(ThemePreset.LABELS[i], 12f, ui.secondary);
+            trackStrokePaint.setStrokeWidth(Math.max(1f, ui.dpF(1f)));
+            indicatorStrokePaint.setStyle(Paint.Style.STROKE);
+            indicatorStrokePaint.setStrokeWidth(Math.max(1f, ui.dpF(0.9f)));
+            for (int i = 0; i < PILL_PRESET_COUNT; i++) {
+                TextView label = ui.text(ThemePreset.LABELS[i], 14f, ui.secondary);
                 label.setGravity(Gravity.CENTER);
                 label.setSingleLine(true);
                 label.setEllipsize(TextUtils.TruncateAt.END);
@@ -9778,18 +10859,32 @@ public final class ControlActivity extends Activity {
                 label.setContentDescription(ThemePreset.LABELS[i]);
                 label.setClickable(false);
                 label.setFocusable(false);
-                LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, ThemePreset.SEGMENT_WEIGHTS[i]);
+                LayoutParams lp = new LayoutParams(0, LayoutParams.MATCH_PARENT, PILL_WEIGHTS[i]);
                 addView(label, lp);
                 items[i] = label;
             }
             restyle();
         }
 
-        void setSelectedPreset(int preset, boolean animate) {
-            int clamped = ThemePreset.clampStoredPreset(preset);
-            int nextIndex = clamped >= ThemePreset.DEFAULT && clamped <= ThemePreset.CUSTOM ? clamped : ThemePreset.NONE;
-            boolean changed = nextIndex != selectedIndex;
+        void setPresetState(int activePreset, int basePreset, boolean animate) {
+            int clampedActive = ThemePreset.clampStoredPreset(activePreset);
+            int clampedBase = ThemePreset.clampStoredPreset(basePreset);
+            int nextIndex;
+            boolean nextModified;
+            if (ThemePreset.isPresetMode(clampedActive)) {
+                nextIndex = clampedActive;
+                nextModified = false;
+            } else if (clampedActive == ThemePreset.CUSTOM && ThemePreset.isPresetMode(clampedBase)) {
+                nextIndex = clampedBase;
+                nextModified = true;
+            } else {
+                nextIndex = ThemePreset.NONE;
+                nextModified = false;
+            }
+            boolean changed = nextIndex != selectedIndex || nextModified != modifiedCapsule;
+            int prevIndex = selectedIndex;
             selectedIndex = nextIndex;
+            modifiedCapsule = nextModified;
             if (slideAnimator != null) {
                 slideAnimator.cancel();
                 slideAnimator = null;
@@ -9800,7 +10895,7 @@ public final class ControlActivity extends Activity {
                 invalidate();
                 return;
             }
-            if (!isLaidOut() || !indicatorVisible || !animate || !changed) {
+            if (!isLaidOut() || !indicatorVisible || !animate || prevIndex == nextIndex || !changed) {
                 indicatorVisible = true;
                 snapIndicatorTo(nextIndex);
                 updateLabelStyles(nextIndex);
@@ -9831,10 +10926,19 @@ public final class ControlActivity extends Activity {
             slideAnimator.start();
         }
 
+        private void applyIndicatorColors(boolean draggingNow) {
+            trackPaint.setColor(ui.dark ? 0x2effffff : 0x16000000);
+            trackStrokePaint.setColor(ui.dark ? 0x34ffffff : 0x1f000000);
+            if (modifiedCapsule && !draggingNow) {
+                indicatorPaint.setColor(ui.dark ? 0xff52586c : 0xff8d93a3);
+                indicatorStrokePaint.setColor(ui.dark ? 0x2cffffff : 0x22ffffff);
+            } else {
+                indicatorPaint.setColor(ui.accent);
+                indicatorStrokePaint.setColor(ui.dark ? 0x33ffffff : 0x26ffffff);
+            }
+        }
+
         void restyle() {
-            trackPaint.setColor(ui.dark ? 0x26ffffff : 0x12000000);
-            trackStrokePaint.setColor(ui.dark ? 0x24ffffff : 0x14000000);
-            indicatorPaint.setColor(ui.accent);
             updateLabelStyles(dragging && dragHoverIndex >= 0 ? dragHoverIndex : selectedIndex);
             invalidate();
         }
@@ -9850,10 +10954,15 @@ public final class ControlActivity extends Activity {
         }
 
         private void updateLabelStyles(int activeIndex) {
-            int activeText = Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE;
+            applyIndicatorColors(dragging);
+            boolean mutedActive = modifiedCapsule && !dragging;
+            int activeText = mutedActive
+                    ? (ui.dark ? 0xffeef0fa : Color.WHITE)
+                    : (Color.luminance(ui.accent) > 0.72f ? 0xff191c2e : Color.WHITE);
+            int inactiveText = ui.dark ? 0xccdfe3f5 : 0xbb3d445c;
             for (int i = 0; i < items.length; i++) {
                 boolean active = i == activeIndex;
-                items[i].setTextColor(active ? activeText : ui.secondary);
+                items[i].setTextColor(active ? activeText : inactiveText);
                 items[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
             }
         }
@@ -9918,6 +11027,9 @@ public final class ControlActivity extends Activity {
                 float indRadius = (bottom - top) * 0.5f;
                 indicatorRect.set(indicatorLeft, top, indicatorRight, bottom);
                 canvas.drawRoundRect(indicatorRect, indRadius, indRadius, indicatorPaint);
+                float indHalf = indicatorStrokePaint.getStrokeWidth() * 0.5f;
+                indicatorRect.inset(indHalf, indHalf);
+                canvas.drawRoundRect(indicatorRect, indRadius - indHalf, indRadius - indHalf, indicatorStrokePaint);
             }
             super.onDraw(canvas);
         }
@@ -9951,6 +11063,7 @@ public final class ControlActivity extends Activity {
                         if (getParent() != null) {
                             getParent().requestDisallowInterceptTouchEvent(true);
                         }
+                        updateLabelStyles(dragHoverIndex);
                     }
                     if (dragging) {
                         int hovered = hitIndex(x);
@@ -9964,6 +11077,9 @@ public final class ControlActivity extends Activity {
                         if (hovered != dragHoverIndex) {
                             dragHoverIndex = hovered;
                             updateLabelStyles(hovered);
+                            if (onPreviewChange != null) {
+                                onPreviewChange.accept(hovered);
+                            }
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                         }
                         invalidate();
@@ -9978,17 +11094,23 @@ public final class ControlActivity extends Activity {
                     if (getParent() != null) {
                         getParent().requestDisallowInterceptTouchEvent(false);
                     }
-                    if (target >= 0 && target < ThemePreset.PRESET_COUNT) {
+                    if (target >= 0 && target < PILL_PRESET_COUNT) {
                         if (!wasDragging) {
                             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
                         }
-                        if (target != selectedIndex) {
+                        if (target != selectedIndex || modifiedCapsule) {
                             onSelect.accept(target);
                         } else if (wasDragging) {
-                            setSelectedPreset(selectedIndex, true);
+                            setPresetState(activeThemePreset, baseThemePreset, true);
+                            if (onPreviewChange != null) {
+                                onPreviewChange.accept(activeThemePreset);
+                            }
                         }
                     } else {
-                        setSelectedPreset(selectedIndex, true);
+                        setPresetState(activeThemePreset, baseThemePreset, true);
+                        if (onPreviewChange != null) {
+                            onPreviewChange.accept(activeThemePreset);
+                        }
                     }
                     return true;
                 }
@@ -9998,7 +11120,10 @@ public final class ControlActivity extends Activity {
                     if (getParent() != null) {
                         getParent().requestDisallowInterceptTouchEvent(false);
                     }
-                    setSelectedPreset(selectedIndex, true);
+                    setPresetState(activeThemePreset, baseThemePreset, true);
+                    if (onPreviewChange != null) {
+                        onPreviewChange.accept(activeThemePreset);
+                    }
                     return true;
                 }
                 default -> {

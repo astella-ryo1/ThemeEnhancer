@@ -500,70 +500,85 @@ final class DefaultShadeDetails {
             float radius = Math.min(bounds.width(), bounds.height()) * .5f;
             shape.rewind();
             shape.addRoundRect(area, radius, radius, Path.Direction.CW);
-            int save = canvas.save();
-            try {
-                canvas.clipPath(shape);
-                if (style == Style.LIQUID_GLASS) {
-                    LiquidGlass.setUniformRadius(glassCorners, radius);
-                    boolean hasBackdrop = follow != null && follow.enabled()
-                            && follow.params().transparency() < 100;
-                    boolean hardware = false;
-                    if (!hasBackdrop) {
-                        hardware = liveBlur.drawHardwareBlur(button, canvas, bounds, radius, 14,
-                                ThemeBackgrounds.systemNight(button.getResources()), alpha);
-                    } else {
-                        liveBlur.removeBlur(button);
+            LiquidGlass.setUniformRadius(glassCorners, radius);
+            if (style == Style.LIQUID_GLASS) {
+                boolean hasBackdrop = follow != null && follow.enabled()
+                        && follow.params().transparency() < 100;
+                boolean hardware = false;
+                if (!hasBackdrop) {
+                    hardware = liveBlur.drawHardwareBlur(button, canvas, bounds, radius, 14,
+                            ThemeBackgrounds.systemNight(button.getResources()), alpha);
+                } else {
+                    liveBlur.removeBlur(button);
+                }
+                boolean refracted = !hardware && follow != null && follow.enabled()
+                        && LiquidGlass.drawRefractedBackdrop(canvas, button, bounds, glassCorners, shape,
+                                7f, 20f, 22f, .34f, follow.shadeGlassOpacity(alpha),
+                                (recording, padded) -> follow.drawPageLensBackdrop(recording, padded,
+                                        button, ThemeBackgrounds.systemNight(button.getResources()), 255, true));
+                LiquidGlass.drawSpecularOverlay(canvas, button, bounds, glassCorners, shape,
+                        true, !refracted, alpha, 0x42101826);
+            } else if (style == Style.FLAT_GLASS) {
+                boolean hasBackdrop = follow != null && follow.enabled()
+                        && follow.params().transparency() < 100;
+                if (!hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                    liveBlur.drawHardwareBlur(button, canvas, bounds, radius, 14,
+                            ThemeBackgrounds.systemNight(button.getResources()), alpha);
+                } else {
+                    liveBlur.removeBlur(button);
+                    if (hasBackdrop) {
+                        boolean night = ThemeBackgrounds.systemNight(button.getResources());
+                        LiquidGlass.drawFlatGlassBackdrop(canvas, button, bounds, glassCorners, shape,
+                                follow.shadeGlassOpacity(alpha),
+                                (recording, padded) -> follow.drawPageLensBackdrop(recording, padded,
+                                        button, night, 255, true));
                     }
-                    boolean refracted = !hardware && follow != null && follow.enabled()
-                            && LiquidGlass.drawRefractedBackdrop(canvas, button, bounds, glassCorners, shape,
-                                    7f, 20f, 22f, .34f, follow.shadeGlassOpacity(alpha),
-                                    (recording, padded) -> follow.drawPageLensBackdrop(recording, padded,
-                                            button, ThemeBackgrounds.systemNight(button.getResources()), 255, true));
-                    LiquidGlass.drawSpecularOverlay(canvas, button, bounds, glassCorners, shape,
-                            true, !refracted, alpha, 0x42101826);
-                } else if (style == Style.FLAT_GLASS) {
-                    boolean hasBackdrop = follow != null && follow.enabled()
-                            && follow.params().transparency() < 100;
-                    if (!hasBackdrop && MaterialParams.current().glassBlur() > 0) {
-                        liveBlur.drawHardwareBlur(button, canvas, bounds, radius, 14,
-                                ThemeBackgrounds.systemNight(button.getResources()), alpha);
-                    } else {
-                        liveBlur.removeBlur(button);
-                    }
-                    LiquidGlass.drawFlatGlassOverlay(canvas, button, bounds, shape, alpha, false);
-                } else if (style != Style.COLOR && follow != null && follow.enabled()) {
+                }
+                LiquidGlass.drawFlatGlassOverlay(canvas, button, bounds, glassCorners, shape, alpha, false);
+            } else if (style != Style.COLOR && follow != null && follow.enabled()) {
+                int save = canvas.save();
+                try {
+                    canvas.clipPath(shape);
                     follow.drawShadeGlassBackdrop(canvas, bounds, button,
                             ThemeBackgrounds.systemNight(button.getResources()), alpha);
+                } finally {
+                    canvas.restoreToCount(save);
                 }
-                if (style == Style.COLOR) {
-                    paint.setStyle(Paint.Style.FILL);
-                    if (outline.usesDarkSolid()) {
-                        paint.setColor(outline.notificationColor(button));
-                        paint.setAlpha(alpha);
-                        canvas.drawPath(shape, paint);
+            }
+            if (style == Style.COLOR) {
+                paint.setStyle(Paint.Style.FILL);
+                if (outline.usesDarkSolid()) {
+                    paint.setColor(outline.notificationColor(button));
+                    paint.setAlpha(alpha);
+                    canvas.drawPath(shape, paint);
+                    float stroke = button.getResources().getDisplayMetrics().density;
+                    float half = stroke * 0.5f;
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(stroke);
+                    paint.setColor(0x30ffffff);
+                    paint.setAlpha(0x30 * alpha / 255);
+                    area.inset(half, half);
+                    canvas.drawRoundRect(area, Math.max(0f, radius - half), Math.max(0f, radius - half), paint);
+                    area.set(bounds);
+                } else {
+                    MaterialParams mp = MaterialParams.current();
+                    int body = mp.applySolidArgb(outline.solidCardColor(button), 255);
+                    paint.setColor(body);
+                    paint.setAlpha(paint.getAlpha() * alpha / 255);
+                    canvas.drawPath(shape, paint);
+                    int borderAlpha = mp.scaleBorderAlpha(0x28);
+                    if (borderAlpha > 0) {
+                        float stroke = Math.max(1f, 0.5f * button.getResources().getDisplayMetrics().density);
+                        float half = stroke * 0.5f;
                         paint.setStyle(Paint.Style.STROKE);
-                        paint.setStrokeWidth(2f * button.getResources().getDisplayMetrics().density);
-                        paint.setColor(0x30ffffff);
-                        paint.setAlpha(0x30 * alpha / 255);
-                        canvas.drawPath(shape, paint);
-                    } else {
-                        MaterialParams mp = MaterialParams.current();
-                        int body = mp.applySolidArgb(outline.solidCardColor(button), 255);
-                        paint.setColor(body);
-                        paint.setAlpha(paint.getAlpha() * alpha / 255);
-                        canvas.drawPath(shape, paint);
-                        int borderAlpha = mp.scaleBorderAlpha(0x28);
-                        if (borderAlpha > 0) {
-                            paint.setStyle(Paint.Style.STROKE);
-                            paint.setStrokeWidth(Math.max(1f, button.getResources().getDisplayMetrics().density));
-                            paint.setColor(0x00ffffff | (borderAlpha << 24));
-                            paint.setAlpha(borderAlpha * alpha / 255);
-                            canvas.drawPath(shape, paint);
-                        }
+                        paint.setStrokeWidth(stroke);
+                        paint.setColor(0x00ffffff | (borderAlpha << 24));
+                        paint.setAlpha(borderAlpha * alpha / 255);
+                        area.inset(half, half);
+                        canvas.drawRoundRect(area, Math.max(0f, radius - half), Math.max(0f, radius - half), paint);
+                        area.set(bounds);
                     }
                 }
-            } finally {
-                canvas.restoreToCount(save);
             }
         }
 

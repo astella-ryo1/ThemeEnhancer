@@ -47,7 +47,7 @@ public final class ThemePresetTest {
         check(solid.volumeStyle() == ThemePreset.VOLUME_COLOR, "SOLID volumeStyle mismatch");
         check(solid.powerSliderStyle() == ThemePreset.POWER_COLOR, "SOLID powerSliderStyle mismatch");
         check(solid.qsTheme(), "SOLID qsTheme must be true");
-        check(!solid.ongoingSnowflakes(), "SOLID ongoingSnowflakes must be false");
+        check(solid.ongoingSnowflakes(), "SOLID ongoingSnowflakes must be true");
         check(!solid.notificationDarkSolid(), "SOLID notificationDarkSolid must be false");
         check(!solid.tileBlurStyle(), "SOLID tileBlurStyle must be false");
         check(!solid.tileLiquidGlass(), "SOLID tileLiquidGlass must be false");
@@ -62,7 +62,21 @@ public final class ThemePresetTest {
         check(solid.iconStyle() == ThemePreset.ICON_GRADIENT, "SOLID iconStyle must be GRADIENT");
         checkSharedBaseline(solid, "SOLID");
         check(!solid.browserHideSearchCard(), "SOLID browserHideSearchCard must be false");
-        check(!solid.otaCard(), "SOLID otaCard must be false");
+        check(solid.otaCard(), "SOLID otaCard must be true");
+        ThemePreset.Extras expectedDefaultExtras = new ThemePreset.Extras(
+                false, false, true, true, false, false, 0, 0);
+        check(ThemePreset.extrasFor(ThemePreset.DEFAULT).equals(expectedDefaultExtras),
+                "DEFAULT extras mismatch");
+        ThemePreset.Extras expectedThemedExtras = new ThemePreset.Extras(
+                true, true, true, true, true, true, 20, 40);
+        for (int p : new int[]{ThemePreset.SOLID, ThemePreset.GLASS, ThemePreset.LIQUID_GLASS}) {
+            check(ThemePreset.extrasFor(p).equals(expectedThemedExtras),
+                    "Themed preset extras mismatch: " + p);
+        }
+        check(ThemePreset.extrasFor(ThemePreset.NONE).equals(ThemePreset.Extras.NONE),
+                "NONE extras must be NONE");
+        check(ThemePreset.extrasFor(ThemePreset.CUSTOM).equals(ThemePreset.Extras.NONE),
+                "CUSTOM extras must be NONE");
 
         ThemePreset.Spec glass = ThemePreset.specFor(ThemePreset.GLASS, ThemePreset.BG_COLOR);
         check(glass.style() == Style.FLAT_GLASS, "GLASS style must be FLAT_GLASS");
@@ -70,6 +84,7 @@ public final class ThemePresetTest {
         check(glass.volumeStyle() == ThemePreset.VOLUME_FLAT_GLASS, "GLASS volumeStyle mismatch");
         check(glass.powerSliderStyle() == ThemePreset.POWER_FLAT_GLASS, "GLASS powerSliderStyle mismatch");
         check(glass.qsTheme(), "GLASS qsTheme must be true");
+        check(!glass.ongoingSnowflakes(), "GLASS ongoingSnowflakes must be false");
         check(!glass.tileLiquidGlass() && !glass.sliderLiquidEffect()
                 && glass.fluidCloudStyle() == ThemePreset.FLUID_FLAT_GLASS
                 && glass.lockIslandStyle() == ThemePreset.FLUID_FLAT_GLASS,
@@ -92,6 +107,7 @@ public final class ThemePresetTest {
         check(liquid.powerSliderStyle() == ThemePreset.POWER_LIQUID_GLASS,
                 "LIQUID_GLASS powerSliderStyle mismatch");
         check(liquid.qsTheme(), "LIQUID_GLASS qsTheme must be true");
+        check(!liquid.ongoingSnowflakes(), "LIQUID_GLASS ongoingSnowflakes must be false");
         check(liquid.tileLiquidGlass()
                 && liquid.fluidCloudStyle() == ThemePreset.FLUID_LIQUID_GLASS
                 && liquid.lockIslandStyle() == ThemePreset.FLUID_LIQUID_GLASS,
@@ -170,7 +186,7 @@ public final class ThemePresetTest {
         ThemePreset.Spec solidDefaultIcon = new ThemePreset.Spec(
                 Style.COLOR, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
-                true, false, false, false,
+                true, true, false, false,
                 false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
                 true,
                 true, ThemePreset.RENDER_LOCK,
@@ -178,7 +194,7 @@ public final class ThemePresetTest {
                 ThemePreset.ICON_DEFAULT,
                 true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
                 true, true,
-                false, false,
+                false, true,
                 ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
         check(ThemePreset.detectInitialPreset(solidDefaultIcon, false, false, true) == ThemePreset.CUSTOM,
                 "With zip icon support, wrong iconStyle must yield CUSTOM");
@@ -189,7 +205,7 @@ public final class ThemePresetTest {
         ThemePreset.Spec solidMissingShift = new ThemePreset.Spec(
                 Style.COLOR, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
-                true, false, false, false,
+                true, true, false, false,
                 false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
                 true,
                 true, ThemePreset.RENDER_LOCK,
@@ -197,12 +213,28 @@ public final class ThemePresetTest {
                 ThemePreset.ICON_GRADIENT,
                 false, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
                 true, true,
-                false, false,
+                false, true,
                 ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
         check(ThemePreset.detectInitialPreset(solidMissingShift, false, false, true) == ThemePreset.CUSTOM,
                 "Missing lockCardShift must yield CUSTOM");
 
         ThemePreset.Spec solidWithOta = new ThemePreset.Spec(
+                Style.COLOR, true,
+                ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
+                true, true, false, false,
+                false, false, ThemePreset.FLUID_SYSTEM, ThemePreset.FLUID_SYSTEM,
+                true,
+                true, ThemePreset.RENDER_LOCK,
+                ThemePreset.SURFACE_COLOR, ThemePreset.BG_COLOR,
+                ThemePreset.ICON_GRADIENT,
+                true, true, true, true, ThemePreset.LOCK_BLANK_TAP_ALL,
+                true, true,
+                false, false,
+                ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
+        check(ThemePreset.detectInitialPreset(solidWithOta, false, false, true) == ThemePreset.CUSTOM,
+                "SOLID with otaCard=false must yield CUSTOM");
+
+        ThemePreset.Spec solidWithoutOngoing = new ThemePreset.Spec(
                 Style.COLOR, true,
                 ThemePreset.VOLUME_COLOR, ThemePreset.POWER_COLOR,
                 true, false, false, false,
@@ -215,8 +247,8 @@ public final class ThemePresetTest {
                 true, true,
                 false, true,
                 ThemePreset.LOCK_CHARGING_FOLLOW, ThemePreset.WALLPAPER_EFFECT_FOLLOW, ThemePreset.BG_LOCK);
-        check(ThemePreset.detectInitialPreset(solidWithOta, false, false, true) == ThemePreset.CUSTOM,
-                "SOLID with otaCard=true must yield CUSTOM");
+        check(ThemePreset.detectInitialPreset(solidWithoutOngoing, false, false, true) == ThemePreset.CUSTOM,
+                "SOLID with ongoingSnowflakes=false must yield CUSTOM");
 
         ThemePreset.Spec defaultWrongDesktopBg = new ThemePreset.Spec(
                 Style.GLASS, false,

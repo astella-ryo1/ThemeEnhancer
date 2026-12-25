@@ -13,11 +13,13 @@ import android.os.Binder;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.os.Process;
 import android.provider.Settings;
 
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -45,6 +47,8 @@ final class DesktopWallpaperServerHook {
     private static volatile Method pkgSettingGetName;
     private static volatile Field cprAppInfoField;
     private static volatile Field cprNameField;
+    private static volatile Field enhanceServiceField;
+    private static volatile boolean enhanceServiceFieldSearched;
     private static final Runnable BROADCAST_TASK = DesktopWallpaperServerHook::broadcastWallpaperChanged;
 
     private DesktopWallpaperServerHook() {
@@ -83,6 +87,115 @@ final class DesktopWallpaperServerHook {
         }
         installAppsFilterVisibility(classLoader);
         installAppStartupProviderAllowlist(classLoader);
+        installThemeLockWallpaperGuard(classLoader);
+    }
+
+    private static void installThemeLockWallpaperGuard(ClassLoader classLoader) {
+        int oplusEnhance = 0;
+        int wmsCount = 0;
+        XC_MethodHook guard = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                String methodName = param.method != null ? param.method.getName() : "unknown";
+                if (!shouldBlockWallpaperMutation(param.thisObject, methodName, param.args)) {
+                    return;
+                }
+                Class<?> returnType = param.method instanceof Method m ? m.getReturnType() : void.class;
+                param.setResult(ThemeStoreApplyGuard.blockedReturnValue(returnType));
+            }
+        };
+        try {
+            Class<?> enhanceClass = Class.forName(
+                    "com.android.server.wallpaper.OplusWallpaperManagerServiceEnhance", false, classLoader);
+            String[] enhanceMethods = {
+                    "setWallpaperComponent",
+                    "rebindWallpaperComponent",
+                    "setFoldWallpaperComponentChecked"
+            };
+            for (String name : enhanceMethods) {
+                oplusEnhance += XposedBridge.hookAllMethods(enhanceClass, name, guard).size();
+            }
+        } catch (ClassNotFoundException ignored) {
+        } catch (RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: OplusWallpaperManagerServiceEnhance guard failed");
+            XposedBridge.log(error);
+        }
+        try {
+            Class<?> wmsClass = Class.forName(WMS_CLASS, false, classLoader);
+            String[] wmsMethods = {
+                    "setWallpaper",
+                    "setWallpaperComponent",
+                    "setWallpaperComponentChecked",
+                    "setWallpaperDescription",
+                    "clearWallpaper"
+            };
+            for (String name : wmsMethods) {
+                wmsCount += XposedBridge.hookAllMethods(wmsClass, name, guard).size();
+            }
+        } catch (ClassNotFoundException ignored) {
+        } catch (RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: WallpaperManagerService theme lock guard failed");
+            XposedBridge.log(error);
+        }
+        XposedBridge.log("NotificationGlass: theme lock wallpaper server guard installed (oplusEnhance="
+                + oplusEnhance + ", wms=" + wmsCount + ")");
+    }
+
+    private static boolean shouldBlockWallpaperMutation(Object target, String methodName, Object[] args) {
+        int callingUid = Binder.getCallingUid();
+        if (callingUid <= 0 || callingUid == Process.SYSTEM_UID) {
+            return false;
+        }
+        Context ctx = resolveWallpaperServiceContext(target);
+        if (ctx == null) {
+            return false;
+        }
+        long token = Binder.clearCallingIdentity();
+        try {
+            String[] pkgs = ctx.getPackageManager() == null
+                    ? null : ctx.getPackageManager().getPackagesForUid(callingUid);
+            if (!ThemeStoreApplyGuard.isBlockedWallpaperCaller(pkgs)) {
+                return false;
+            }
+            if (!ThemePreferences.readModule(ctx).enabled()
+                    || !ThemePreferences.readLockSystemApplyGuard(ctx)) {
+                return false;
+            }
+            XposedBridge.log("NotificationGlass: DesktopWallpaperServerHook blocked " + methodName
+                    + " from " + Arrays.toString(pkgs)
+                    + " (uid=" + callingUid + ", args=" + ThemeStoreApplyGuard.formatArgs(args) + ")");
+            return true;
+        } catch (Throwable error) {
+            XposedBridge.log("NotificationGlass: DesktopWallpaperServerHook guard check failed: " + error);
+            return false;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+    }
+
+    private static Context resolveWallpaperServiceContext(Object target) {
+        if (target != null
+                && "com.android.server.wallpaper.OplusWallpaperManagerServiceEnhance"
+                        .equals(target.getClass().getName())) {
+            Field field = enhanceServiceField;
+            if (!enhanceServiceFieldSearched) {
+                enhanceServiceFieldSearched = true;
+                field = findField(target.getClass(), "mService");
+                enhanceServiceField = field;
+            }
+            if (field != null) {
+                try {
+                    Object wms = field.get(target);
+                    Context ctx = resolveContext(wms);
+                    if (ctx != null) {
+                        return ctx;
+                    }
+                } catch (IllegalAccessException | RuntimeException ignored) {
+                }
+            }
+        }
+        Context ctx = resolveContext(target);
+        return ctx != null ? ctx : cachedSystemContext;
     }
 
     private static void installAppStartupProviderAllowlist(ClassLoader classLoader) {

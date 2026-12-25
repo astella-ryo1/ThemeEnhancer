@@ -19,10 +19,13 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.RuntimeShader;
 import android.graphics.Shader;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.DrawableWrapper;
+import android.graphics.drawable.LayerDrawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.ViewOutlineProvider;
@@ -30,9 +33,11 @@ import android.view.ViewOutlineProvider;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.WeakHashMap;
+import java.util.function.Supplier;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -77,6 +82,7 @@ final class ThemeBackgrounds {
     private final Bitmap[] ongoingGradients = new Bitmap[2];
     private final Bitmap[] ongoingSnowflakes = new Bitmap[2];
     private final WeakHashMap<View, ViewOutlineProvider> originalOutlines = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> originalClipToOutline = new WeakHashMap<>();
     private final WeakHashMap<View, TileGlowDrawable> tileGlows = new WeakHashMap<>();
     private static final WeakHashMap<Bitmap, Float> bitmapCornerRatios = new WeakHashMap<>();
 
@@ -152,7 +158,27 @@ final class ThemeBackgrounds {
     }
 
     void syncTileLiquidGlass(View target, boolean show, float cornerRadiusPx,
+            LockWallpaper follow, boolean stockTile, boolean suppressSpecular) {
+        syncTileLiquidGlass(target, show, cornerRadiusPx, 0f, false, follow, stockTile, 0f, null,
+                suppressSpecular);
+    }
+
+    void syncTileLiquidGlass(View target, boolean show, float cornerRadiusPx,
             LockWallpaper follow, boolean stockTile, float insetRatio) {
+        syncTileLiquidGlass(target, show, cornerRadiusPx, 0f, false, follow, stockTile, insetRatio, null,
+                false);
+    }
+
+    void syncTileLiquidGlass(View target, boolean show, float explicitCornerPx, float fallbackCornerPx,
+            boolean autoMeasure, LockWallpaper follow, boolean stockTile, float insetRatio,
+            Supplier<Drawable> cornerSource) {
+        syncTileLiquidGlass(target, show, explicitCornerPx, fallbackCornerPx, autoMeasure, follow,
+                stockTile, insetRatio, cornerSource, false);
+    }
+
+    void syncTileLiquidGlass(View target, boolean show, float explicitCornerPx, float fallbackCornerPx,
+            boolean autoMeasure, LockWallpaper follow, boolean stockTile, float insetRatio,
+            Supplier<Drawable> cornerSource, boolean suppressSpecular) {
         if (target == null) {
             return;
         }
@@ -167,17 +193,40 @@ final class ThemeBackgrounds {
             return;
         }
         if (current instanceof TileLiquidGlassDrawable wrapped) {
-            wrapped.configure(cornerRadiusPx, systemNight(target.getResources()), follow, insetRatio);
+            wrapped.configure(explicitCornerPx, fallbackCornerPx, autoMeasure,
+                    systemNight(target.getResources()), follow, insetRatio, cornerSource, suppressSpecular);
             target.invalidate();
             return;
         }
         TileLiquidGlassDrawable wrapped = new TileLiquidGlassDrawable(target, current);
-        wrapped.configure(cornerRadiusPx, systemNight(target.getResources()), follow, insetRatio);
+        wrapped.configure(explicitCornerPx, fallbackCornerPx, autoMeasure,
+                systemNight(target.getResources()), follow, insetRatio, cornerSource, suppressSpecular);
         target.setBackground(wrapped);
         target.invalidate();
     }
 
     void syncTileGlow(View target, boolean show, float cornerRadiusPx) {
+        syncTileGlow(target, show, cornerRadiusPx, 0f, false, null, false, 0f);
+    }
+
+    void syncTileGlow(View target, boolean show, float cornerRadiusPx, float wideBoost) {
+        syncTileGlow(target, show, cornerRadiusPx, 0f, false, null, false, wideBoost);
+    }
+
+    void syncTileGlow(View target, boolean show, float explicitCornerPx, float fallbackCornerPx,
+            boolean autoMeasure, Supplier<Drawable> cornerSource) {
+        syncTileGlow(target, show, explicitCornerPx, fallbackCornerPx, autoMeasure, cornerSource, false, 0f);
+    }
+
+    void syncTileGlow(View target, boolean show, float explicitCornerPx, float fallbackCornerPx,
+            boolean autoMeasure, Supplier<Drawable> cornerSource, boolean hideWhenBackgroundNull) {
+        syncTileGlow(target, show, explicitCornerPx, fallbackCornerPx, autoMeasure, cornerSource,
+                hideWhenBackgroundNull, 0f);
+    }
+
+    void syncTileGlow(View target, boolean show, float explicitCornerPx, float fallbackCornerPx,
+            boolean autoMeasure, Supplier<Drawable> cornerSource, boolean hideWhenBackgroundNull,
+            float wideBoost) {
         if (target == null) {
             return;
         }
@@ -195,7 +244,10 @@ final class ThemeBackgrounds {
             target.getOverlay().add(glow);
             tileGlows.put(target, glow);
         }
-        glow.configure(cornerRadiusPx, dark(target.getResources()));
+        boolean night = dark(target.getResources())
+                || (tileLiquidGlass && systemNight(target.getResources()));
+        glow.configure(explicitCornerPx, fallbackCornerPx, autoMeasure, night, cornerSource,
+                hideWhenBackgroundNull, wideBoost);
         glow.setVisible(true, false);
         target.invalidate();
     }
@@ -207,14 +259,21 @@ final class ThemeBackgrounds {
         int radius = cornerRadiusDp;
         if (!moduleEnabled || radius <= 0) {
             ViewOutlineProvider prior = originalOutlines.remove(view);
+            Boolean priorClip = originalClipToOutline.remove(view);
             if (prior != null) {
                 view.setOutlineProvider(prior);
+            }
+            if (priorClip != null) {
+                view.setClipToOutline(priorClip);
+            }
+            if (prior != null || priorClip != null) {
                 view.invalidateOutline();
             }
             return;
         }
         if (!originalOutlines.containsKey(view)) {
             originalOutlines.put(view, view.getOutlineProvider());
+            originalClipToOutline.put(view, view.getClipToOutline());
         }
         float density = view.getResources().getDisplayMetrics().density;
         float radiusPx = radius * density;
@@ -1041,8 +1100,19 @@ final class ThemeBackgrounds {
         float minHalf = Math.min(hw, hh);
         float scale = working.getDensity() > 0 ? working.getDensity() / 160f : 3f;
         float radiusScale = (origW == 168 && origH == 168) ? scale * (168f / 186f) : scale;
+        float measuredCornerR;
+        boolean sharpCorner = Color.alpha(src[minY * width + minX]) >= edgeThreshold
+                && Color.alpha(src[minY * width + maxX]) >= edgeThreshold;
+        if (sharpCorner) {
+            measuredCornerR = 0f;
+        } else {
+            float measuredRatio = measureBitmapCornerRatio(working);
+            measuredCornerR = measuredRatio > 0f
+                    ? Math.min(measuredRatio * (minHalf * 2f), minHalf)
+                    : minHalf;
+        }
         float targetRadius = unifiedDp < 0 ? 0f
-                : (unifiedDp > 0 ? Math.min(unifiedDp * radiusScale, minHalf) : minHalf);
+                : (unifiedDp > 0 ? Math.min(unifiedDp * radiusScale, minHalf) : measuredCornerR);
 
         final int angles = 360;
         float[] rawRadius = new float[angles];
@@ -1115,16 +1185,7 @@ final class ThemeBackgrounds {
                 }
             }
         } else {
-            // Estimate original corner radius from the 4 diagonals of srcRadius so we get the exact
-            // Euclidean distance inward from the old circle/pill boundary (no angular distortion).
-            float diagSum = 0f;
-            int[] diagAngles = {45, 135, 225, 315};
-            for (int deg : diagAngles) {
-                diagSum += srcRadius[(deg * angles) / 360];
-            }
-            float avgDiagR = diagSum * 0.25f;
-            float boxDiag = (float) Math.hypot(hw, hh);
-            float srcCornerR = Math.max(0f, Math.min(minHalf, (boxDiag - avgDiagR) / 0.41421356f));
+            float srcCornerR = measuredCornerR;
 
             // Detect whether this native theme PNG has a bright white inner halo along its rim.
             int rimSamples = 0;
@@ -1591,7 +1652,56 @@ final class ThemeBackgrounds {
     }
 
     private static final class TileGlowDrawable extends Drawable {
-        private static final float[] WIDTHS_DP = {14.0f, 9.5f, 5.5f, 2.6f, 1.1f};
+        private static final String TILE_GLOW_SHADER = """
+                uniform float2 size;
+                uniform float cornerRadius;
+                uniform float density;
+                uniform float night;
+                uniform float glowScale;
+                uniform float alpha;
+                uniform float wideBoost;
+
+                float sdRoundedRect(float2 coord, float2 halfSize, float radius) {
+                    float2 cornerCoord = abs(coord) - (halfSize - float2(radius));
+                    float outside = length(max(cornerCoord, 0.0)) - radius;
+                    float inside = min(max(cornerCoord.x, cornerCoord.y), 0.0);
+                    return outside + inside;
+                }
+
+                half4 over(half4 front, half4 back) {
+                    return front + back * (1.0 - front.a);
+                }
+
+                half4 main(float2 p) {
+                    float2 halfSize = size * 0.5;
+                    float2 coord = p - halfSize;
+                    float sd = sdRoundedRect(coord, halfSize, cornerRadius);
+                    if (sd >= 0.5 || glowScale <= 0.001 || alpha <= 0.001) {
+                        return half4(0.0);
+                    }
+                    float edgeAA = smoothstep(0.5, -0.75, sd);
+                    float inwardDp = max(0.0, -sd) / max(density, 0.5);
+                    float maxInward = wideBoost > 0.001 ? 22.0 : 14.0;
+                    if (inwardDp >= maxInward) {
+                        return half4(0.0);
+                    }
+                    half bA = wideBoost > 0.001
+                            ? half(exp(-inwardDp / 5.2) * (1.0 - smoothstep(16.0, 22.0, inwardDp))
+                                    * mix(0.26, 0.18, night) * glowScale * wideBoost)
+                            : half(0.0);
+                    half wA = half(exp(-inwardDp / 2.65) * mix(0.22, 0.16, night) * glowScale);
+                    half mA = half(exp(-inwardDp / 0.95) * mix(0.30, 0.22, night) * glowScale);
+                    half rA = half((1.0 - smoothstep(0.45, 1.15, inwardDp)) * mix(0.68, 0.48, night) * glowScale);
+
+                    half4 broad = half4(half3(0.92, 0.96, 1.0) * bA, bA);
+                    half4 wide = half4(half3(0.91, 0.955, 1.0) * wA, wA);
+                    half4 mid = half4(half3(0.955, 0.985, 1.0) * mA, mA);
+                    half4 rim = half4(half3(1.0) * rA, rA);
+                    half4 result = over(rim, over(mid, over(wide, broad)));
+                    return result * half(edgeAA * alpha);
+                }
+                """;
+        private static final float[] FALLBACK_WIDTHS_DP = {7.0f, 4.75f, 2.75f, 1.3f, 0.55f};
         private static final int[] DAY_COLORS = {
                 0x14e8f3ff, 0x22edf6ff, 0x38f2f8ff, 0x64f7fbff, 0xb8ffffff
         };
@@ -1599,15 +1709,28 @@ final class ThemeBackgrounds {
                 0x10e8f3ff, 0x1aedf6ff, 0x2af2f8ff, 0x4cf7fbff, 0x88ffffff
         };
 
+        private final WeakReference<View> hostRef;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Path clipPath = new Path();
+        private final Paint shaderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF area = new RectF();
+        private final RectF insetArea = new RectF();
         private final float density;
-        private float cornerRadiusPx;
+        private float explicitCornerPx;
+        private float fallbackCornerPx;
+        private boolean autoMeasure;
+        private boolean hideWhenBackgroundNull;
+        private float wideBoost;
+        private Supplier<Drawable> cornerSource;
         private boolean night;
         private int alpha = 255;
+        private RuntimeShader glowShader;
+        private boolean shaderUnavailable;
+        private float lastW = -1f, lastH = -1f, lastR = -1f, lastGlowScale = -1f, lastAlpha = -1f,
+                lastWideBoost = -1f;
+        private boolean lastNight;
 
         TileGlowDrawable(View host) {
+            hostRef = new WeakReference<>(host);
             density = host.getResources().getDisplayMetrics().density;
             paint.setStyle(Paint.Style.STROKE);
             setBounds(0, 0, host.getWidth(), host.getHeight());
@@ -1622,10 +1745,36 @@ final class ThemeBackgrounds {
             });
         }
 
-        void configure(float cornerRadiusPx, boolean night) {
-            this.cornerRadiusPx = cornerRadiusPx;
+        void configure(float explicitCornerPx, float fallbackCornerPx, boolean autoMeasure,
+                boolean night, Supplier<Drawable> cornerSource, boolean hideWhenBackgroundNull,
+                float wideBoost) {
+            this.explicitCornerPx = explicitCornerPx;
+            this.fallbackCornerPx = fallbackCornerPx;
+            this.autoMeasure = autoMeasure;
             this.night = night;
+            this.cornerSource = cornerSource;
+            this.hideWhenBackgroundNull = hideWhenBackgroundNull;
+            this.wideBoost = Math.max(0f, wideBoost);
             invalidateSelf();
+        }
+
+        private float resolveCornerRadiusPx(float minSide) {
+            float maxR = minSide * 0.5f;
+            if (explicitCornerPx > 0f) {
+                return Math.min(explicitCornerPx, maxR);
+            }
+            if (autoMeasure) {
+                Drawable src = cornerSource != null ? cornerSource.get() : null;
+                if (src == null) {
+                    View host = hostRef.get();
+                    src = host != null ? host.getBackground() : null;
+                }
+                float ratio = measureDrawableCornerRatio(src);
+                if (ratio > 0f) {
+                    return Math.min(minSide * ratio, maxR);
+                }
+            }
+            return fallbackCornerPx > 0f ? Math.min(fallbackCornerPx, maxR) : Math.min(22f * density, maxR);
         }
 
         @Override
@@ -1633,34 +1782,79 @@ final class ThemeBackgrounds {
             if (!isVisible() || alpha <= 0) {
                 return;
             }
+            if (hideWhenBackgroundNull) {
+                View host = hostRef.get();
+                if (host == null || host.getBackground() == null) {
+                    return;
+                }
+            }
             Rect bounds = getBounds();
             int w = bounds.width();
             int h = bounds.height();
             if (w <= 0 || h <= 0) {
                 return;
             }
-            float maxR = Math.min(w, h) * 0.5f;
-            float r = cornerRadiusPx > 0f ? Math.min(cornerRadiusPx, maxR) : Math.min(22f * density, maxR);
-            area.set(bounds);
-            clipPath.rewind();
-            clipPath.addRoundRect(area, r, r, Path.Direction.CW);
-            int[] colors = night ? NIGHT_COLORS : DAY_COLORS;
-            int save = canvas.save();
-            try {
-                canvas.clipPath(clipPath);
-                MaterialParams mp = MaterialParams.current();
-                for (int i = 0; i < WIDTHS_DP.length; i++) {
-                    int color = colors[i];
-                    int a = mp.scaleGradientGlowAlpha((Color.alpha(color) * alpha + 127) / 255);
-                    if (a <= 0) {
-                        continue;
+            float minSide = Math.min(w, h);
+            float r = resolveCornerRadiusPx(minSide);
+            MaterialParams mp = MaterialParams.current();
+            float glowScale = mp.scaleGradientGlowAlpha(255) / 255f;
+            if (glowScale <= 0.001f) {
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 33 && canvas.isHardwareAccelerated() && !shaderUnavailable) {
+                try {
+                    if (glowShader == null) {
+                        glowShader = new RuntimeShader(TILE_GLOW_SHADER);
                     }
-                    paint.setStrokeWidth(WIDTHS_DP[i] * density);
-                    paint.setColor((color & 0x00ffffff) | (a << 24));
-                    canvas.drawRoundRect(area, r, r, paint);
+                    float normAlpha = alpha / 255f;
+                    if (w != lastW || h != lastH || r != lastR || night != lastNight
+                            || glowScale != lastGlowScale || normAlpha != lastAlpha
+                            || wideBoost != lastWideBoost) {
+                        glowShader.setFloatUniform("size", w, h);
+                        glowShader.setFloatUniform("cornerRadius", r);
+                        glowShader.setFloatUniform("density", density);
+                        glowShader.setFloatUniform("night", night ? 1f : 0f);
+                        glowShader.setFloatUniform("glowScale", glowScale);
+                        glowShader.setFloatUniform("alpha", normAlpha);
+                        glowShader.setFloatUniform("wideBoost", wideBoost);
+                        lastW = w;
+                        lastH = h;
+                        lastR = r;
+                        lastNight = night;
+                        lastGlowScale = glowScale;
+                        lastAlpha = normAlpha;
+                        lastWideBoost = wideBoost;
+                    }
+                    shaderPaint.setShader(glowShader);
+                    int save = canvas.save();
+                    try {
+                        canvas.translate(bounds.left, bounds.top);
+                        canvas.drawRect(0, 0, w, h, shaderPaint);
+                    } finally {
+                        shaderPaint.setShader(null);
+                        canvas.restoreToCount(save);
+                    }
+                    return;
+                } catch (IllegalArgumentException | IllegalStateException | LinkageError error) {
+                    shaderUnavailable = true;
                 }
-            } finally {
-                canvas.restoreToCount(save);
+            }
+            area.set(bounds);
+            int[] colors = night ? NIGHT_COLORS : DAY_COLORS;
+            for (int i = 0; i < FALLBACK_WIDTHS_DP.length; i++) {
+                int color = colors[i];
+                int a = mp.scaleGradientGlowAlpha((Color.alpha(color) * alpha + 127) / 255);
+                if (a <= 0) {
+                    continue;
+                }
+                float strokePx = FALLBACK_WIDTHS_DP[i] * density;
+                float halfStroke = strokePx * 0.5f;
+                insetArea.set(area);
+                insetArea.inset(halfStroke, halfStroke);
+                float sr = Math.max(0f, r - halfStroke);
+                paint.setStrokeWidth(strokePx);
+                paint.setColor((color & 0x00ffffff) | (a << 24));
+                canvas.drawRoundRect(insetArea, sr, sr, paint);
             }
         }
 
@@ -1673,6 +1867,7 @@ final class ThemeBackgrounds {
         @Override
         public void setColorFilter(ColorFilter colorFilter) {
             paint.setColorFilter(colorFilter);
+            shaderPaint.setColorFilter(colorFilter);
             invalidateSelf();
         }
 
@@ -1684,14 +1879,20 @@ final class ThemeBackgrounds {
 
     private static final class TileLiquidGlassDrawable extends DrawableWrapper {
         private final View host;
+        private final Paint tintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path clipPath = new Path();
         private final Rect glassBounds = new Rect();
         private final RectF area = new RectF();
         private final float[] corners = new float[4];
         private float cornerRadiusPx;
+        private float fallbackCornerPx;
+        private boolean autoMeasure;
+        private boolean hideWhenBackgroundNull;
+        private Supplier<Drawable> cornerSource;
         private float insetRatio;
         private boolean night;
         private LockWallpaper follow;
+        private boolean suppressSpecular;
         private int alpha = 255;
 
         TileLiquidGlassDrawable(View host, Drawable original) {
@@ -1700,20 +1901,29 @@ final class ThemeBackgrounds {
             this.alpha = original != null ? original.getAlpha() : 255;
         }
 
-        void configure(float cornerRadiusPx, boolean night, LockWallpaper follow, float insetRatio) {
+        void configure(float cornerRadiusPx, float fallbackCornerPx, boolean autoMeasure,
+                boolean night, LockWallpaper follow, float insetRatio,
+                Supplier<Drawable> cornerSource, boolean suppressSpecular) {
             this.cornerRadiusPx = cornerRadiusPx;
+            this.fallbackCornerPx = fallbackCornerPx;
+            this.autoMeasure = autoMeasure;
             this.night = night;
             this.follow = follow;
             this.insetRatio = insetRatio;
+            this.cornerSource = cornerSource;
+            this.suppressSpecular = suppressSpecular;
             invalidateSelf();
         }
 
         @Override
         public void draw(Canvas canvas) {
+            if (alpha <= 0) {
+                return;
+            }
             Rect bounds = getBounds();
             int w = bounds.width();
             int h = bounds.height();
-            if (w <= 0 || h <= 0 || alpha <= 0 || !host.isAttachedToWindow()) {
+            if (w <= 0 || h <= 0 || !host.isAttachedToWindow()) {
                 super.draw(canvas);
                 return;
             }
@@ -1721,7 +1931,7 @@ final class ThemeBackgrounds {
             boolean isDeviceCard = host.getClass().getName().startsWith("com.oplus.deviceplugin.sdk.");
             boolean isSquare = Math.abs(w - h) <= Math.max(w, h) * 0.15f;
             float effectiveInset = insetRatio;
-            if (effectiveInset <= 0f && isSquare && cornerRadiusPx <= 0f && inner != null
+            if (effectiveInset <= 0f && isSquare && cornerRadiusPx <= 0f && !autoMeasure && inner != null
                     && !isDeviceCard) {
                 // Defensive fallback for 1x1 circular QS tiles whose transparent PNG padding is ~5% per side.
                 effectiveInset = 0.048f;
@@ -1738,9 +1948,19 @@ final class ThemeBackgrounds {
             float r;
             if (cornerRadiusPx > 0f) {
                 r = Math.min(cornerRadiusPx, maxR);
-            } else if (isDeviceCard) {
-                float ratio = measureDrawableCornerRatio(inner);
-                r = ratio > 0f ? Math.min(maxR, minSide * ratio) : minSide * (16f / 62f);
+            } else if (autoMeasure || isDeviceCard) {
+                Drawable src = cornerSource != null ? cornerSource.get() : null;
+                if (src == null) {
+                    src = inner;
+                }
+                float ratio = measureDrawableCornerRatio(src);
+                if (ratio > 0f) {
+                    r = Math.min(maxR, minSide * ratio);
+                } else if (fallbackCornerPx > 0f) {
+                    r = Math.min(fallbackCornerPx, maxR);
+                } else {
+                    r = isDeviceCard ? minSide * (16f / 62f) : maxR;
+                }
             } else {
                 r = maxR;
             }
@@ -1764,17 +1984,25 @@ final class ThemeBackgrounds {
             int tileTintAlpha = ((tileTint >>> 24) & 0xff) * alpha / 255;
             if (inner != null) {
                 if (tileTintAlpha > 0) {
-                    int tintSave = canvas.save();
-                    try {
-                        canvas.clipPath(clipPath);
-                        Paint tintPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                        tintPaint.setColor((tileTintAlpha << 24) | (tileTint & 0x00ffffff));
-                        canvas.drawRect(glassBounds, tintPaint);
-                    } finally {
-                        canvas.restoreToCount(tintSave);
-                    }
+                    tintPaint.setColor((tileTintAlpha << 24) | (tileTint & 0x00ffffff));
+                    canvas.drawRoundRect(area, r, r, tintPaint);
                 }
-                super.draw(canvas);
+                if (alpha < 255 && inner instanceof LayerDrawable) {
+                    int layer = canvas.saveLayerAlpha(bounds.left, bounds.top, bounds.right, bounds.bottom, alpha);
+                    try {
+                        super.draw(canvas);
+                    } finally {
+                        canvas.restoreToCount(layer);
+                    }
+                } else {
+                    super.draw(canvas);
+                }
+                LiquidGlass.drawGlassGrain(canvas, glassBounds, clipPath, alpha);
+            } else if (suppressSpecular) {
+                if (tileTintAlpha > 0) {
+                    tintPaint.setColor((tileTintAlpha << 24) | (tileTint & 0x00ffffff));
+                    canvas.drawRoundRect(area, r, r, tintPaint);
+                }
                 LiquidGlass.drawGlassGrain(canvas, glassBounds, clipPath, alpha);
             } else {
                 int specularAlpha = Math.round(alpha * 0.28f);
@@ -1791,8 +2019,17 @@ final class ThemeBackgrounds {
 
         @Override
         public void setAlpha(int alpha) {
-            this.alpha = alpha;
-            super.setAlpha(alpha);
+            this.alpha = Math.max(0, Math.min(255, alpha));
+            if (!(getDrawable() instanceof LayerDrawable)) {
+                super.setAlpha(this.alpha);
+            } else {
+                invalidateSelf();
+            }
+        }
+
+        @Override
+        public int getAlpha() {
+            return alpha;
         }
 
         @Override
@@ -1820,7 +2057,7 @@ final class ThemeBackgrounds {
     }
 
     private static Bitmap unwrapBitmap(Drawable drawable, int depth) {
-        if (drawable == null || depth > 4) {
+        if (drawable == null || depth > 6) {
             return null;
         }
         if (drawable instanceof BitmapDrawable bd) {
@@ -1830,6 +2067,24 @@ final class ThemeBackgrounds {
             Bitmap found = unwrapBitmap(wrapper.getDrawable(), depth + 1);
             if (found != null) {
                 return found;
+            }
+        }
+        if (drawable instanceof LayerDrawable layers) {
+            int count = layers.getNumberOfLayers();
+            for (int i = count - 1; i >= 0; i--) {
+                Drawable layer = layers.getDrawable(i);
+                if (layer != null && layer.getAlpha() > 0) {
+                    Bitmap found = unwrapBitmap(layer, depth + 1);
+                    if (found != null) {
+                        return found;
+                    }
+                }
+            }
+            for (int i = count - 1; i >= 0; i--) {
+                Bitmap found = unwrapBitmap(layers.getDrawable(i), depth + 1);
+                if (found != null) {
+                    return found;
+                }
             }
         }
         Drawable current = drawable.getCurrent();

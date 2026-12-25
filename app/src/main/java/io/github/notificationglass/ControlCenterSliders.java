@@ -154,7 +154,7 @@ final class ControlCenterSliders {
                             && usesTheme.test(slider.getResources())
                             && slider.getWidth() > 0 && slider.getHeight() > 0
                             && param.args[0] instanceof Canvas canvas) {
-                        int layer = canvas.saveLayerAlpha(0, 0, slider.getWidth(), slider.getHeight(), 162);
+                        int layer = canvas.saveLayerAlpha(0, 0, slider.getWidth(), slider.getHeight(), 196);
                         param.setObjectExtra("ng_slider_glass_layer", layer);
                     }
                     if (liquidHooks != null) liquidHooks.begin(param, slider);
@@ -813,9 +813,9 @@ final class ControlCenterSliders {
                     : 22f * target.getResources().getDisplayMetrics().density;
         }
         boolean show = artEnabled.getAsBoolean() && usesTheme.test(target.getResources());
-        backgrounds.syncTileGlow(target, show, cornerPx);
+        backgrounds.syncTileGlow(target, show, cornerPx, backgrounds.tileLiquidGlass() ? 0.90f : 0.60f);
         LockWallpaper follow = wallpaperSupplier != null ? wallpaperSupplier.get() : null;
-        backgrounds.syncTileLiquidGlass(target, show, cornerPx, follow, false);
+        backgrounds.syncTileLiquidGlass(target, show, cornerPx, follow, false, true);
     }
 
     void refresh() throws ReflectiveOperationException {

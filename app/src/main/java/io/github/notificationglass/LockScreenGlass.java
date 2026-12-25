@@ -407,8 +407,15 @@ final class LockScreenGlass {
             this.radius = radius;
         }
 
+        int styleMode() {
+            return styleMode;
+        }
+
         void setStyleMode(int styleMode) {
-            this.styleMode = styleMode;
+            if (this.styleMode != styleMode) {
+                this.styleMode = styleMode;
+                invalidateSelf();
+            }
         }
 
         @Override
@@ -449,20 +456,30 @@ final class LockScreenGlass {
             View view = host.get();
             if (view != null && !continuous) {
                 boolean night = ThemeBackgrounds.systemNight(view.getResources());
+                float[] uniformCorners = null;
+                if (mask == clip) {
+                    LiquidGlass.setUniformRadius(glassCorners, rounded);
+                    uniformCorners = glassCorners;
+                }
                 if (styleMode == ThemePreferences.FLUID_CLOUD_STYLE_SYSTEM) {
                     int save = canvas.save();
                     try {
                         canvas.clipRect(area.left, area.top + trimTop, area.right, area.bottom - trimBottom);
-                        canvas.clipPath(mask);
                         if (backdrop != null) {
-                            backdrop.drawFrosted(canvas, view);
+                            int bgSave = canvas.save();
+                            try {
+                                canvas.clipPath(mask);
+                                backdrop.drawFrosted(canvas, view);
+                            } finally {
+                                canvas.restoreToCount(bgSave);
+                            }
                         }
                         paint.setStyle(Paint.Style.FILL);
                         paint.setShader(null);
                         int frost = night ? 0x3414181F : 0x2A14181F;
                         paint.setColor(frost);
                         paint.setAlpha(((frost >>> 24) & 0xff) * alpha / 255);
-                        canvas.drawRect(area, paint);
+                        canvas.drawPath(mask, paint);
                     } finally {
                         canvas.restoreToCount(save);
                     }
@@ -474,7 +491,7 @@ final class LockScreenGlass {
                         canvas.clipRect(area.left, area.top + trimTop, area.right, area.bottom - trimBottom);
                         boolean drawn = false;
                         if (backdrop != null) {
-                            drawn = LiquidGlass.drawFlatGlassBackdrop(canvas, view, area, mask, alpha,
+                            drawn = LiquidGlass.drawFlatGlassBackdrop(canvas, view, area, uniformCorners, mask, alpha,
                                     (recording, padded) -> backdrop.draw(recording, view));
                             if (!drawn) {
                                 int fallbackSave = canvas.save();
@@ -486,19 +503,13 @@ final class LockScreenGlass {
                                 }
                             }
                         }
-                        int contrastSave = canvas.save();
-                        try {
-                            canvas.clipPath(mask);
-                            paint.setStyle(Paint.Style.FILL);
-                            paint.setShader(null);
-                            int backing = night ? 0x20101826 : 0x28141E2E;
-                            paint.setColor(backing);
-                            paint.setAlpha(((backing >>> 24) & 0xff) * alpha / 255);
-                            canvas.drawRect(area, paint);
-                        } finally {
-                            canvas.restoreToCount(contrastSave);
-                        }
-                        LiquidGlass.drawFlatGlassOverlay(canvas, view, area, mask, alpha, false);
+                        paint.setStyle(Paint.Style.FILL);
+                        paint.setShader(null);
+                        int backing = night ? 0x20101826 : 0x28141E2E;
+                        paint.setColor(backing);
+                        paint.setAlpha(((backing >>> 24) & 0xff) * alpha / 255);
+                        canvas.drawPath(mask, paint);
+                        LiquidGlass.drawFlatGlassOverlay(canvas, view, area, uniformCorners, mask, alpha, false);
                     } finally {
                         canvas.restoreToCount(save);
                     }

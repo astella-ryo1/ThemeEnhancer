@@ -319,14 +319,16 @@ final class VolumeAppearance {
         float limit = Math.min(track.width(), track.height()) * .5f;
         float corner = !Float.isFinite(radius) || radius <= 0 ? limit : Math.min(radius, limit);
         shapeGlassTrack(track, corner);
+        LiquidGlass.setUniformRadius(glassCorners, corner);
+        roundedBounds.set(track);
         boolean expandedGlass = false;
         boolean refracted = false;
         boolean active = view.getProgress() > view.getMin();
         boolean dimMuted = !active && backgrounds.muteVolumeDim();
-        int save = canvas.save();
-        try {
-            canvas.clipPath(trackPath);
-            if (mode == VOLUME_STYLE_GRADIENT) {
+        if (mode == VOLUME_STYLE_GRADIENT) {
+            int save = canvas.save();
+            try {
+                canvas.clipPath(trackPath);
                 Bitmap sliderTile = dimMuted
                         ? backgrounds.dimmedSliderBitmap(night)
                         : backgrounds.tileBitmap(ThemeBackgrounds.SLIDER, night);
@@ -346,109 +348,122 @@ final class VolumeAppearance {
                     }
                     if (dimMuted) {
                         paint.setColor(0x58000000);
-                        canvas.drawRect(track, paint);
+                        canvas.drawRoundRect(roundedBounds, corner, corner, paint);
                     }
                 }
-            } else if (flatGlass) {
-                View panel = findPanel(view);
-                expandedGlass = expanded || isPanelExpanded(panel);
-                drawFlatGlassBackdrop(view, canvas, track, corner, panel, expandedGlass, false, night, follow);
-                if (dimMuted) {
-                    paint.setColor(0x36101826);
-                    canvas.drawRect(track, paint);
-                }
-            } else if (glass) {
-                View panel = findPanel(view);
-                expandedGlass = expanded || isPanelExpanded(panel);
-                refracted = drawGlassBackdrop(view, canvas, track, corner, panel, expandedGlass, false, night, follow);
-                if (!refracted) {
-                    paint.setColor(night ? 0x16101826 : 0x18eef4fc);
-                    canvas.drawRect(track, paint);
-                } else if (expandedGlass) {
-                    paint.setColor(night ? 0x14101826 : 0x12e8f0fc);
-                    canvas.drawRect(track, paint);
-                }
-                if (dimMuted) {
-                    paint.setColor(refracted ? 0x2ee8eef8 : 0x36101826);
-                    canvas.drawRect(track, paint);
-                }
-            } else {
-                MaterialParams mp = MaterialParams.current();
-                paint.setColor(mp.applySolidArgb(
-                        darken(surfaceColor, dimMuted ? (night ? .24f : .34f) : (night ? .42f : .55f)),
-                        255));
-                canvas.drawRect(track, paint);
+            } finally {
+                canvas.restoreToCount(save);
             }
-            int fillTop = Math.max(track.top, Math.min(track.bottom, progress.top));
-            if (liquid) {
-                float fraction = active && !progress.isEmpty() && fillTop < track.bottom && track.height() > 0
-                        ? Math.max(0f, Math.min(1f, (track.bottom - fillTop) / (float) track.height()))
-                        : 0f;
+        } else if (flatGlass) {
+            View panel = findPanel(view);
+            expandedGlass = expanded || isPanelExpanded(panel);
+            drawFlatGlassBackdrop(view, canvas, track, corner, panel, expandedGlass, false, night, follow);
+            if (dimMuted) {
+                paint.setColor(0x36101826);
+                canvas.drawRoundRect(roundedBounds, corner, corner, paint);
+            }
+        } else if (glass) {
+            View panel = findPanel(view);
+            expandedGlass = expanded || isPanelExpanded(panel);
+            refracted = drawGlassBackdrop(view, canvas, track, corner, panel, expandedGlass, false, night, follow);
+            if (!refracted) {
+                paint.setColor(night ? 0x16101826 : 0x18eef4fc);
+                canvas.drawRoundRect(roundedBounds, corner, corner, paint);
+            } else if (expandedGlass) {
+                paint.setColor(night ? 0x14101826 : 0x12e8f0fc);
+                canvas.drawRoundRect(roundedBounds, corner, corner, paint);
+            }
+            if (dimMuted) {
+                paint.setColor(refracted ? 0x2ee8eef8 : 0x36101826);
+                canvas.drawRoundRect(roundedBounds, corner, corner, paint);
+            }
+        } else {
+            MaterialParams mp = MaterialParams.current();
+            paint.setColor(mp.applySolidArgb(
+                    darken(surfaceColor, dimMuted ? (night ? .24f : .34f) : (night ? .42f : .55f)),
+                    255));
+            canvas.drawRoundRect(roundedBounds, corner, corner, paint);
+        }
+        int fillTop = Math.max(track.top, Math.min(track.bottom, progress.top));
+        if (liquid) {
+            float fraction = active && !progress.isEmpty() && fillTop < track.bottom && track.height() > 0
+                    ? Math.max(0f, Math.min(1f, (track.bottom - fillTop) / (float) track.height()))
+                    : 0f;
+            int fillBase = boostGlassProgressColor(surfaceColor, night);
+            int liquidTop = (lift(fillBase, night ? .26f : .14f) & 0x00ffffff)
+                    | (night ? 0xf2000000 : 0xec000000);
+            int liquidBottom = (darken(fillBase, night ? .82f : .72f) & 0x00ffffff)
+                    | (night ? 0xdc000000 : 0xd4000000);
+            liquidEngine.draw(view, canvas, track, corner, fraction, liquidTop, liquidBottom);
+        } else if (active && !progress.isEmpty() && fillTop < track.bottom) {
+            paint.setColor(switch (mode) {
+                case VOLUME_STYLE_COLOR -> lift(MaterialParams.current().adjustSolidRgb(surfaceColor), .18f);
+                case VOLUME_STYLE_GLASS, VOLUME_STYLE_FLAT_GLASS -> Color.WHITE;
+                default -> ThemeColors.apply(night ? 0xff7c9be0 : 0xffc4d8ff, accent);
+            });
+            if (glass) {
+                // Boost contrast & opacity under liquid glass so progress stays unmistakable
+                // over both bright/dark wallpapers and live screen refraction.
                 int fillBase = boostGlassProgressColor(surfaceColor, night);
                 int liquidTop = (lift(fillBase, night ? .26f : .14f) & 0x00ffffff)
                         | (night ? 0xf2000000 : 0xec000000);
                 int liquidBottom = (darken(fillBase, night ? .82f : .72f) & 0x00ffffff)
                         | (night ? 0xdc000000 : 0xd4000000);
-                liquidEngine.draw(view, canvas, track, corner, fraction, liquidTop, liquidBottom);
-            } else if (active && !progress.isEmpty() && fillTop < track.bottom) {
-                paint.setColor(switch (mode) {
-                    case VOLUME_STYLE_COLOR -> lift(MaterialParams.current().adjustSolidRgb(surfaceColor), .18f);
-                    case VOLUME_STYLE_GLASS, VOLUME_STYLE_FLAT_GLASS -> Color.WHITE;
-                    default -> ThemeColors.apply(night ? 0xff7c9be0 : 0xffc4d8ff, accent);
-                });
-                if (glass) {
-                    // Boost contrast & opacity under liquid glass so progress stays unmistakable
-                    // over both bright/dark wallpapers and live screen refraction.
-                    int fillBase = boostGlassProgressColor(surfaceColor, night);
-                    int liquidTop = (lift(fillBase, night ? .26f : .14f) & 0x00ffffff)
-                            | (night ? 0xf2000000 : 0xec000000);
-                    int liquidBottom = (darken(fillBase, night ? .82f : .72f) & 0x00ffffff)
-                            | (night ? 0xdc000000 : 0xd4000000);
-                    paint.setShader(new LinearGradient(0, fillTop, 0, track.bottom,
-                            liquidTop, liquidBottom, Shader.TileMode.CLAMP));
-                }
-                try {
-                    canvas.drawRect(track.left, fillTop, track.right, track.bottom, paint);
-                } finally {
-                    if (glass) {
-                        paint.setShader(null);
-                    }
-                }
+                paint.setShader(new LinearGradient(0, fillTop, 0, track.bottom,
+                        liquidTop, liquidBottom, Shader.TileMode.CLAMP));
+            }
+            int fillSave = canvas.save();
+            try {
+                canvas.clipRect(track.left, fillTop, track.right, track.bottom);
+                canvas.drawRoundRect(roundedBounds, corner, corner, paint);
+                paint.setShader(null);
                 if (glass) {
                     // Crisp top meniscus highlight separating the active level from the glass track.
                     float edgeH = Math.max(1.5f * density, 2f);
                     paint.setColor(night ? 0x90ffffff : 0xb0ffffff);
-                    canvas.drawRect(track.left, fillTop, track.right,
-                            Math.min(track.bottom, fillTop + edgeH), paint);
+                    canvas.clipRect(track.left, fillTop, track.right,
+                            Math.min(track.bottom, fillTop + edgeH));
+                    canvas.drawRoundRect(roundedBounds, corner, corner, paint);
                 }
+            } finally {
+                paint.setShader(null);
+                canvas.restoreToCount(fillSave);
             }
-            if (!thin && art.enabled()) {
+        }
+        if (!thin && art.enabled()) {
+            int artSave = canvas.save();
+            try {
+                canvas.clipPath(trackPath);
                 sliderArt.setBounds(track);
                 sliderArt.setAlpha(166);
                 sliderArt.configurePanel(art.slider(false, active), .70f, .90f, 0, true);
                 sliderArt.draw(canvas);
+            } finally {
+                canvas.restoreToCount(artSave);
             }
-            if (!glass && !flatGlass && !thin) {
-                MaterialParams mp = MaterialParams.current();
-                int strokeAlpha = mode == VOLUME_STYLE_COLOR
-                        ? mp.scaleBorderAlpha(0x40)
-                        : mp.scaleGradientGlowAlpha(0x55);
-                if (strokeAlpha > 0) {
-                    paint.setStyle(Paint.Style.STROKE);
-                    paint.setStrokeWidth(2f * density);
-                    paint.setColor((strokeAlpha << 24) | 0x00ffffff);
-                    try {
-                        canvas.drawRoundRect(track.left, track.top, track.right, track.bottom, corner, corner, paint);
-                    } finally {
-                        paint.setStyle(Paint.Style.FILL);
-                    }
+        }
+        if (!glass && !flatGlass && !thin) {
+            MaterialParams mp = MaterialParams.current();
+            int strokeAlpha = mode == VOLUME_STYLE_COLOR
+                    ? mp.scaleBorderAlpha(0x40)
+                    : mp.scaleGradientGlowAlpha(0x55);
+            if (strokeAlpha > 0) {
+                float stroke = Math.max(1f, density);
+                float half = stroke * 0.5f;
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth(stroke);
+                paint.setColor((strokeAlpha << 24) | 0x00ffffff);
+                roundedBounds.inset(half, half);
+                float sr = Math.max(0f, corner - half);
+                try {
+                    canvas.drawRoundRect(roundedBounds, sr, sr, paint);
+                } finally {
+                    paint.setStyle(Paint.Style.FILL);
                 }
             }
-        } finally {
-            canvas.restoreToCount(save);
         }
         if (flatGlass) {
-            LiquidGlass.drawFlatGlassOverlay(canvas, view, track, trackPath, 255, false);
+            LiquidGlass.drawFlatGlassOverlay(canvas, view, track, glassCorners, trackPath, 255, false);
         } else if (glass) {
             int specularAlpha = refracted ? 84 : 110;
             LiquidGlass.drawSpecularOverlay(canvas, view, track, glassCorners, trackPath,
@@ -540,10 +555,11 @@ final class VolumeAppearance {
         boolean night = backgrounds.currentNight(view.getResources());
         if (isFlatGlass(mode)) {
             shapeGlassTrack(buttonBounds, radius);
+            LiquidGlass.setUniformRadius(glassCorners, radius);
             View panel = findPanel(view);
             boolean expanded = settings || isPanelExpanded(panel);
             drawFlatGlassBackdrop(view, canvas, buttonBounds, radius, panel, expanded, settings, night, follow);
-            LiquidGlass.drawFlatGlassOverlay(canvas, view, buttonBounds, trackPath, 255, view.isPressed());
+            LiquidGlass.drawFlatGlassOverlay(canvas, view, buttonBounds, glassCorners, trackPath, 255, view.isPressed());
             return;
         }
         if (isGlassMode(mode)) {
@@ -553,14 +569,9 @@ final class VolumeAppearance {
             boolean refracted = drawGlassBackdrop(view, canvas, buttonBounds, radius, panel, expanded, settings, night,
                     follow);
             if (!refracted || settings) {
-                int saveBtn = canvas.save();
-                try {
-                    canvas.clipPath(trackPath);
-                    paint.setColor(settings ? 0x22101826 : (night ? 0x16101826 : 0x18eef4fc));
-                    canvas.drawRect(buttonBounds, paint);
-                } finally {
-                    canvas.restoreToCount(saveBtn);
-                }
+                roundedBounds.set(buttonBounds);
+                paint.setColor(settings ? 0x22101826 : (night ? 0x16101826 : 0x18eef4fc));
+                canvas.drawRoundRect(roundedBounds, radius, radius, paint);
             }
             int specularAlpha = settings ? 84 : (refracted ? 84 : 110);
             LiquidGlass.drawSpecularOverlay(canvas, view, buttonBounds, glassCorners, trackPath,
@@ -624,12 +635,13 @@ final class VolumeAppearance {
 
     private void drawFlatGlassBackdrop(View view, Canvas canvas, Rect bounds, float corner, View panel,
             boolean expanded, boolean settings, boolean night, LockWallpaper follow) {
+        LiquidGlass.setUniformRadius(glassCorners, corner);
         int offsetX = !settings && bounds.left == 0 ? view.getPaddingLeft() : 0;
         int offsetY = !settings && bounds.top == 0 ? view.getPaddingTop() : 0;
         if (!expanded && !settings) {
             liveBlur.removeBlur(view);
             LiquidGlass.trackPosition(view);
-            if (LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, 255,
+            if (LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, glassCorners, trackPath, 255,
                     (recording, padded) -> liveScreen.drawLensBackdrop(recording, padded, view, offsetX, offsetY))) {
                 return;
             }
@@ -644,7 +656,7 @@ final class VolumeAppearance {
                     ? (state == null || !Float.isFinite(state.amount)
                             ? 255 : Math.max(0, Math.min(255, Math.round(255 * state.amount))))
                     : 255;
-            LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, follow.shadeGlassOpacity(alpha),
+            LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, glassCorners, trackPath, follow.shadeGlassOpacity(alpha),
                     (recording, padded) -> {
                         if (offsetX != 0 || offsetY != 0) {
                             int s = recording.save();
@@ -661,7 +673,7 @@ final class VolumeAppearance {
                     });
             return;
         }
-        if ((expanded || settings) && LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, trackPath, 255,
+        if ((expanded || settings) && LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, glassCorners, trackPath, 255,
                 (recording, padded) -> liveScreen.drawLensBackdrop(recording, padded, view, offsetX, offsetY))) {
             liveBlur.removeBlur(view);
             return;

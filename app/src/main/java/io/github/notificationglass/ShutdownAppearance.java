@@ -201,62 +201,65 @@ final class ShutdownAppearance {
             int style) {
         int color = follow == null ? RenderOptions.DEFAULT_COLOR : follow.surfaceColor();
         float corner = shapeBar(rect, radius);
-        int save = canvas.save();
-        try {
-            canvas.clipPath(barPath);
-            if (style == ThemePreferences.POWER_SLIDER_COLOR) {
-                MaterialParams mp = MaterialParams.current();
-                barPaint.setStyle(Paint.Style.FILL);
-                int solid = darken(color, .72f);
-                int baseSolid = Color.luminance(solid) > .18f ? darken(solid, .65f) : solid;
-                int adjustedSolid = mp.applySolidArgb(baseSolid, 0xf2);
-                barPaint.setColor(adjustedSolid);
-                barPaint.setAlpha(((adjustedSolid >>> 24) & 0xff) * alpha / 255);
-                canvas.drawPath(barPath, barPaint);
-                int borderAlpha = mp.scaleBorderAlpha(0x55);
-                if (borderAlpha > 0) {
-                    barPaint.setStyle(Paint.Style.STROKE);
-                    float stroke = 1.5f * view.getResources().getDisplayMetrics().density;
-                    barPaint.setStrokeWidth(stroke);
-                    barPaint.setColor(0x00ffffff | (borderAlpha << 24));
-                    barPaint.setAlpha(borderAlpha * alpha / 255);
-                    barBorder.set(rect);
-                    barBorder.inset(stroke / 2f, stroke / 2f);
-                    float innerCorner = Math.max(0f, corner - stroke / 2f);
-                    canvas.drawRoundRect(barBorder, innerCorner, innerCorner, barPaint);
-                }
-            } else if (style == ThemePreferences.POWER_SLIDER_FLAT_GLASS) {
-                rect.roundOut(barBounds);
-                if (MaterialParams.current().glassBlur() > 0) {
-                    boolean night = ThemeBackgrounds.systemNight(view.getResources());
-                    liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
-                } else {
-                    liveBlur.removeBlur(view);
-                }
-                LiquidGlass.drawFlatGlassOverlay(canvas, view, barBounds, barPath, alpha, false);
-            } else {
-                rect.roundOut(barBounds);
-                LiquidGlass.setUniformRadius(glassCorners, corner);
-                boolean night = ThemeBackgrounds.systemNight(view.getResources());
-                boolean hasBackdrop = follow != null && follow.enabled()
-                        && follow.params().transparency() < 100;
-                boolean hardware = false;
-                boolean refracted = false;
-                if (!hasBackdrop) {
-                    hardware = liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
-                } else {
-                    liveBlur.removeBlur(view);
-                }
-                if (!hardware && follow != null && follow.enabled()) {
-                    refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, barBounds, glassCorners,
-                            barPath, 3.5f, 24f, 26f, .42f, follow.shadeGlassOpacity(alpha),
-                            (recording, padded) -> follow.drawPageLensBackdrop(recording, padded, view, night, 255, true));
-                }
-                LiquidGlass.drawSpecularOverlay(canvas, view, barBounds, glassCorners, barPath,
-                        true, !(hardware || refracted), alpha, 0x3c0e1626);
+        if (style == ThemePreferences.POWER_SLIDER_COLOR) {
+            MaterialParams mp = MaterialParams.current();
+            barPaint.setStyle(Paint.Style.FILL);
+            int solid = darken(color, .72f);
+            int baseSolid = Color.luminance(solid) > .18f ? darken(solid, .65f) : solid;
+            int adjustedSolid = mp.applySolidArgb(baseSolid, 0xf2);
+            barPaint.setColor(adjustedSolid);
+            barPaint.setAlpha(((adjustedSolid >>> 24) & 0xff) * alpha / 255);
+            canvas.drawPath(barPath, barPaint);
+            int borderAlpha = mp.scaleBorderAlpha(0x55);
+            if (borderAlpha > 0) {
+                barPaint.setStyle(Paint.Style.STROKE);
+                float stroke = 1.5f * view.getResources().getDisplayMetrics().density;
+                barPaint.setStrokeWidth(stroke);
+                barPaint.setColor(0x00ffffff | (borderAlpha << 24));
+                barPaint.setAlpha(borderAlpha * alpha / 255);
+                barBorder.set(rect);
+                barBorder.inset(stroke / 2f, stroke / 2f);
+                float innerCorner = Math.max(0f, corner - stroke / 2f);
+                canvas.drawRoundRect(barBorder, innerCorner, innerCorner, barPaint);
             }
-        } finally {
-            canvas.restoreToCount(save);
+        } else if (style == ThemePreferences.POWER_SLIDER_FLAT_GLASS) {
+            rect.roundOut(barBounds);
+            LiquidGlass.setUniformRadius(glassCorners, corner);
+            boolean night = ThemeBackgrounds.systemNight(view.getResources());
+            boolean hasBackdrop = follow != null && follow.enabled()
+                    && follow.params().transparency() < 100;
+            if (!hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
+            } else {
+                liveBlur.removeBlur(view);
+                if (hasBackdrop) {
+                    LiquidGlass.drawFlatGlassBackdrop(canvas, view, barBounds, glassCorners, barPath,
+                            follow.shadeGlassOpacity(alpha),
+                            (recording, padded) -> follow.drawPageLensBackdrop(recording, padded,
+                                    view, night, 255, true));
+                }
+            }
+            LiquidGlass.drawFlatGlassOverlay(canvas, view, barBounds, glassCorners, barPath, alpha, false);
+        } else {
+            rect.roundOut(barBounds);
+            LiquidGlass.setUniformRadius(glassCorners, corner);
+            boolean night = ThemeBackgrounds.systemNight(view.getResources());
+            boolean hasBackdrop = follow != null && follow.enabled()
+                    && follow.params().transparency() < 100;
+            boolean hardware = false;
+            boolean refracted = false;
+            if (!hasBackdrop) {
+                hardware = liveBlur.drawHardwareBlur(view, canvas, barBounds, corner, 14, night, alpha);
+            } else {
+                liveBlur.removeBlur(view);
+            }
+            if (!hardware && follow != null && follow.enabled()) {
+                refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, barBounds, glassCorners,
+                        barPath, 3.5f, 24f, 26f, .42f, follow.shadeGlassOpacity(alpha),
+                        (recording, padded) -> follow.drawPageLensBackdrop(recording, padded, view, night, 255, true));
+            }
+            LiquidGlass.drawSpecularOverlay(canvas, view, barBounds, glassCorners, barPath,
+                    true, !(hardware || refracted), alpha, 0x3c0e1626);
         }
     }
 
@@ -287,9 +290,7 @@ final class ShutdownAppearance {
             glow = Color.argb(0xaa, r, g, b);
         }
         shapeBar(rect, radius);
-        int save = canvas.save();
         try {
-            canvas.clipPath(barPath);
             barPaint.setStyle(Paint.Style.FILL);
             barPaint.setColor(Color.WHITE);
             barPaint.setAlpha(alpha);
@@ -299,7 +300,6 @@ final class ShutdownAppearance {
             canvas.drawPath(barPath, barPaint);
         } finally {
             barPaint.setShader(null);
-            canvas.restoreToCount(save);
         }
     }
 

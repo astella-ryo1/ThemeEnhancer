@@ -1,8 +1,11 @@
 package io.github.notificationglass;
 
 import android.content.res.Resources;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.DrawableWrapper;
 import android.media.session.MediaController;
 import android.media.session.PlaybackState;
 import android.view.View;
@@ -20,9 +23,10 @@ import de.robv.android.xposed.XC_MethodHook;
 final class ControlCenterMedia {
     private final Predicate<Resources> usesTheme;
     private final Predicate<Resources> managedTheme;
+    private final BooleanSupplier useStock;
     private final Method updateColor;
     private final Method bindMedia;
-    private final Method reset;
+    private final Method resetButtons;
     private final Method isPlaying;
     private final Method mediaController;
     private final Field titleColor;
@@ -34,21 +38,26 @@ final class ControlCenterMedia {
     private final Method isEditMode;
     private final Method isSeparate;
     private final Field themeDrawable;
+    private final Field panelTransitionDrawable;
     private final Method setDrawable;
+    private final Class<?> transitionDrawableClass;
+    private final Method setTransitionAlpha;
     private final ThemeBackgrounds backgrounds;
     private final DecorationArt art;
     private final BooleanSupplier artEnabled;
     private final Supplier<LockWallpaper> wallpaperSupplier;
     private final WeakHashMap<View, Boolean> playback = new WeakHashMap<>();
     private final WeakHashMap<View, DecorationArt.Stamp> stamps = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> replacedThemeDrawables = new WeakHashMap<>();
 
     ControlCenterMedia(ClassLoader loader, Predicate<Resources> usesTheme,
-            Predicate<Resources> managedTheme, BooleanSupplier artEnabled,
+            Predicate<Resources> managedTheme, BooleanSupplier useStock, BooleanSupplier artEnabled,
             ThemeBackgrounds backgrounds, DecorationArt art,
             Supplier<LockWallpaper> wallpaperSupplier)
             throws ReflectiveOperationException {
         this.usesTheme = usesTheme;
         this.managedTheme = managedTheme;
+        this.useStock = useStock;
         this.artEnabled = artEnabled;
         this.backgrounds = backgrounds;
         this.art = art;
@@ -57,7 +66,12 @@ final class ControlCenterMedia {
         Class<?> data = GlassModule.load(loader, "com.android.systemui.media.controls.shared.model.MediaData");
         updateColor = GlassModule.exact(panel, "updateColor");
         bindMedia = GlassModule.exact(panel, "bindMediaAction", data);
-        reset = GlassModule.exact(panel, "resetView");
+        Method resetBtnMethod = null;
+        try {
+            resetBtnMethod = GlassModule.exact(panel, "resetButtonEnableState", String.class);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+        resetButtons = resetBtnMethod;
         isPlaying = GlassModule.exact(data, "isPlaying");
         mediaController = GlassModule.exact(panel, "getMediaController");
         titleColor = GlassModule.field(panel, "titleColorProperty");
@@ -70,7 +84,23 @@ final class ControlCenterMedia {
         Class<?> tags = GlassModule.load(loader, "com.oplus.systemui.qs.base.res.util.ViewTagUtils");
         isSeparate = GlassModule.exact(tags, "getSepQSViewTag", View.class);
         themeDrawable = GlassModule.field(panel, "themeBgDrawable");
+        Field transField = null;
+        try {
+            transField = GlassModule.field(panel, "transitionDrawable");
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+        panelTransitionDrawable = transField;
         setDrawable = GlassModule.exact(themeDrawable.getType(), "setDrawable", Drawable.class);
+        Class<?> transitionCls = null;
+        Method setTransAlpha = null;
+        try {
+            transitionCls = GlassModule.load(loader,
+                    "com.oplus.systemui.qs.base.res.drawable.TileTransitionDrawable");
+            setTransAlpha = GlassModule.exact(transitionCls, "setTransitionAlpha", int.class);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
+        transitionDrawableClass = transitionCls;
+        setTransitionAlpha = setTransAlpha;
     }
 
     void install(List<XC_MethodHook.Unhook> hooks) {
@@ -104,17 +134,19 @@ final class ControlCenterMedia {
                 }
             }
         });
-        GlassModule.addHook(hooks, reset, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
-                if (!param.hasThrowable()) {
-                    View panel = (View) param.thisObject;
-                    if (!Boolean.FALSE.equals(playback.put(panel, false))) {
-                        refresh(panel);
+        if (resetButtons != null) {
+            GlassModule.addHook(hooks, resetButtons, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                    if (!param.hasThrowable()) {
+                        View panel = (View) param.thisObject;
+                        if (!Boolean.FALSE.equals(playback.put(panel, false))) {
+                            refresh(panel);
+                        }
                     }
                 }
-            }
-        });
+            });
+        }
         GlassModule.addHook(hooks, attach, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
@@ -143,23 +175,65 @@ final class ControlCenterMedia {
         }
         boolean separateNonEdit = Boolean.TRUE.equals(isSeparate.invoke(null, panel))
                 && Boolean.FALSE.equals(isEditMode.invoke(panel));
-        boolean themed = usesTheme.test(panel.getResources()) && separateNonEdit;
-        float density = panel.getResources().getDisplayMetrics().density;
-        int unifiedDp = backgrounds.cornerRadiusDp();
-        float glowCornerPx = (unifiedDp > 0 ? unifiedDp : 24f) * density;
-        View glassTarget = backdropView != null ? backdropView : panel;
-        backgrounds.syncTileGlow(glassTarget, artEnabled.getAsBoolean() && themed, glowCornerPx);
-        LockWallpaper follow = wallpaperSupplier != null ? wallpaperSupplier.get() : null;
-        backgrounds.syncTileLiquidGlass(glassTarget, artEnabled.getAsBoolean() && themed,
-                glowCornerPx, follow, false);
-        boolean active = Boolean.TRUE.equals(playback.get(panel));
         Resources resources = panel.getResources();
-        if (themed && managedTheme.test(resources)) {
+        boolean themed = usesTheme.test(resources) && separateNonEdit;
+        boolean active = Boolean.TRUE.equals(playback.get(panel));
+        View glassTarget = backdropView != null ? backdropView : panel;
+
+        Drawable transition = null;
+        if (panelTransitionDrawable != null && transitionDrawableClass != null) {
+            Object rawTransition = panelTransitionDrawable.get(panel);
+            if (transitionDrawableClass.isInstance(rawTransition)) {
+                transition = (Drawable) rawTransition;
+            }
+        }
+        if (transition == null) {
+            transition = findTransitionDrawable(glassTarget.getBackground(), 0);
+        }
+        if (transition == null && backdropView != null) {
+            transition = findTransitionDrawable(panel.getBackground(), 0);
+        }
+        if (transition != null && setTransitionAlpha != null && separateNonEdit) {
+            if (themed) {
+                setTransitionAlpha.invoke(transition, 0);
+            } else if (useStock.getAsBoolean()) {
+                setTransitionAlpha.invoke(transition, 255);
+            }
+        }
+
+        boolean managed = managedTheme.test(resources);
+        boolean cornerReshape = !managed && artEnabled.getAsBoolean()
+                && backgrounds.cornerRadiusDp() > 0 && backgrounds.isApplied()
+                && !ThemeBackgrounds.systemNight(resources);
+        if (themed && (managed || cornerReshape)) {
             String name = active ? ThemeBackgrounds.MEDIA_ACTIVE : ThemeBackgrounds.MEDIA_INACTIVE;
-            Drawable drawable = backgrounds.tileDrawable(resources, name, backgrounds.dark(resources));
+            Drawable drawable = managed
+                    ? backgrounds.tileDrawable(resources, name, backgrounds.dark(resources))
+                    : backgrounds.reshapedNativeDrawable(resources, name, false);
             if (drawable != null) {
                 setDrawable.invoke(themeDrawable.get(panel), drawable);
+                replacedThemeDrawables.put(panel, Boolean.TRUE);
             }
+        } else if (themed && Boolean.TRUE.equals(replacedThemeDrawables.remove(panel))) {
+            String name = active ? ThemeBackgrounds.MEDIA_ACTIVE : ThemeBackgrounds.MEDIA_INACTIVE;
+            Bitmap raw = backgrounds.image(name, false);
+            if (raw != null) {
+                setDrawable.invoke(themeDrawable.get(panel), new BitmapDrawable(resources, raw));
+            }
+        }
+
+        float density = resources.getDisplayMetrics().density;
+        int unifiedDp = backgrounds.cornerRadiusDp();
+        float explicitCornerPx = unifiedDp > 0 ? unifiedDp * density : 0f;
+        boolean autoMeasure = unifiedDp <= 0;
+        float fallbackCornerPx = 24f * density;
+        backgrounds.syncTileGlow(glassTarget, artEnabled.getAsBoolean() && themed,
+                explicitCornerPx, fallbackCornerPx, autoMeasure, null, backdropView != null);
+        boolean backdropClearedForTransition = backdropView != null && backdropView.getBackground() == null;
+        if (!backdropClearedForTransition) {
+            LockWallpaper follow = wallpaperSupplier != null ? wallpaperSupplier.get() : null;
+            backgrounds.syncTileLiquidGlass(glassTarget, artEnabled.getAsBoolean() && themed,
+                    explicitCornerPx, fallbackCornerPx, autoMeasure, follow, false, 0f, null);
         }
         DecorationArt.Stamp stamp = stamps.get(panel);
         boolean showArt = themed && artEnabled.getAsBoolean() && art.enabled() && panel.isAttachedToWindow();
@@ -173,6 +247,19 @@ final class ControlCenterMedia {
             }
             stamp.setVisible(showArt, false);
         }
+    }
+
+    private Drawable findTransitionDrawable(Drawable drawable, int depth) {
+        if (drawable == null || depth > 5 || transitionDrawableClass == null) {
+            return null;
+        }
+        if (transitionDrawableClass.isInstance(drawable)) {
+            return drawable;
+        }
+        if (drawable instanceof DrawableWrapper wrapper) {
+            return findTransitionDrawable(wrapper.getDrawable(), depth + 1);
+        }
+        return null;
     }
 
     void syncPanel(View panel) {

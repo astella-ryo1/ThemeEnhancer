@@ -31,16 +31,25 @@ record RenderOptions(boolean perScope, boolean colorEnabled, int colorMode, int 
         return Settings.Global.getUriFor(KEY);
     }
 
+    static RenderOptions applyBuildPolicy(RenderOptions options, boolean debugBuild) {
+        if (debugBuild || options == null || !options.perScope()) {
+            return options;
+        }
+        return new RenderOptions(false, options.colorEnabled(), options.colorMode(),
+                options.color(), options.immersive(), options.overrides());
+    }
+
     static RenderOptions read(Context context) {
         try {
             RenderOptions options = decode(Settings.Global.getString(context.getContentResolver(), KEY));
             if (options != null) {
-                return options;
+                return applyBuildPolicy(options, BuildConfig.DEBUG);
             }
         } catch (RuntimeException unavailable) {
             // Use defaults when the settings provider is unavailable.
         }
-        boolean migrated = (LockWallpaper.options(context) & LockWallpaper.ALL) != LockWallpaper.ALL;
+        boolean migrated = BuildConfig.DEBUG
+                && (LockWallpaper.options(context) & LockWallpaper.ALL) != LockWallpaper.ALL;
         return new RenderOptions(migrated, false, SYSTEM, DEFAULT_COLOR, false,
                 Collections.nCopies(COUNT, new Override(INHERIT, DEFAULT_COLOR, INHERIT)));
     }

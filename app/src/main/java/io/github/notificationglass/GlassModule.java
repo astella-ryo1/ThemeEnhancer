@@ -136,6 +136,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 DesktopCardArt.installForLauncher(param.classLoader);
             } else if (WallpapersApplyGuard.PACKAGE.equals(param.packageName)) {
                 WallpapersApplyGuard.install(param.classLoader);
+            } else if (UxDesignApplyGuard.PACKAGE.equals(param.packageName)
+                    && UxDesignApplyGuard.PACKAGE.equals(param.processName)) {
+                UxDesignApplyGuard.install(param.classLoader);
+            } else if (ThemeStoreApplyGuard.PACKAGE.equals(param.packageName)) {
+                ThemeStoreApplyGuard.install(param.classLoader);
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             XposedBridge.log("NotificationGlass: hooks unavailable for " + param.packageName);
@@ -560,6 +565,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 lockBouncer.setOnBouncerStateChanged(lockPageBgSync::syncCustomPageViews);
                 lockGlass.setOnStateChanged(() -> {
                     fluidCloud.refresh();
+                    lockShortcuts.refreshAppearance();
                     lockPageBgSync.syncCustomPageViews();
                     lockCharging.onSleepStateChanged();
                     GlassDynamicLight.setDozing(lockGlass.isDozing());
@@ -2577,6 +2583,17 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                 } catch (PackageManager.NameNotFoundException | RuntimeException missing) {
                     mask |= 1 << i;
+                }
+            }
+            List<String> lockPackages = ThemePreferences.THEME_LOCK_SCOPE_PACKAGES;
+            for (int i = 0; i < lockPackages.size(); i++) {
+                String pkg = lockPackages.get(i);
+                try {
+                    if (!pm.getApplicationInfo(pkg, 0).enabled) {
+                        mask |= 1 << (ThemePreferences.SCOPE_COUNT + i);
+                    }
+                } catch (PackageManager.NameNotFoundException | RuntimeException missing) {
+                    mask |= 1 << (ThemePreferences.SCOPE_COUNT + i);
                 }
             }
             return mask;

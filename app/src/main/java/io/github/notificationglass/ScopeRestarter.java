@@ -89,6 +89,16 @@ final class ScopeRestarter extends BroadcastReceiver {
         }
     }
 
+    static boolean isRestartableScope(String packageName) {
+        return isRestartableScope(packageName, ThemePreferences.modificationScopeIndex(packageName) >= 0);
+    }
+
+    static boolean isRestartableScope(String packageName, boolean isModificationScope) {
+        return isModificationScope
+                || UxDesignApplyGuard.PACKAGE.equals(packageName)
+                || ThemeStoreApplyGuard.PACKAGE.equals(packageName);
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         if (!isOrderedBroadcast() || !ControlActivity.RESTART.equals(intent.getAction())) {
@@ -105,7 +115,7 @@ final class ScopeRestarter extends BroadcastReceiver {
         }
         Set<String> packages = new LinkedHashSet<>();
         for (String name : requested) {
-            if (ThemePreferences.modificationScopeIndex(name) < 0) {
+            if (!isRestartableScope(name)) {
                 setResultData("重启请求含有无效的作用域。");
                 return;
             }

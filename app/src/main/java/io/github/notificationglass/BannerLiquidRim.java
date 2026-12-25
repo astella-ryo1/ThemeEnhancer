@@ -73,13 +73,14 @@ final class BannerLiquidRim {
                 float2 centeredCoord = (coord + offset) - halfSize;
                 float radius = radiusAt(centeredCoord, cornerRadii);
                 float sd = sdRoundedRect(centeredCoord, halfSize, radius);
-                if (sd > 0.5 || -sd >= refractionHeight) {
+                if (sd >= 0.5 || -sd >= refractionHeight) {
                     return half4(0.0);
                 }
+                float edgeAA = smoothstep(0.5, -0.75, sd);
                 sd = min(sd, 0.0);
 
                 float t = clamp(-sd / max(refractionHeight, 0.0001), 0.0, 1.0);
-                float rimMask = (1.0 - smoothstep(featherStart, 1.0, t)) * rimOpacity;
+                float rimMask = (1.0 - smoothstep(featherStart, 1.0, t)) * rimOpacity * edgeAA;
                 if (rimMask <= 0.001) {
                     return half4(0.0);
                 }
@@ -236,7 +237,6 @@ final class BannerLiquidRim {
         state.node.setAlpha(alpha / 255f);
         int save = canvas.save();
         try {
-            canvas.clipPath(clipPath);
             canvas.translate(state.paddedBounds.left, state.paddedBounds.top);
             canvas.drawRenderNode(state.node);
         } finally {
