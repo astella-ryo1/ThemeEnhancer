@@ -219,7 +219,7 @@ final class SubSettingsBackgrounds {
     private static final ConcurrentHashMap<Class<?>, List<Field>> PAINT_FIELDS = new ConcurrentHashMap<>();
     private static final WeakHashMap<ImageView, Drawable> TINTED_ICON_DRAWABLES = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> STYLED_INDICATORS = new WeakHashMap<>();
-    private record ManualWebState(String url, int cardMode, boolean night, long at) {}
+    private record ManualWebState(String url, int cardMode, boolean night, boolean supportsGlass, long at) {}
     private static final WeakHashMap<WebView, ManualWebState> MANUAL_WEB_INJECTED = new WeakHashMap<>();
     private static final WeakHashMap<WebView, int[]> MANUAL_WEB_GEO = new WeakHashMap<>();
     private static final WeakHashMap<View, Boolean> FEEDBACK_WEB_BACKDROPS = new WeakHashMap<>();
@@ -4207,11 +4207,13 @@ final class SubSettingsBackgrounds {
                             BusinessHallAppearance.FlatPanels panels = MANUAL_PANELS.get(web);
                             if (panels == null || !web.isShown()) return;
                             LockWallpaper follow = ensureWallpaper(web.getContext());
-                            if (!follow.pageWallpaperReady() || follow.cardMode() != SurfaceOptions.FLAT_GLASS) {
+                            int mode = follow.cardMode();
+                            if (!follow.supportsGlassSampling()
+                                    || (mode != SurfaceOptions.FLAT_GLASS && mode != SurfaceOptions.GLASS)) {
                                 MANUAL_PANELS.remove(web);
                                 return;
                             }
-                            panels.draw((Canvas) param.args[0], web, follow);
+                            panels.draw((Canvas) param.args[0], web, follow, mode);
                             panels.measureIfDue(web, 450L);
                         }
                     });
@@ -4310,18 +4312,26 @@ final class SubSettingsBackgrounds {
         String curUrl = webView.getUrl();
         int wallpaperMode = wallpaper.cardMode();
         boolean curNight = isNight(webView.getResources());
+        boolean supportsGlass = wallpaper.supportsGlassSampling();
+        boolean modeChanged;
         synchronized (MANUAL_WEB_INJECTED) {
             ManualWebState prev = MANUAL_WEB_INJECTED.get(webView);
             if (!force && prev != null && Objects.equals(prev.url(), curUrl)
                     && prev.cardMode() == wallpaperMode && prev.night() == curNight
+                    && prev.supportsGlass() == supportsGlass
                     && now - prev.at() < 800L) {
                 return;
             }
-            MANUAL_WEB_INJECTED.put(webView, new ManualWebState(curUrl, wallpaperMode, curNight, now));
+            modeChanged = prev != null && (prev.cardMode() != wallpaperMode
+                    || prev.supportsGlass() != supportsGlass);
+            MANUAL_WEB_INJECTED.put(webView,
+                    new ManualWebState(curUrl, wallpaperMode, curNight, supportsGlass, now));
         }
         boolean styleCards = wallpaperMode != SurfaceOptions.DEFAULT;
         boolean glassMode = wallpaperMode != SurfaceOptions.COLOR;
         boolean flatGlassMode = wallpaperMode == SurfaceOptions.FLAT_GLASS;
+        boolean nativeGlassPanels = styleCards && glassMode && supportsGlass
+                && (flatGlassMode || wallpaperMode == SurfaceOptions.GLASS);
         MaterialParams mp = MaterialParams.current();
         int blurPct = mp.glassBlur();
         int blurPx = blurPct <= 0 ? 0 : Math.max(1, Math.min(32, Math.round(10f * blurPct / 100f)));
@@ -4344,7 +4354,7 @@ final class SubSettingsBackgrounds {
             cardFill = "rgba(" + r + "," + g + "," + b + ",0.86)";
             subCardFill = "rgba(" + Math.min(255, r + 18) + "," + Math.min(255, g + 18) + ","
                     + Math.min(255, b + 18) + ",0.72)";
-        } else if (flatGlassMode) {
+        } else if (nativeGlassPanels) {
             cardFill = "transparent";
             subCardFill = String.format(java.util.Locale.US, "rgba(255,255,255,%.2f)", 0.10f * tintScale);
             grainPct = 0;
@@ -4382,8 +4392,7 @@ final class SubSettingsBackgrounds {
             cardBlur = blurPx > 0 ? "blur(" + blurPx + "px) saturate(1.42) brightness(1.06)" : "none";
             subCardBlur = blurPx > 0 ? "blur(" + Math.max(1, blurPx / 2) + "px) saturate(1.25)" : "none";
         }
-        String wpUri = glassMode && !flatGlassMode && blurPct > 0
-                ? wallpaper.webViewBlurredWallpaperDataUri(webView, wallpaper.isWindowDimmed(webView), blurPct) : "";
+        String wpUri = "";
         float[] wpGeo = LockWallpaper.webViewBackdropGeometry(webView);
         View rootView = webView.getRootView();
         int rootW = rootView != null ? rootView.getWidth() : 0;
@@ -4444,10 +4453,13 @@ final class SubSettingsBackgrounds {
             webView.setBackgroundColor(Color.TRANSPARENT);
             try {
                 if (cur.cardMode() != wallpaperMode) return;
-                if (flatGlassMode) {
+                if (nativeGlassPanels && cur.supportsGlassSampling()) {
                     BusinessHallAppearance.FlatPanels panels = MANUAL_PANELS.computeIfAbsent(webView,
                             ignored -> new BusinessHallAppearance.FlatPanels(MANUAL_GEOMETRY));
                     webView.evaluateJavascript(js, ignored -> panels.measure(webView));
+                    if (modeChanged) {
+                        webView.postInvalidateOnAnimation();
+                    }
                 } else {
                     MANUAL_PANELS.remove(webView);
                     webView.evaluateJavascript(js, null);

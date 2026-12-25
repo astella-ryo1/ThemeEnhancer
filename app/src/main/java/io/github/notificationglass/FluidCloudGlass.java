@@ -1114,25 +1114,25 @@ final class FluidCloudGlass {
 
     private void drawLockedSystemFrost(Canvas canvas, View view, Rect area, Path mask,
             boolean night, int alpha) {
-        int save = canvas.save();
-        try {
-            canvas.clipPath(mask);
-            if (lockGlass != null) {
+        if (lockGlass != null) {
+            int save = canvas.save();
+            try {
+                canvas.clipPath(mask);
                 lockGlass.drawFrostedBackdrop(canvas, view);
+            } finally {
+                canvas.restoreToCount(save);
             }
-            int frost = night ? 0x3414181F : 0x2A14181F;
-            surfacePaint.setColor(frost);
-            surfacePaint.setAlpha(((frost >>> 24) & 0xff) * alpha / 255);
-            canvas.drawRect(area, surfacePaint);
-        } finally {
-            canvas.restoreToCount(save);
         }
+        int frost = night ? 0x3414181F : 0x2A14181F;
+        surfacePaint.setColor(frost);
+        surfacePaint.setAlpha(((frost >>> 24) & 0xff) * alpha / 255);
+        canvas.drawPath(mask, surfacePaint);
     }
 
     private void drawFlatGlassSurface(Canvas canvas, View view, Rect area, Path mask,
             boolean night, int alpha) {
         boolean locked = isLocked.getAsBoolean();
-        boolean drawn = LiquidGlass.drawFlatGlassBackdrop(canvas, view, area, mask, alpha,
+        boolean drawn = LiquidGlass.drawFlatGlassBackdrop(canvas, view, area, glassCorners, mask, alpha,
                 (recording, padded) -> locked && lockGlass != null
                         ? lockGlass.drawLiveBackdrop(recording, view)
                         : liveScreen.drawLensBackdrop(recording, padded, view, 0, 0));
@@ -1145,17 +1145,11 @@ final class FluidCloudGlass {
                 canvas.restoreToCount(fallbackSave);
             }
         }
-        int backingSave = canvas.save();
-        try {
-            canvas.clipPath(mask);
-            int backing = night ? 0x20101826 : 0x28141E2E;
-            surfacePaint.setColor(backing);
-            surfacePaint.setAlpha(((backing >>> 24) & 0xff) * alpha / 255);
-            canvas.drawRect(area, surfacePaint);
-        } finally {
-            canvas.restoreToCount(backingSave);
-        }
-        LiquidGlass.drawFlatGlassOverlay(canvas, view, area, mask, alpha, false);
+        int backing = night ? 0x20101826 : 0x28141E2E;
+        surfacePaint.setColor(backing);
+        surfacePaint.setAlpha(((backing >>> 24) & 0xff) * alpha / 255);
+        canvas.drawPath(mask, surfacePaint);
+        LiquidGlass.drawFlatGlassOverlay(canvas, view, area, glassCorners, mask, alpha, false);
     }
 
     private boolean drawFullCardLens(View view, Canvas canvas, int alpha) {

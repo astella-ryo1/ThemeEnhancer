@@ -358,7 +358,7 @@ final class ControlCenterTheme {
         List<XC_MethodHook.Unhook> mediaHooks = new ArrayList<>();
         try {
             ControlCenterMedia candidate = new ControlCenterMedia(loader, this::usesTheme,
-                    this::useManagedTheme, artEnabled, backgrounds, decoration,
+                    this::useManagedTheme, () -> useStock, artEnabled, backgrounds, decoration,
                     () -> wallpaperSupplier != null ? wallpaperSupplier.get() : null);
             candidate.install(mediaHooks);
             hooks.addAll(mediaHooks);
@@ -1274,18 +1274,32 @@ final class ControlCenterTheme {
         if (tile != target) {
             backgrounds.syncTileLiquidGlass(tile, false, 0f, null, useStock, 0f);
         }
-        float cornerPx;
+        float explicitCornerPx;
+        float fallbackCornerPx;
+        boolean autoMeasure;
         float insetRatio;
         if (smallTileClass.isInstance(tile)) {
-            cornerPx = effectiveSmallTileCornerPx(tile, target);
+            explicitCornerPx = effectiveSmallTileCornerPx(tile, target);
+            fallbackCornerPx = 0f;
+            autoMeasure = false;
             insetRatio = 0.048f;
         } else {
-            cornerPx = effectiveLargeTileCornerPx(tile);
+            float unified = tileCornerPx(tile);
+            if (unified > 0f) {
+                explicitCornerPx = unified;
+                fallbackCornerPx = unified;
+                autoMeasure = false;
+            } else {
+                explicitCornerPx = 0f;
+                fallbackCornerPx = nativeLargeTileCornerPx(tile);
+                autoMeasure = true;
+            }
             insetRatio = 0f;
         }
         LockWallpaper follow = wallpaperSupplier != null ? wallpaperSupplier.get() : null;
         backgrounds.syncTileLiquidGlass(target,
-                artEnabled.getAsBoolean() && usesTheme(tile.getResources()), cornerPx, follow, useStock, insetRatio);
+                artEnabled.getAsBoolean() && usesTheme(tile.getResources()),
+                explicitCornerPx, fallbackCornerPx, autoMeasure, follow, useStock, insetRatio, null);
     }
 
     private float effectiveSmallTileCornerPx(View tile, View target) throws ReflectiveOperationException {
@@ -1312,15 +1326,16 @@ final class ControlCenterTheme {
 
     private void syncLargeTileGlow(View tile) throws ReflectiveOperationException {
         View target = getTileBackdrop.invoke(tile) instanceof View backdrop ? backdrop : tile;
-        float cornerPx = effectiveLargeTileCornerPx(tile);
-        backgrounds.syncTileGlow(target, artEnabled.getAsBoolean() && usesTheme(tile.getResources()), cornerPx);
+        float unified = tileCornerPx(tile);
+        boolean show = artEnabled.getAsBoolean() && usesTheme(tile.getResources());
+        if (unified > 0f) {
+            backgrounds.syncTileGlow(target, show, unified, unified, false, null);
+        } else {
+            backgrounds.syncTileGlow(target, show, 0f, nativeLargeTileCornerPx(tile), true, null);
+        }
     }
 
-    private float effectiveLargeTileCornerPx(View tile) throws ReflectiveOperationException {
-        float unified = tileCornerPx(tile);
-        if (unified > 0f) {
-            return unified;
-        }
+    private float nativeLargeTileCornerPx(View tile) {
         if (largeTileCornerRadius != null && largeTileClass.isInstance(tile)) {
             try {
                 if (largeTileCornerRadius.invoke(tile) instanceof Number radius && radius.floatValue() > 0f) {
@@ -1374,10 +1389,15 @@ final class ControlCenterTheme {
             boolean isLargeCard = w > 0 && h > 0
                     && (Math.max(w, h) > Math.min(w, h) * 1.25f || Math.min(w, h) >= Math.round(110f * density));
             boolean show = artEnabled.getAsBoolean() && usesTheme(view.getResources());
-            float glassCornerPx = deviceCardGlassCornerPx(view, w, h, density, unifiedDp, isLargeCard);
-            backgrounds.syncTileGlow(view, show && isLargeCard, glassCornerPx);
+            float explicitCornerPx = unifiedDp > 0
+                    ? ((w > 0 && h > 0) ? Math.min(unifiedDp * density, Math.min(w, h) * 0.5f) : unifiedDp * density)
+                    : 0f;
+            boolean autoMeasure = unifiedDp <= 0;
+            float fallbackCornerPx = deviceCardGlassCornerPx(view, w, h, density, unifiedDp, isLargeCard);
+            backgrounds.syncTileGlow(view, show && isLargeCard, explicitCornerPx, fallbackCornerPx, autoMeasure, null);
             LockWallpaper follow = wallpaperSupplier != null ? wallpaperSupplier.get() : null;
-            backgrounds.syncTileLiquidGlass(view, show, glassCornerPx, follow, useStock, 0f);
+            backgrounds.syncTileLiquidGlass(view, show, explicitCornerPx, fallbackCornerPx, autoMeasure,
+                    follow, useStock, 0f, null);
             if (!view.isAttachedToWindow()) {
                 if (pendingDeviceAttach.add(view)) {
                     view.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {

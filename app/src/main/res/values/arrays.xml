@@ -27,6 +27,8 @@
         <item>com.android.permissioncontroller</item>
         <item>com.android.launcher</item>
         <item>com.oplus.wallpapers</item>
+        <item>com.oplus.uxdesign</item>
+        <item>com.heytap.themestore</item>
         <item>android</item>
         <item>com.oplus.screenrecorder</item>
     </string-array>

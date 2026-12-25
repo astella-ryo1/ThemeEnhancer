@@ -45,6 +45,7 @@ final class LockScreenShortcuts {
     private final WeakHashMap<View, Slot> candidates = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> hidden = new WeakHashMap<>();
     private final WeakHashMap<View, Background> backgrounds = new WeakHashMap<>();
+    private final WeakHashMap<View, Boolean> trackedButtons = new WeakHashMap<>();
     private final WeakHashMap<Class<?>, Boolean> entranceHooks = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> themeEntrances = new WeakHashMap<>();
     private volatile boolean enabled;
@@ -305,16 +306,28 @@ final class LockScreenShortcuts {
         }
     }
 
+    void refreshAppearance() {
+        for (View view : List.copyOf(trackedButtons.keySet())) {
+            if (view != null) {
+                view.post(() -> {
+                    applyGlass(view);
+                    view.invalidate();
+                });
+            }
+        }
+    }
+
     private boolean applyGlass(View view) {
         boolean shortcut = view.getId() == START_BUTTON || view.getId() == END_BUTTON
                 || candidates.containsKey(view);
         if (!shortcut || isDuplicate(view)) {
             return false;
         }
+        trackedButtons.put(view, Boolean.TRUE);
         glass.track(view);
         Drawable current = view.getBackground();
         Background saved = backgrounds.get(view);
-        if (!glass.isLockScreenIncludingDoze()) {
+        if (!glass.isLockScreenIncludingDoze() || !glass.hasLockStyle()) {
             if (saved != null) {
                 if (current == saved.glass()) {
                     view.setBackground(saved.original());
@@ -323,10 +336,13 @@ final class LockScreenShortcuts {
             backgrounds.remove(view);
             return false;
         }
+        int styleMode = glass.lockStyle();
         if (saved == null || current != saved.glass()) {
-            LockScreenGlass.Surface circle = glass.surface(view, Float.MAX_VALUE, 255);
+            LockScreenGlass.Surface circle = glass.surface(view, Float.MAX_VALUE, 255, styleMode);
             backgrounds.put(view, new Background(current, circle));
             view.setBackground(circle);
+        } else if (saved.glass().styleMode() != styleMode) {
+            saved.glass().setStyleMode(styleMode);
         }
         return true;
     }

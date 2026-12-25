@@ -10,8 +10,30 @@ android {
         applicationId 'io.github.themeenhancer'
         minSdk 33
         targetSdk 34
-        versionCode 70
-        versionName '0.70'
+        versionCode 100
+        versionName '1.0-preview'
+    }
+
+    signingConfigs {
+        debug {
+            def ksPath = System.getenv('TE_DEBUG_KS')
+            def ksPass = System.getenv('TE_DEBUG_KS_PASS')
+            def ksAlias = System.getenv('TE_DEBUG_KS_ALIAS')
+            def ksType = System.getenv('TE_DEBUG_KS_TYPE')
+            if (ksPath && ksPass && ksAlias && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksPass
+                if (ksType) {
+                    storeType ksType
+                }
+            }
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     buildTypes {

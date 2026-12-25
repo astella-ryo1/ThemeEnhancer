@@ -1,5 +1,5 @@
 (function (cards, background, accent, glassBlur, glassSpecular, glassTint, glassGrain, transparency,
-        wpUri, wpOffX, wpOffY, wpW, wpH, detail, palette) {
+        wpUri, wpOffX, wpOffY, wpW, wpH, detail, palette, nativeGlass) {
     const key = "__notificationGlassBusinessHall";
     const previous = window[key];
     const blurPct = typeof glassBlur === "number" ? glassBlur : 100;
@@ -11,7 +11,8 @@
     const wpSig = hasWp ? (wpUri.length + ":" + wpUri.slice(-24) + ":" + wpOffX + "," + wpOffY + "," + wpW + "x" + wpH) : "";
     const pal = palette && typeof palette === "object" ? palette : null;
     const palSig = pal ? JSON.stringify(pal) : "";
-    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig, detail, palSig]);
+    const useNativeGlass = nativeGlass === true || (nativeGlass === undefined && background >= 2);
+    const signature = JSON.stringify([cards, background, accent, blurPct, specPct, tintPct, grainPct, transPct, wpSig, detail, palSig, useNativeGlass]);
     if (previous && previous.signature === signature && previous.valid?.()) {
         return previous.refresh();
     }
@@ -292,7 +293,7 @@
         [data-ng-card] .service_row_icon[data-ng-icon-mask] {
             background-color:${iconPrimary} !important;
         }
-        [data-ng-card="native-flat"] { background:transparent !important; box-shadow:none !important; }
+        [data-ng-card="native-flat"], [data-ng-card="native-glass"] { background:transparent !important; box-shadow:none !important; }
         [data-ng-card="color"] { background:rgb(${outer}) !important; box-shadow:inset 0 0 0 1px ${cardBorder} !important; }
         [data-ng-card="inner"] { background:rgb(${inner}) !important; }
         [data-ng-card="glass"] {
@@ -923,7 +924,11 @@
             Boolean(detail && background && document.querySelector(".sim-segment-tab,.broad-band-filter"))];
         if (!cards) return;
         const current = new Set();
-        const cardAttr = cards === 2 ? "glass" : cards === 3 ? (background ? "native-flat" : "flat-glass") : "color";
+        const cardAttr = cards === 2
+            ? (useNativeGlass ? "native-glass" : "glass")
+            : cards === 3
+                ? (useNativeGlass ? "native-flat" : "flat-glass")
+                : "color";
         const innerAttr = cards === 2 ? "glass-inner" : cards === 3 ? "flat-glass-inner" : "inner";
         for (const element of panels) {
             element.setAttribute("data-ng-card", cardAttr);
@@ -934,7 +939,7 @@
                     const lastRect = rows[rows.length - 1].getBoundingClientRect();
                     const r = element.getBoundingClientRect();
                     const contentH = Math.max(0, Math.round(lastRect.bottom - r.top));
-                    if (cardAttr !== "native-flat" && contentH > 0 && r.bottom > lastRect.bottom + 8) {
+                    if (cardAttr !== "native-flat" && cardAttr !== "native-glass" && contentH > 0 && r.bottom > lastRect.bottom + 8) {
                         const rad = Math.round(parseFloat(getComputedStyle(rows[0]).borderTopLeftRadius)
                                 || parseFloat(getComputedStyle(element).borderTopLeftRadius) || 16);
                         element.setAttribute("data-ng-group-clip", "");
@@ -961,7 +966,7 @@
         }
         assigned.clear();
         current.forEach(element => assigned.add(element));
-        wallpaperPanels = wpUrl && (cards === 2 || cards === 3) ? Array.from(panels) : [];
+        wallpaperPanels = wpUrl && (cardAttr === "glass" || cardAttr === "flat-glass") ? Array.from(panels) : [];
         alignWallpaper();
     }
 
@@ -1003,7 +1008,8 @@
         geometry() {
             const rows = [];
             for (const el of assigned) {
-                if (el.getAttribute("data-ng-card") !== "native-flat") continue;
+                const kind = el.getAttribute("data-ng-card");
+                if (kind !== "native-flat" && kind !== "native-glass") continue;
                 const r = el.getBoundingClientRect();
                 if (r.width <= 0 || r.height <= 0) continue;
                 const groupRows = groups.has(el) ? visibleGroupRows(el) : [];

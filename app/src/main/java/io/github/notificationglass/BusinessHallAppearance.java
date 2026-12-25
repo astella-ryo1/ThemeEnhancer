@@ -122,9 +122,11 @@ final class BusinessHallAppearance {
                         FlatPanels layout = panels.get(web);
                         if (layout == null || !web.isShown()) return;
                         LockWallpaper follow = wallpaper.get();
-                        if (follow == null || follow.cardMode() != SurfaceOptions.FLAT_GLASS
-                                || !follow.supportsGlassSampling() || pageHost(web) == null) return;
-                        layout.draw((Canvas) param.args[0], web, follow);
+                        if (follow == null || !follow.supportsGlassSampling() || pageHost(web) == null) return;
+                        int mode = follow.cardMode();
+                        if (mode != SurfaceOptions.FLAT_GLASS && mode != SurfaceOptions.GLASS) return;
+                        layout.draw((Canvas) param.args[0], web, follow, mode);
+                        layout.measureIfDue(web, 450L);
                     }
 
                     @Override
@@ -159,27 +161,28 @@ final class BusinessHallAppearance {
                             begin(web, page);
                         }
                         boolean supportsGlass = host != null && follow.supportsGlassSampling();
-                        if (supportsGlass && cards == SurfaceOptions.FLAT_GLASS) {
+                        boolean nativePanels = supportsGlass
+                                && (cards == SurfaceOptions.FLAT_GLASS || cards == SurfaceOptions.GLASS);
+                        if (nativePanels) {
                             if (before != null && !page.equals(before.page())) panels.remove(web);
                             panels.computeIfAbsent(web, ignored -> new FlatPanels()).measure(web);
+                            if (before != null && cards != before.cards()) {
+                                web.postInvalidateOnAnimation();
+                            }
                         } else {
                             panels.remove(web);
                         }
-                        boolean dim = follow.isWindowDimmed(web);
-                        String wpUri = supportsGlass && cards == SurfaceOptions.GLASS && glassBlur > 0
-                                ? follow.webViewBlurredWallpaperDataUri(web, dim, glassBlur) : "";
-                        float[] geo = supportsGlass
-                                ? LockWallpaper.webViewBackdropGeometry(web)
-                                : new float[]{0f, 0f, 0f, 0f};
-                        int wpHash = wpUri.hashCode();
-                        int wpOffXInt = Math.round(geo[0]);
-                        int wpOffYInt = Math.round(geo[1]);
-                        int wpWInt = Math.round(geo[2]);
-                        int wpHInt = Math.round(geo[3]);
+                        String wpUri = "";
+                        int wpHash = 0;
+                        int wpOffXInt = 0;
+                        int wpOffYInt = 0;
+                        int wpWInt = 0;
+                        int wpHInt = 0;
                         SurfacePalette palette = follow.surfacePalette(ThemeBackgrounds.systemNight(web.getResources()));
                         String paletteJson = buildPaletteJson(palette);
                         int paletteHash = paletteJson.hashCode();
                         if (before != null && page.equals(before.page()) && cards == before.cards()
+                                && supportsGlass == before.supportsGlass()
                                 && useNativeBackground == before.nativeReady() && background == before.background() && accent == before.accent()
                                 && paletteHash == before.paletteHash()
                                 && glassBlur == before.glassBlur() && glassSpecular == before.glassSpecular()
@@ -192,17 +195,6 @@ final class BusinessHallAppearance {
                             Integer prevY = lastOffYs.get(web);
                             if (prevY == null || prevY != wpOffYInt) {
                                 lastOffYs.put(web, wpOffYInt);
-                                if (!wpUri.isEmpty()) {
-                                    int newY = wpOffYInt;
-                                    web.post(() -> {
-                                        if (web.isShown() && web.isAttachedToWindow()) {
-                                            web.evaluateJavascript(
-                                                    "document.documentElement.style.setProperty('--ng-wy','"
-                                                            + newY + "px')",
-                                                    null);
-                                        }
-                                    });
-                                }
                             }
                             if (!retry && now - before.at() < (applied.get(web) == before ? 1000 : 220)) return;
                         }
@@ -225,7 +217,8 @@ final class BusinessHallAppearance {
                             if (original != wrapped) host.setBackground(wrapped);
                         }
                         State request = new State(page, cards, background, accent, paletteHash, glassBlur, glassSpecular,
-                                glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt, useNativeBackground, now);
+                                glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt,
+                                useNativeBackground, supportsGlass, now);
                         states.put(web, request);
                         if (useNativeBackground && host.getId() == DETAIL_WEB_CONTAINER) revealBackground(web);
                         int pageBackground = useNativeBackground ? background : SurfaceOptions.DEFAULT;
@@ -234,7 +227,7 @@ final class BusinessHallAppearance {
                                 + transparency + "," + org.json.JSONObject.quote(wpUri) + ","
                                 + wpOffXInt + "," + wpOffYInt + ","
                                 + wpWInt + "," + wpHInt + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER)
-                                + "," + paletteJson + ")";
+                                + "," + paletteJson + "," + supportsGlass + ")";
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
                                     || !page.equals(web.getUrl()) || pageHost(web) != host) return;
@@ -320,10 +313,13 @@ final class BusinessHallAppearance {
         FlatPanels(String query) {
             this.query = query;
         }
-        private record Card(Rect bounds, Path shape) {}
+        private record Card(Rect bounds, Path shape, float radius) {}
         private final ArrayList<Card> cards = new ArrayList<>();
+        private final ArrayList<LiquidGlass.Slot> liquidSlots = new ArrayList<>();
         private final Path mask = new Path();
         private final Rect area = new Rect();
+        private final Rect drawBounds = new Rect();
+        private final float[] corners = new float[4];
         private boolean pending;
         private String last;
         private int width;
@@ -362,10 +358,11 @@ final class BusinessHallAppearance {
                             Rect box = new Rect(Math.round(r.getInt(0) * scale), Math.round(r.getInt(1) * scale),
                                     Math.round(r.getInt(2) * scale), Math.round(r.getInt(3) * scale));
                             if (box.isEmpty()) continue;
-                            float radius = r.getInt(4) * scale;
+                            float radius = Math.min(r.getInt(4) * scale,
+                                    Math.min(box.width(), box.height()) * 0.5f);
                             Path shape = new Path();
                             shape.addRoundRect(box.left, box.top, box.right, box.bottom, radius, radius, Path.Direction.CW);
-                            next.add(new Card(box, shape));
+                            next.add(new Card(box, shape, radius));
                         }
                         cards.clear();
                         cards.addAll(next);
@@ -380,15 +377,70 @@ final class BusinessHallAppearance {
         }
 
         void draw(Canvas canvas, WebView web, LockWallpaper follow) {
+            draw(canvas, web, follow, follow.cardMode());
+        }
+
+        void draw(Canvas canvas, WebView web, LockWallpaper follow, int mode) {
             if (cards.isEmpty() || width != web.getWidth()) return;
             int x = web.getScrollX(), y = web.getScrollY();
             area.set(x, y, x + width, y + web.getHeight());
+            boolean dim = follow.isWindowDimmed(web);
+            if (mode == SurfaceOptions.GLASS) {
+                int backdropAlpha = follow.shadeGlassOpacity(255);
+                int maxCardHeight = Math.max(web.getHeight() * 2, 4096);
+                int ext = Math.round(28f * web.getResources().getDisplayMetrics().density);
+                int slotIndex = 0;
+                for (Card card : cards) {
+                    Rect cb = card.bounds();
+                    if (!Rect.intersects(area, cb)) continue;
+                    LiquidGlass.Slot slot;
+                    if (slotIndex < liquidSlots.size()) {
+                        slot = liquidSlots.get(slotIndex);
+                    } else {
+                        slot = new LiquidGlass.Slot();
+                        liquidSlots.add(slot);
+                    }
+                    slotIndex++;
+                    Rect target;
+                    if (cb.height() <= maxCardHeight) {
+                        target = cb;
+                        LiquidGlass.setUniformRadius(corners, card.radius());
+                    } else {
+                        int top = Math.max(cb.top, area.top - ext);
+                        int bottom = Math.min(cb.bottom, area.bottom + ext);
+                        if (bottom <= top) continue;
+                        drawBounds.set(cb.left, top, cb.right, bottom);
+                        float topR = top == cb.top ? card.radius() : 0f;
+                        float bottomR = bottom == cb.bottom ? card.radius() : 0f;
+                        corners[0] = topR;
+                        corners[1] = topR;
+                        corners[2] = bottomR;
+                        corners[3] = bottomR;
+                        target = drawBounds;
+                    }
+                    boolean refracted = backdropAlpha > 0
+                            && LiquidGlass.drawRefractedBackdrop(slot, canvas, web, target, corners,
+                                    card.shape(), 9f, 20f, 22f, .34f, backdropAlpha,
+                                    (c, padded) -> follow.drawPageLensBackdrop(c, padded, web, dim, 255, true));
+                    if (!refracted && backdropAlpha > 0) {
+                        int save = canvas.save();
+                        try {
+                            canvas.clipPath(card.shape());
+                            follow.drawPageLensBackdrop(canvas, target, web, dim, backdropAlpha, true);
+                        } finally {
+                            canvas.restoreToCount(save);
+                        }
+                    }
+                    LiquidGlass.drawSpecularOverlay(slot, canvas, web, target, corners,
+                            card.shape(), true, !refracted && backdropAlpha > 0, 255, 0x46101826);
+                }
+                return;
+            }
             mask.rewind();
             for (Card card : cards) {
                 if (Rect.intersects(area, card.bounds())) mask.addPath(card.shape());
             }
             if (mask.isEmpty()) return;
-            boolean dim = follow.isWindowDimmed(web);
             LiquidGlass.drawFlatGlassBackdrop(canvas, web, area, mask, 255,
                     (c, bounds) -> follow.drawPageLensBackdrop(c, bounds, web, dim, 255, true));
             for (Card card : cards) {
@@ -649,7 +701,8 @@ final class BusinessHallAppearance {
 
     private record State(String page, int cards, int background, int accent, int paletteHash,
             int glassBlur, int glassSpecular, int glassTint, int glassGrain, int transparency,
-            int wpHash, int wpOffX, int wpOffY, int wpW, int wpH, boolean nativeReady, long at) {}
+            int wpHash, int wpOffX, int wpOffY, int wpW, int wpH, boolean nativeReady,
+            boolean supportsGlass, long at) {}
 
     private static final class HeaderBackdrop extends View implements ViewTreeObserver.OnPreDrawListener {
         private final View host;

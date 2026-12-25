@@ -782,6 +782,10 @@ final class NativePageBackgrounds {
                 panelRadii[4] = panelRadii[5] = panelRadii[6] = panelRadii[7] = 0f;
                 panelShape.rewind();
                 panelShape.addRoundRect(panelArea, panelRadii, Path.Direction.CW);
+                dialpadCorners[0] = radius;
+                dialpadCorners[1] = radius;
+                dialpadCorners[2] = 0f;
+                dialpadCorners[3] = 0f;
                 boolean dim = follow.isWindowDimmed(view);
                 // Composite translucent glass over the wallpaper, never over call log text.
                 int base = canvas.save();
@@ -794,17 +798,13 @@ final class NativePageBackgrounds {
                 }
                 if (follow.cardMode() == SurfaceOptions.FLAT_GLASS) {
                     if (MaterialParams.current().glassBlur() > 0) {
-                        LiquidGlass.drawFlatGlassBackdrop(canvas, view, dialpadBounds, panelShape,
+                        LiquidGlass.drawFlatGlassBackdrop(canvas, view, dialpadBounds, dialpadCorners, panelShape,
                                 follow.shadeGlassOpacity(255),
                                 (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
                     }
-                    LiquidGlass.drawFlatGlassOverlay(canvas, view, dialpadBounds, panelShape, 255, false);
+                    LiquidGlass.drawFlatGlassOverlay(canvas, view, dialpadBounds, dialpadCorners, panelShape, 255, false);
                     return;
                 }
-                dialpadCorners[0] = radius;
-                dialpadCorners[1] = radius;
-                dialpadCorners[2] = 0f;
-                dialpadCorners[3] = 0f;
                 boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, dialpadBounds,
                         dialpadCorners, panelShape, 9f, 20f, 22f, .34f, follow.shadeGlassOpacity(255),
                         (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
@@ -841,14 +841,17 @@ final class NativePageBackgrounds {
                     panelPaint.setColor(0x0effffff);
                     canvas.drawPath(panelShape, panelPaint);
                 }
+                float stroke = (glass ? 1.2f : 1f) * density;
+                float half = stroke * 0.5f;
+                panelArea.set(left + half, top + half, left + view.getWidth() - half, top + view.getHeight() + radius);
+                float sr = Math.max(0f, radius - half);
                 int save = canvas.save();
                 try {
-                    canvas.clipPath(panelShape);
-                    canvas.clipRect(left, top, panelArea.right, panelArea.bottom - 2f * density);
+                    canvas.clipRect(left, top, left + view.getWidth(), top + view.getHeight() - density);
                     panelPaint.setStyle(Paint.Style.STROKE);
-                    panelPaint.setStrokeWidth(2f * (glass ? 1.2f : 1f) * density);
+                    panelPaint.setStrokeWidth(stroke);
                     panelPaint.setColor(glass ? 0x38ffffff : palette.dialpadStroke());
-                    canvas.drawPath(panelShape, panelPaint);
+                    canvas.drawRoundRect(panelArea, sr, sr, panelPaint);
                 } finally {
                     canvas.restoreToCount(save);
                 }

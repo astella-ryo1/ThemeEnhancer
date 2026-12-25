@@ -14,6 +14,24 @@ android {
         versionName '1.0.2'
     }
 
+    signingConfigs {
+        debug {
+            def ksPath = System.getenv('TE_DEBUG_KS')
+            def ksPass = System.getenv('TE_DEBUG_KS_PASS')
+            def ksAlias = System.getenv('TE_DEBUG_KS_ALIAS')
+            def ksType = System.getenv('TE_DEBUG_KS_TYPE')
+            if (ksPath && ksPass && ksAlias && file(ksPath).exists()) {
+                storeFile file(ksPath)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksPass
+                if (ksType) {
+                    storeType ksType
+                }
+            }
+        }
+    }
+
     sourceSets.main {
         java.srcDir '../lock-artwork-shared/src/main/java'
         assets.srcDir '../lock-artwork-shared/src/main/assets'

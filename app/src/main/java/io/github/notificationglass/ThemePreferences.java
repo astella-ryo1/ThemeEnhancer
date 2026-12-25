@@ -153,6 +153,12 @@ final class ThemePreferences {
     private static final int V5_SCOPES = (1 << V5_SCOPE_COUNT) - 1;
     static final int SCOPE_COUNT = 25;
     static final int ALL_MODIFICATION_SCOPES = (1 << SCOPE_COUNT) - 1;
+    static final List<String> THEME_LOCK_SCOPE_PACKAGES = List.of(
+            UxDesignApplyGuard.PACKAGE,
+            ThemeStoreApplyGuard.PACKAGE
+    );
+    static final int TOTAL_APP_SCOPE_COUNT = SCOPE_COUNT + THEME_LOCK_SCOPE_PACKAGES.size();
+    static final int THEME_LOCK_SCOPES_MASK = ((1 << THEME_LOCK_SCOPE_PACKAGES.size()) - 1) << SCOPE_COUNT;
     // Bit order matches res/values/arrays.xml xposed_scope.
     private static final List<String> MODIFICATION_PACKAGES = List.of(
             "com.android.systemui", "com.android.settings", "com.android.contacts", "com.android.mms",
@@ -1332,8 +1338,20 @@ final class ThemePreferences {
         return Settings.Global.getUriFor(GLOBAL_ADAPTATION);
     }
 
+    static boolean resolveGlobalAdaptation(boolean debugBuild, Boolean stored) {
+        return !debugBuild || !Boolean.FALSE.equals(stored);
+    }
+
+    static boolean resolveDisableFlagSecure(boolean debugBuild, Boolean stored) {
+        return debugBuild && Boolean.TRUE.equals(stored);
+    }
+
+    static boolean resolveDisableScreenRecordProtect(boolean debugBuild, Boolean stored) {
+        return debugBuild && Boolean.TRUE.equals(stored);
+    }
+
     static boolean readGlobalAdaptation(Context context) {
-        return !Boolean.FALSE.equals(read(context, GLOBAL_ADAPTATION));
+        return resolveGlobalAdaptation(BuildConfig.DEBUG, read(context, GLOBAL_ADAPTATION));
     }
 
     static Uri disableFlagSecureUri() {
@@ -1341,7 +1359,7 @@ final class ThemePreferences {
     }
 
     static boolean readDisableFlagSecure(Context context) {
-        return Boolean.TRUE.equals(read(context, DISABLE_FLAG_SECURE));
+        return resolveDisableFlagSecure(BuildConfig.DEBUG, read(context, DISABLE_FLAG_SECURE));
     }
 
     static Uri disableScreenRecordProtectUri() {
@@ -1349,7 +1367,7 @@ final class ThemePreferences {
     }
 
     static boolean readDisableScreenRecordProtect(Context context) {
-        return Boolean.TRUE.equals(read(context, DISABLE_SCREEN_RECORD_PROTECT));
+        return resolveDisableScreenRecordProtect(BuildConfig.DEBUG, read(context, DISABLE_SCREEN_RECORD_PROTECT));
     }
 
     static Uri pagePresetWallpaperUri() {

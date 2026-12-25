@@ -557,14 +557,15 @@ final class CardAppearance {
                 Path chipPath = new Path();
                 float r = view.getHeight() * 0.5f;
                 chipPath.addRoundRect(0f, 0f, view.getWidth(), view.getHeight(), r, r, Path.Direction.CW);
+                float[] chipCorners = new float[]{r, r, r, r};
                 follow.observeView(view);
                 if (follow.pageWallpaperReady()) {
                     boolean dim = follow.isWindowDimmed(view);
-                    LiquidGlass.drawFlatGlassBackdrop(canvas, view, chipBounds, chipPath,
+                    LiquidGlass.drawFlatGlassBackdrop(canvas, view, chipBounds, chipCorners, chipPath,
                             follow.shadeGlassOpacity(255),
                             (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
                 }
-                LiquidGlass.drawFlatGlassOverlay(canvas, view, chipBounds, chipPath, 255, active);
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, chipBounds, chipCorners, chipPath, 255, active);
                 return true;
             }
             return drawRoundedCardBackground(view, canvas, follow, radiusDp, radiusDp, fill, 0x40FFFFFF);
@@ -685,14 +686,15 @@ final class CardAppearance {
                 SURFACE_PATH.addRoundRect(SURFACE_RECT, r, r, Path.Direction.CW);
                 effectivePath = SURFACE_PATH;
             }
+            float[] flatCorners = new float[]{r, r, r, r};
             follow.observeView(view);
             if (follow.pageWallpaperReady()) {
                 boolean dim = follow.isWindowDimmed(view);
-                LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, effectivePath,
+                LiquidGlass.drawFlatGlassBackdrop(canvas, view, bounds, flatCorners, effectivePath,
                         follow.shadeGlassOpacity(255),
                         (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
             }
-            LiquidGlass.drawFlatGlassOverlay(canvas, view, bounds, effectivePath, 255, view.isPressed());
+            LiquidGlass.drawFlatGlassOverlay(canvas, view, bounds, flatCorners, effectivePath, 255, view.isPressed());
         } else if (follow.cardMode() == SurfaceOptions.GLASS) {
             if (topEdge == 0f && bottomEdge == 0f) {
                 float r = cornerRadius > 0f ? cornerRadius : 18f * view.getResources().getDisplayMetrics().density;
@@ -720,17 +722,27 @@ final class CardAppearance {
             SurfacePalette palette = follow.surfacePalette(night);
             int base = view.isPressed() ? palette.cardPressed() : palette.cardFill();
             fill.setColor(base);
-            canvas.drawRect(bounds, fill);
+            if (clipShape != null) {
+                canvas.drawPath(clipShape, fill);
+            } else {
+                canvas.drawRect(bounds, fill);
+            }
             int borderColor = palette.cardBorder();
             if (Color.alpha(borderColor) > 0 && clipShape != null) {
                 Paint.Style priorStyle = fill.getStyle();
                 float priorStroke = fill.getStrokeWidth();
-                fill.setStyle(Paint.Style.STROKE);
-                fill.setStrokeWidth(view.getResources().getDisplayMetrics().density * 1.2f);
-                fill.setColor(borderColor);
-                canvas.drawPath(clipShape, fill);
-                fill.setStyle(priorStyle);
-                fill.setStrokeWidth(priorStroke);
+                int save = canvas.save();
+                try {
+                    canvas.clipPath(clipShape);
+                    fill.setStyle(Paint.Style.STROKE);
+                    fill.setStrokeWidth(view.getResources().getDisplayMetrics().density * 1.2f);
+                    fill.setColor(borderColor);
+                    canvas.drawPath(clipShape, fill);
+                } finally {
+                    fill.setStyle(priorStyle);
+                    fill.setStrokeWidth(priorStroke);
+                    canvas.restoreToCount(save);
+                }
             }
         }
     }
@@ -1114,21 +1126,32 @@ final class CardAppearance {
             LIQUID_CORNERS[2] = bottomR;
             LIQUID_CORNERS[3] = bottomR;
             boolean dim = follow.isWindowDimmed(view);
-            boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, VIRTUAL_BOUNDS,
-                    LIQUID_CORNERS, shape, 9f, 20f, 22f, .34f, follow.shadeGlassOpacity(255),
-                    (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
-            if (!refracted) {
-                int save = canvas.save();
-                try {
-                    canvas.clipPath(shape);
-                    follow.drawCardBackdrop(canvas, bounds, view);
-                } finally {
-                    canvas.restoreToCount(save);
+            boolean needRectClip = !topRounded || !bottomRounded;
+            int rectSave = needRectClip ? canvas.save() : 0;
+            try {
+                if (needRectClip) {
+                    canvas.clipRect(bounds);
+                }
+                boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, view, VIRTUAL_BOUNDS,
+                        LIQUID_CORNERS, shape, 9f, 20f, 22f, .34f, follow.shadeGlassOpacity(255),
+                        (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
+                if (!refracted) {
+                    int save = canvas.save();
+                    try {
+                        canvas.clipPath(shape);
+                        follow.drawCardBackdrop(canvas, bounds, view);
+                    } finally {
+                        canvas.restoreToCount(save);
+                    }
+                }
+                int tint = pressed ? 0x56162032 : 0x46101826;
+                LiquidGlass.drawSpecularOverlay(canvas, view, VIRTUAL_BOUNDS, LIQUID_CORNERS,
+                        shape, true, !refracted, 255, tint);
+            } finally {
+                if (needRectClip) {
+                    canvas.restoreToCount(rectSave);
                 }
             }
-            int tint = pressed ? 0x56162032 : 0x46101826;
-            LiquidGlass.drawSpecularOverlay(canvas, view, VIRTUAL_BOUNDS, LIQUID_CORNERS,
-                    shape, true, !refracted, 255, tint);
         }
 
         static void drawChipLiquid(View view, Canvas canvas, LockWallpaper follow, boolean active) {
@@ -1147,16 +1170,10 @@ final class CardAppearance {
             float corner = Math.min(edge, Math.min(bounds.width(), bounds.height()) * .5f);
             Path shape = roundedPath(topRounded ? corner : 0f, bottomRounded ? corner : 0f);
             follow.observeView(view);
-            int save = canvas.save();
-            try {
-                canvas.clipPath(shape);
-                FILL.setColor(cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL));
-                canvas.drawRect(bounds, FILL);
-                if (SurfaceOptions.isGlass(follow.cardMode())) {
-                    LiquidGlass.drawGlassGrain(canvas, bounds, null, 255);
-                }
-            } finally {
-                canvas.restoreToCount(save);
+            FILL.setColor(cardFillColor(view, follow, SETTINGS_CARD_FILL, SETTINGS_CARD_PRESSED_FILL));
+            canvas.drawPath(shape, FILL);
+            if (SurfaceOptions.isGlass(follow.cardMode())) {
+                LiquidGlass.drawGlassGrain(canvas, bounds, shape, 255);
             }
         }
 
@@ -1272,11 +1289,12 @@ final class CardAppearance {
                 return;
             }
             if (follow.cardMode() == SurfaceOptions.FLAT_GLASS && follow.supportsGlassSampling()) {
+                LiquidGlass.setUniformRadius(LIQUID_CORNERS, radius);
                 boolean dim = follow.isWindowDimmed(view);
-                LiquidGlass.drawFlatGlassBackdrop(canvas, view, BOUNDS, shape,
+                LiquidGlass.drawFlatGlassBackdrop(canvas, view, BOUNDS, LIQUID_CORNERS, shape,
                         follow.shadeGlassOpacity(255),
                         (c, b) -> follow.drawPageLensBackdrop(c, b, view, dim, 255, true));
-                LiquidGlass.drawFlatGlassOverlay(canvas, view, BOUNDS, shape, 255, view.isPressed());
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, BOUNDS, LIQUID_CORNERS, shape, 255, view.isPressed());
                 return;
             }
             drawFlatFill(canvas, shape, (follow.cardMode() == SurfaceOptions.COLOR || !follow.hasCustomPageBackdrop())
@@ -1328,13 +1346,7 @@ final class CardAppearance {
                 glass = GLASS_SURFACES.computeIfAbsent(view, LockScreenGlass.Surface::new);
                 trackWindowScroll(view, GLASS_POSITIONS, follow);
             }
-            int save = canvas.save();
-            try {
-                canvas.clipPath(shape);
-                drawCardSurface(canvas, view, BOUNDS, shape, follow, glass, FILL, 0f, 0f, cornerRadius);
-            } finally {
-                canvas.restoreToCount(save);
-            }
+            drawCardSurface(canvas, view, BOUNDS, shape, follow, glass, FILL, 0f, 0f, cornerRadius);
         }
 
         static boolean drawFlatOption(View view, Canvas canvas, LockWallpaper follow, float topDp, float bottomDp) {
@@ -1380,15 +1392,9 @@ final class CardAppearance {
 
         private static void drawFlatFill(Canvas canvas, Path shape, int fillColor, boolean glassGrain) {
             FILL.setColor(fillColor);
-            int save = canvas.save();
-            try {
-                canvas.clipPath(shape);
-                canvas.drawRect(BOUNDS, FILL);
-                if (glassGrain) {
-                    LiquidGlass.drawGlassGrain(canvas, BOUNDS, null, 255);
-                }
-            } finally {
-                canvas.restoreToCount(save);
+            canvas.drawPath(shape, FILL);
+            if (glassGrain) {
+                LiquidGlass.drawGlassGrain(canvas, BOUNDS, shape, 255);
             }
         }
 

@@ -94,6 +94,28 @@ final class ThemePreset {
             int desktopBgMode
     ) {}
 
+    /** Per-preset feature-page extras written on top of the clean default baseline. */
+    record Extras(
+            boolean largeTileGlow,
+            boolean characterArt,
+            boolean autoBrightnessDim,
+            boolean muteVolumeDim,
+            boolean fingerprintAccentFollow,
+            boolean lockWidgetStyleFollow,
+            int bgTransparency,
+            int bgBackdropBlur
+    ) {
+        static final Extras NONE = new Extras(false, false, false, false, false, false, 0, 0);
+    }
+
+    static Extras extrasFor(int preset) {
+        return switch (preset) {
+            case DEFAULT -> new Extras(false, false, true, true, false, false, 0, 0);
+            case SOLID, GLASS, LIQUID_GLASS -> new Extras(true, true, true, true, true, true, 20, 40);
+            default -> Extras.NONE;
+        };
+    }
+
     static boolean isPresetMode(int preset) {
         return preset >= DEFAULT && preset <= LIQUID_GLASS;
     }
@@ -147,7 +169,7 @@ final class ThemePreset {
             case SOLID -> new Spec(
                     Style.COLOR, true,
                     VOLUME_COLOR, POWER_COLOR,
-                    true, false, false, false,
+                    true, true, false, false,
                     false, false, FLUID_SYSTEM, FLUID_SYSTEM,
                     true,
                     true, RENDER_LOCK,
@@ -155,7 +177,7 @@ final class ThemePreset {
                     ICON_GRADIENT,
                     true, true, true, true, LOCK_BLANK_TAP_ALL,
                     true, true,
-                    false, false,
+                    false, true,
                     LOCK_CHARGING_FOLLOW, WALLPAPER_EFFECT_FOLLOW, BG_LOCK);
             case GLASS -> new Spec(
                     Style.FLAT_GLASS, true,

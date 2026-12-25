@@ -565,7 +565,6 @@ final class NotificationOutline {
         try {
             canvas.clipRect(shadeGlassBounds.left, shadeGlassBounds.top + top,
                     shadeGlassBounds.right, shadeGlassBounds.bottom - bottom);
-            canvas.clipPath(shadeGlassPath);
             if (current == Style.LIQUID_GLASS) {
                 boolean hardware = false;
                 boolean refracted = false;
@@ -659,21 +658,27 @@ final class NotificationOutline {
                             glassCorners, 16, night, alpha);
                 } else {
                     liveBlur.removeBlur(view);
-                    if (hasBackdrop && MaterialParams.current().glassBlur() > 0) {
+                    if (hasBackdrop) {
                         follow.observeView(view);
-                        LiquidGlass.drawFlatGlassBackdrop(canvas, view, shadeGlassBounds, shadeGlassPath,
+                        LiquidGlass.drawFlatGlassBackdrop(canvas, view, shadeGlassBounds, glassCorners, shadeGlassPath,
                                 follow.shadeGlassOpacity(alpha),
                                 (recording, padded) -> follow.drawPageLensBackdrop(recording, padded,
                                         view, night, 255, true));
                     }
                 }
-                LiquidGlass.drawFlatGlassOverlay(canvas, view, shadeGlassBounds, shadeGlassPath, alpha, false);
+                LiquidGlass.drawFlatGlassOverlay(canvas, view, shadeGlassBounds, glassCorners, shadeGlassPath, alpha, false);
             } else {
                 if (hasBackdrop && current != Style.COLOR) {
-                    LiquidGlass.trackPosition(view);
-                    follow.observeView(view);
-                    follow.drawShadeGlassBackdrop(canvas, shadeGlassBounds, view,
-                            night, alpha, opaqueFallback);
+                    int bgSave = canvas.save();
+                    try {
+                        canvas.clipPath(shadeGlassPath);
+                        LiquidGlass.trackPosition(view);
+                        follow.observeView(view);
+                        follow.drawShadeGlassBackdrop(canvas, shadeGlassBounds, view,
+                                night, alpha, opaqueFallback);
+                    } finally {
+                        canvas.restoreToCount(bgSave);
+                    }
                 }
                 float density = view.getResources().getDisplayMetrics().density;
                 MaterialParams mp = MaterialParams.current();
@@ -746,9 +751,15 @@ final class NotificationOutline {
                 if (ongoingGrad != null && ongoingAlpha > 0
                         && ongoingGrad.getWidth() > 0 && ongoingGrad.getHeight() > 0
                         && shadeGlassBounds.width() > 0 && shadeGlassBounds.height() > 0) {
-                    ongoingSrc.set(0, 0, ongoingGrad.getWidth(), ongoingGrad.getHeight());
-                    ongoingBitmapPaint.setAlpha(ongoingAlpha);
-                    canvas.drawBitmap(ongoingGrad, ongoingSrc, shadeGlassBounds, ongoingBitmapPaint);
+                    int gradSave = canvas.save();
+                    try {
+                        canvas.clipPath(shadeGlassPath);
+                        ongoingSrc.set(0, 0, ongoingGrad.getWidth(), ongoingGrad.getHeight());
+                        ongoingBitmapPaint.setAlpha(ongoingAlpha);
+                        canvas.drawBitmap(ongoingGrad, ongoingSrc, shadeGlassBounds, ongoingBitmapPaint);
+                    } finally {
+                        canvas.restoreToCount(gradSave);
+                    }
                 } else if (gradient != null) {
                     shadePaint.setShader(gradient);
                     shadePaint.setAlpha(255);
@@ -773,17 +784,23 @@ final class NotificationOutline {
                         int dstW = Math.round(halfBw * uniformScale);
                         int dstH = Math.round(bh * uniformScale);
                         if (dstW > 0 && dstH > 0) {
-                            ongoingBitmapPaint.setAlpha(ongoingOrnamentAlpha);
-                            // Left half anchored bottom-left at strict 1:1 aspect ratio.
-                            ongoingSrc.set(0, 0, halfBw, bh);
-                            ongoingDst.set(shadeGlassBounds.left, shadeGlassBounds.bottom - dstH,
-                                    shadeGlassBounds.left + dstW, shadeGlassBounds.bottom);
-                            canvas.drawBitmap(ongoingSnow, ongoingSrc, ongoingDst, ongoingBitmapPaint);
-                            // Right half anchored top-right at strict 1:1 aspect ratio.
-                            ongoingSrc.set(halfBw, 0, bw, bh);
-                            ongoingDst.set(shadeGlassBounds.right - dstW, shadeGlassBounds.top,
-                                    shadeGlassBounds.right, shadeGlassBounds.top + dstH);
-                            canvas.drawBitmap(ongoingSnow, ongoingSrc, ongoingDst, ongoingBitmapPaint);
+                            int snowSave = canvas.save();
+                            try {
+                                canvas.clipPath(shadeGlassPath);
+                                ongoingBitmapPaint.setAlpha(ongoingOrnamentAlpha);
+                                // Left half anchored bottom-left at strict 1:1 aspect ratio.
+                                ongoingSrc.set(0, 0, halfBw, bh);
+                                ongoingDst.set(shadeGlassBounds.left, shadeGlassBounds.bottom - dstH,
+                                        shadeGlassBounds.left + dstW, shadeGlassBounds.bottom);
+                                canvas.drawBitmap(ongoingSnow, ongoingSrc, ongoingDst, ongoingBitmapPaint);
+                                // Right half anchored top-right at strict 1:1 aspect ratio.
+                                ongoingSrc.set(halfBw, 0, bw, bh);
+                                ongoingDst.set(shadeGlassBounds.right - dstW, shadeGlassBounds.top,
+                                        shadeGlassBounds.right, shadeGlassBounds.top + dstH);
+                                canvas.drawBitmap(ongoingSnow, ongoingSrc, ongoingDst, ongoingBitmapPaint);
+                            } finally {
+                                canvas.restoreToCount(snowSave);
+                            }
                         }
                     }
                 }
@@ -792,11 +809,29 @@ final class NotificationOutline {
                         ? (mp.scaleGradientGlowAlpha(0x38) << 24) | 0x00ffffff
                         : rim;
                 if (effectiveRim != 0 && Color.alpha(effectiveRim) > 0) {
+                    float stroke = (current == Style.COLOR ? 1f : .8f) * density;
+                    float half = stroke * 0.5f;
                     shadePaint.setStyle(Paint.Style.STROKE);
-                    shadePaint.setStrokeWidth(2f * density * (current == Style.COLOR ? 1f : .8f));
+                    shadePaint.setStrokeWidth(stroke);
                     shadePaint.setColor(effectiveRim);
                     shadePaint.setAlpha(shadePaint.getAlpha() * alpha / 255);
-                    canvas.drawPath(shadeGlassPath, shadePaint);
+                    if (glassCorners[0] == glassCorners[1]
+                            && glassCorners[0] == glassCorners[2]
+                            && glassCorners[0] == glassCorners[3]) {
+                        shadeGlassArea.inset(half, half);
+                        float sr = Math.max(0f, glassCorners[0] - half);
+                        canvas.drawRoundRect(shadeGlassArea, sr, sr, shadePaint);
+                        shadeGlassArea.set(shadeGlassBounds);
+                    } else {
+                        int rimSave = canvas.save();
+                        try {
+                            canvas.clipPath(shadeGlassPath);
+                            shadePaint.setStrokeWidth(stroke * 2f);
+                            canvas.drawPath(shadeGlassPath, shadePaint);
+                        } finally {
+                            canvas.restoreToCount(rimSave);
+                        }
+                    }
                 }
             }
         } finally {

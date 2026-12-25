@@ -185,6 +185,10 @@ final class LockWallpaper {
     private static volatile long cachedScopeConfigLength = -1L;
     private static volatile boolean cachedSystemUiScopeTheme;
 
+    static boolean shouldProtectWhiteText(String packageName) {
+        return !"com.heytap.browser".equals(packageName);
+    }
+
     LockWallpaper(Context context, boolean publish) {
         this.context = context;
         this.publish = publish;
@@ -194,7 +198,7 @@ final class LockWallpaper {
         settingsScope = "com.android.settings".equals(packageName) || SubSettingsBackgrounds.supports(packageName);
         scopedCardBackdrop = PhoneSettingsBackgrounds.PACKAGE.equals(packageName)
                 || SubSettingsBackgrounds.supports(packageName);
-        protectWhiteText = !publish && !"com.heytap.browser".equals(packageName);
+        protectWhiteText = shouldProtectWhiteText(packageName);
         ContentObserver observer = new ContentObserver(new Handler(Looper.getMainLooper())) {
             @Override
             public void onChange(boolean selfChange, Uri uri) {
