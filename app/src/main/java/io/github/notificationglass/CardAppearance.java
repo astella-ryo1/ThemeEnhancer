@@ -143,8 +143,10 @@ final class CardAppearance {
     static void installAppListResources(String pkg, Function<View, LockWallpaper> wallpaper)
             throws ReflectiveOperationException {
         Class<?> impl = GlassModule.load(Resources.class.getClassLoader(), "android.content.res.ResourcesImpl");
-        Method load = GlassModule.exact(impl, "loadDrawable", Resources.class, android.util.TypedValue.class,
-                int.class, int.class, Resources.Theme.class, boolean.class);
+        Method load = ScrimCompat.resolveLoadDrawable(impl);
+        if (load == null) {
+            return;
+        }
         GlassModule.addHook(new ArrayList<>(), load, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {

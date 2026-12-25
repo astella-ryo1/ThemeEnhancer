@@ -38,7 +38,6 @@ import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 
 public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZygoteInit {
-    private static final String BUILD_DISPLAY = "PYK110_17.0.1.201(CN01)";
     private static final String CONTROLLER =
             "com.oplus.systemui.notification.row.material.NotificationMaterialColorModeController";
     private static final String SUPPORT =
@@ -95,23 +94,43 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
     }
 
+    private interface ThrowableAction {
+        void run() throws ReflectiveOperationException;
+    }
+
+    private static void runIsolated(String tag, ThrowableAction action) {
+        try {
+            action.run();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: " + tag + " unavailable");
+            XposedBridge.log(error);
+        }
+    }
+
     @Override
     public void handleLoadPackage(LoadPackageParam param) {
-        if (!"PYK110".equals(Build.MODEL)
-                || !BUILD_DISPLAY.equals(Build.DISPLAY)) {
-            return;
+        if (ControlActivity.SYSTEM_UI.equals(param.packageName)
+                && ControlActivity.SYSTEM_UI.equals(param.processName)
+                && !ThemePreferences.isTestedDeviceBuild(Build.MODEL, Build.DISPLAY)) {
+            XposedBridge.log("NotificationGlass: running on untested device/build "
+                    + Build.MODEL + " / " + Build.DISPLAY
+                    + " (tested on " + ThemePreferences.TESTED_BUILD_DISPLAY + ")");
         }
         try {
             if (!ControlActivity.SYSTEM_UI.equals(param.packageName)
                     && SystemUiCrashGuard.shouldTripHost(param)) {
                 return;
             }
-            ScreenCaptureUnlock.install(param.packageName, param.classLoader);
-            DesktopWallpaperServerHook.install(param.packageName, param.classLoader);
-            GlobalIconStyle.install(param.packageName);
+            runIsolated("ScreenCaptureUnlock (" + param.packageName + ")",
+                    () -> ScreenCaptureUnlock.install(param.packageName, param.classLoader));
+            runIsolated("DesktopWallpaperServerHook (" + param.packageName + ")",
+                    () -> DesktopWallpaperServerHook.install(param.packageName, param.classLoader));
+            runIsolated("GlobalIconStyle (" + param.packageName + ")",
+                    () -> GlobalIconStyle.install(param.packageName));
             if (ControlActivity.SYSTEM_UI.equals(param.packageName)
                     && ControlActivity.SYSTEM_UI.equals(param.processName)) {
-                ScopeRestarter.install(param.classLoader, APP);
+                runIsolated("ScopeRestarter",
+                        () -> ScopeRestarter.install(param.classLoader, APP));
                 if (!SystemUiCrashGuard.shouldTrip(param, APP)) {
                     new Hooks(param.classLoader).install();
                     RuntimeLogStore.logSystemUi(param.appInfo, "SystemUI",
@@ -129,8 +148,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         && param.processName.startsWith(param.packageName + ":")))) {
                 SubSettingsBackgrounds.install(param.packageName, param.classLoader);
             } else if (DesktopWallpaperArt.PACKAGE.equals(param.packageName)) {
-                DesktopWallpaperArt.install(param.classLoader);
-                DesktopCardArt.install(param.classLoader);
+                runIsolated("DesktopWallpaperArt",
+                        () -> DesktopWallpaperArt.install(param.classLoader));
+                runIsolated("DesktopCardArt",
+                        () -> DesktopCardArt.install(param.classLoader));
             } else if (GlobalIconStyle.LAUNCHER_PACKAGE.equals(param.packageName)
                     && GlobalIconStyle.LAUNCHER_PACKAGE.equals(param.processName)) {
                 DesktopCardArt.installForLauncher(param.classLoader);
@@ -155,21 +176,22 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
     private static final class Hooks {
         private static final String ACTIVE_CALL = "notificationGlass.activeCall";
         private final Method applicationCreate;
-        private final Method support;
-        private final Method blurUpdate;
-        private final Method colorUpdate;
-        private final Method gaussianDisabled;
-        private final Method animLevel;
-        private final Method powerObserver;
-        private final Field powerState;
-        private final Method blurMode;
-        private final Method colorMode;
-        private final Method flowValue;
-        private final NotificationRowBlur rowBlur;
-        private final PanelTint panelTint;
-        private final NotificationOutline outline;
-        private final HeadsUpAppearance headsUp;
-        private final DefaultShadeDetails shadeDetails;
+        private Method support;
+        private Method blurUpdate;
+        private Method colorUpdate;
+        private Method gaussianDisabled;
+        private final ScrimCompat.AnimPredicate animLevel;
+        private Method powerObserver;
+        private Field powerState;
+        private Method blurMode;
+        private Method colorMode;
+        private Method flowValue;
+        private NotificationRowBlur rowBlur;
+        private PanelTint panelTint;
+        private NotificationOutline outline;
+        private HeadsUpAppearance headsUp;
+        private DefaultShadeDetails shadeDetails;
+        private final AtomicBoolean controlsRegistered = new AtomicBoolean();
         private final DecorationArt decoration = new DecorationArt();
         private final FingerprintTheme fingerprintTheme = new FingerprintTheme();
         private final ThemeBackgrounds backgrounds = new ThemeBackgrounds();
@@ -287,136 +309,214 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
 
         Hooks(ClassLoader loader) throws ReflectiveOperationException {
             this.loader = loader;
-            Class<?> controller = load(loader, CONTROLLER);
-            applicationCreate = exact(load(loader, APP), "onCreate");
-            support = exact(load(loader, SUPPORT), "isSupported", Context.class);
-            blurUpdate = exact(controller, "access$updateBlurMode", controller,
-                    int.class, boolean.class, boolean.class, boolean.class, boolean.class);
-            colorUpdate = exact(controller, "access$updateMaterialColorMode", controller,
-                    int.class, boolean.class, boolean.class, boolean.class);
-            blurMode = exact(controller, "getBlurMode");
-            colorMode = exact(controller, "getCurrentMaterialColorMode");
-            flowValue = exact(load(loader, "kotlinx.coroutines.flow.StateFlow"), "getValue");
-            gaussianDisabled = exact(load(loader, "com.oplus.systemui.blur.GaussBlurUtils"),
-                    "isGaussBlurDisabled");
-            animLevel = exact(load(loader, "com.oplusos.systemui.common.util.ScrimUtil"),
-                    "isMiddleOrHighAnimLevel", Context.class, boolean.class);
-            Class<?> observer = load(loader,
-                    "com.oplus.systemui.qs.observer.SuperPowerSaveSettingsObserver");
-            powerObserver = exact(observer, "getInstance");
-            powerState = observer.getDeclaredField("isSuperPowerSaveState");
-            powerState.setAccessible(true);
-            rowBlur = new NotificationRowBlur(loader,
-                    () -> activeStyle == Style.GLASS && canUseGlass(context));
-            panelTint = new PanelTint(loader,
-                    () -> (activeStyle == Style.GLASS
-                            || ((activeStyle == Style.COLOR || activeStyle == Style.LIQUID_GLASS
-                                    || activeStyle == Style.FLAT_GLASS) && !themeInGlass))
-                            && canUseGlass(context),
-                    () -> activeStyle == Style.COLOR && themeInGlass && isDarkTheme(context));
-            outline = new NotificationOutline(loader, this::currentShadeStyle,
-                    () -> ongoingGradient && activeStyle == Style.COLOR, decoration, backgrounds,
-                    () -> ThemeColors.accent(lockWallpaper), lockGlass, () -> lockWallpaper);
-            headsUp = new HeadsUpAppearance(loader, this::currentBannerStyle,
-                    () -> !bannerSync && activeStyle != Style.OFF, outline);
-            outline.setBannerAppearance(this::currentBannerStyle, headsUp::bannerBlurDrawable,
-                    headsUp::usesDarkBannerText, headsUp::usesDarkBannerArt, this::currentBannerArt);
-            outline.setDarkSolid(() -> notificationDarkSolid);
+            Method appCreate;
+            try {
+                appCreate = exact(load(loader, APP), "onCreate");
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: SystemUIApplicationImpl.onCreate unavailable, falling back to Application.onCreate");
+                XposedBridge.log(error);
+                appCreate = exact(android.app.Application.class, "onCreate");
+            }
+            applicationCreate = appCreate;
+            try {
+                Class<?> controller = load(loader, CONTROLLER);
+                Method s = exact(load(loader, SUPPORT), "isSupported", Context.class);
+                Method bu = exact(controller, "access$updateBlurMode", controller,
+                        int.class, boolean.class, boolean.class, boolean.class, boolean.class);
+                Method cu = exact(controller, "access$updateMaterialColorMode", controller,
+                        int.class, boolean.class, boolean.class, boolean.class);
+                Method bm = exact(controller, "getBlurMode");
+                Method cm = exact(controller, "getCurrentMaterialColorMode");
+                Method fv = exact(load(loader, "kotlinx.coroutines.flow.StateFlow"), "getValue");
+                support = s;
+                blurUpdate = bu;
+                colorUpdate = cu;
+                blurMode = bm;
+                colorMode = cm;
+                flowValue = fv;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: optional shade material controller unavailable");
+                XposedBridge.log(error);
+            }
+            try {
+                gaussianDisabled = exact(load(loader, "com.oplus.systemui.blur.GaussBlurUtils"),
+                        "isGaussBlurDisabled");
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: optional GaussBlurUtils unavailable");
+                XposedBridge.log(error);
+            }
+            animLevel = ScrimCompat.resolveMiddleOrHighAnimLevel(ScrimCompat.loadScrimClass(loader));
+            try {
+                Class<?> observer = load(loader,
+                        "com.oplus.systemui.qs.observer.SuperPowerSaveSettingsObserver");
+                Method po = exact(observer, "getInstance");
+                Field ps = observer.getDeclaredField("isSuperPowerSaveState");
+                ps.setAccessible(true);
+                powerObserver = po;
+                powerState = ps;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: optional SuperPowerSaveSettingsObserver unavailable");
+                XposedBridge.log(error);
+            }
+            try {
+                rowBlur = new NotificationRowBlur(loader,
+                        () -> activeStyle == Style.GLASS && canUseGlass(context));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: optional NotificationRowBlur unavailable");
+                XposedBridge.log(error);
+            }
+            try {
+                panelTint = new PanelTint(loader,
+                        () -> (activeStyle == Style.GLASS
+                                || ((activeStyle == Style.COLOR || activeStyle == Style.LIQUID_GLASS
+                                        || activeStyle == Style.FLAT_GLASS) && !themeInGlass))
+                                && canUseGlass(context),
+                        () -> activeStyle == Style.COLOR && themeInGlass && isDarkTheme(context));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: optional PanelTint unavailable");
+                XposedBridge.log(error);
+            }
+            try {
+                outline = new NotificationOutline(loader, this::currentShadeStyle,
+                        () -> ongoingGradient && activeStyle == Style.COLOR, decoration, backgrounds,
+                        () -> ThemeColors.accent(lockWallpaper), lockGlass, () -> lockWallpaper);
+                outline.setDarkSolid(() -> notificationDarkSolid);
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: optional NotificationOutline unavailable");
+                XposedBridge.log(error);
+            }
+            if (outline != null) {
+                try {
+                    headsUp = new HeadsUpAppearance(loader, this::currentBannerStyle,
+                            () -> !bannerSync && activeStyle != Style.OFF, outline);
+                    outline.setBannerAppearance(this::currentBannerStyle, headsUp::bannerBlurDrawable,
+                            headsUp::usesDarkBannerText, headsUp::usesDarkBannerArt, this::currentBannerArt);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    headsUp = null;
+                    XposedBridge.log("NotificationGlass: optional HeadsUpAppearance unavailable");
+                    XposedBridge.log(error);
+                }
+            }
             volume = new VolumeAppearance(backgrounds, decoration, this::currentVolumeStyle, () -> lockWallpaper);
             shutdownAppearance = new ShutdownAppearance(this::systemUiModificationsEnabled,
                     () -> powerSliderStyle, () -> lockWallpaper);
             sideGestureAppearance = new SideGestureAppearance(this::systemUiModificationsEnabled,
                     () -> characterArtEnabled, () -> phoneArtEnabled, () -> lockWallpaper);
-            shadeDetails = new DefaultShadeDetails(loader,
-                    () -> activeStyle == Style.GLASS && canUseGlass(context),
-                    this::currentShadeStyle, panelTint, outline, rowBlur, () -> lockWallpaper);
+            if (panelTint != null && outline != null && rowBlur != null) {
+                try {
+                    shadeDetails = new DefaultShadeDetails(loader,
+                            () -> activeStyle == Style.GLASS && canUseGlass(context),
+                            this::currentShadeStyle, panelTint, outline, rowBlur, () -> lockWallpaper);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    XposedBridge.log("NotificationGlass: optional DefaultShadeDetails unavailable");
+                    XposedBridge.log(error);
+                }
+            }
         }
 
         void install() {
             List<XC_MethodHook.Unhook> installed = new ArrayList<>();
-            try {
-                addHook(installed, support, new XC_MethodHook() {
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (!Boolean.TRUE.equals(notificationCall.get())
-                                || param.hasThrowable() || !Boolean.FALSE.equals(param.getResult())) {
-                            return;
-                        }
-                        if (canApplyStyle(activeStyle, (Context) param.args[0])) {
-                            param.setResult(true);
-                        }
+            addHook(installed, applicationCreate, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (param.thisObject instanceof Context app
+                            && ControlActivity.SYSTEM_UI.equals(app.getPackageName())) {
+                        safeInit("initializeWallpaper(before)", () -> initializeWallpaper(app));
                     }
-                });
-                addHook(installed, blurUpdate, updateHook(true));
-                addHook(installed, colorUpdate, updateHook(false));
-                ThemeColors.install(ControlActivity.SYSTEM_UI, () -> lockWallpaper);
-                rowBlur.install(installed);
-                panelTint.install(installed);
-                outline.install(installed);
-                headsUp.install(installed);
-                installOptional(installed, (loader, hooks) ->
-                        headsUp.installFullScreenBannerAppearance(loader, hooks,
-                                () -> systemUiModificationsEnabled() && activeStyle != Style.OFF));
-                shadeDetails.install(installed);
-                installControlCenterTheme(installed);
-                installOptional(installed, lockGlass::installState);
-                installOptional(installed, lockGlass::installKeyguardState);
-                installOptional(installed, outline::installLockBackground);
-                installOptional(installed, lockGlass::installCapsule);
-                installOptional(installed, lockGlass::installMedia);
-                installOptional(installed, lockGlass::installMediaArtwork);
-                installOptional(installed, lockGlass::installCardPosition);
-                installOptional(installed, fluidCloud::install);
-                installOptional(installed, lockBouncer::install);
-                installOptional(installed, lockBouncer::installContainer);
-                installOptional(installed, lockBouncer::installNumericKeys);
-                installOptional(installed, lockBouncer::installAutoBlur);
-                installOptional(installed, lockBouncer::installKeyguardEngineTransition);
-                installOptional(installed, lockBouncer::installImageWallpaper);
-                installOptional(installed, (loader, hooks) -> hooks.add(lockArtwork.install(loader)));
-                installOptional(installed, lockPageBgSync::install);
-                installOptional(installed, lockStyles::install);
-                installOptional(installed, lockSignature::installLegacy);
-                installOptional(installed, lockSignature::installModern);
-                installOptional(installed, lockShortcuts::installSelectionVisibility);
-                installOptional(installed, lockShortcuts::installSlotDeduplication);
-                installOptional(installed, lockShortcuts::installTouch);
-                installOptional(installed, lockShortcuts::installThemeEntrance);
-                installOptional(installed, lockShortcuts::installAppearance);
-                installOptional(installed, lockCharging::install);
-                installOptional(installed, outline::installLockOverlay);
-                installOptional(installed, shutdownAppearance::install);
-                installOptional(installed, sideGestureAppearance::install);
-                installOptional(installed, this::installDynamicLightPanelHooks);
-                addHook(installed, applicationCreate, new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        initializeWallpaper((Context) param.thisObject);
-                    }
+                }
 
-                    @Override
-                    protected void afterHookedMethod(MethodHookParam param) {
-                        if (!param.hasThrowable()) {
-                            registerControls((Context) param.thisObject);
-                        }
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!param.hasThrowable() && param.thisObject instanceof Context app
+                            && ControlActivity.SYSTEM_UI.equals(app.getPackageName())) {
+                        registerControls(app);
                     }
+                }
+            });
+            if (support != null && blurUpdate != null && colorUpdate != null) {
+                installOptional(installed, (l, hooks) -> {
+                    addHook(hooks, support, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            if (!Boolean.TRUE.equals(notificationCall.get())
+                                    || param.hasThrowable() || !Boolean.FALSE.equals(param.getResult())) {
+                                return;
+                            }
+                            if (canApplyStyle(activeStyle, (Context) param.args[0])) {
+                                param.setResult(true);
+                            }
+                        }
+                    });
+                    addHook(hooks, blurUpdate, updateHook(true));
+                    addHook(hooks, colorUpdate, updateHook(false));
                 });
-                deoptimizeCallers();
-                fingerprintTheme.install(loader);
-                try {
-                    panelTint.installLockWallpaper(loader, this::systemUiModificationsEnabled,
-                            () -> lockWallpaper, () -> activeStyle,
-                            () -> tileBlurStyleEnabled && activeStyle != Style.OFF && !themeInGlass,
-                            installed);
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-                    XposedBridge.log(unavailable);
-                }
-                headsUp.installThemeColors(() -> ThemeColors.accent(lockWallpaper));
-            } catch (RuntimeException | LinkageError error) {
-                for (XC_MethodHook.Unhook hook : installed) {
-                    hook.unhook();
-                }
-                throw error;
+            }
+            runIsolated("ThemeColors (SystemUI)",
+                    () -> ThemeColors.install(ControlActivity.SYSTEM_UI, () -> lockWallpaper));
+            if (rowBlur != null) {
+                installOptional(installed, (l, hooks) -> rowBlur.install(hooks));
+            }
+            if (panelTint != null) {
+                installOptional(installed, (l, hooks) -> panelTint.install(hooks));
+            }
+            if (outline != null) {
+                installOptional(installed, (l, hooks) -> outline.install(hooks));
+            }
+            if (headsUp != null) {
+                installOptional(installed, (l, hooks) -> headsUp.install(hooks));
+                installOptional(installed, (l, hooks) ->
+                        headsUp.installFullScreenBannerAppearance(l, hooks,
+                                () -> systemUiModificationsEnabled() && activeStyle != Style.OFF));
+            }
+            if (shadeDetails != null) {
+                installOptional(installed, (l, hooks) -> shadeDetails.install(hooks));
+            }
+            installControlCenterTheme(installed);
+            installOptional(installed, lockGlass::installState);
+            installOptional(installed, lockGlass::installKeyguardState);
+            if (outline != null) {
+                installOptional(installed, outline::installLockBackground);
+            }
+            installOptional(installed, lockGlass::installCapsule);
+            installOptional(installed, lockGlass::installMedia);
+            installOptional(installed, lockGlass::installMediaArtwork);
+            installOptional(installed, lockGlass::installCardPosition);
+            installOptional(installed, fluidCloud::install);
+            installOptional(installed, lockBouncer::install);
+            installOptional(installed, lockBouncer::installContainer);
+            installOptional(installed, lockBouncer::installNumericKeys);
+            installOptional(installed, lockBouncer::installAutoBlur);
+            installOptional(installed, lockBouncer::installKeyguardEngineTransition);
+            installOptional(installed, lockBouncer::installImageWallpaper);
+            installOptional(installed, (l, hooks) -> hooks.add(lockArtwork.install(l)));
+            installOptional(installed, lockPageBgSync::install);
+            installOptional(installed, lockStyles::install);
+            installOptional(installed, lockSignature::installLegacy);
+            installOptional(installed, lockSignature::installModern);
+            installOptional(installed, lockShortcuts::installSelectionVisibility);
+            installOptional(installed, lockShortcuts::installSlotDeduplication);
+            installOptional(installed, lockShortcuts::installTouch);
+            installOptional(installed, lockShortcuts::installThemeEntrance);
+            installOptional(installed, lockShortcuts::installAppearance);
+            installOptional(installed, lockCharging::install);
+            if (outline != null) {
+                installOptional(installed, outline::installLockOverlay);
+            }
+            installOptional(installed, shutdownAppearance::install);
+            installOptional(installed, sideGestureAppearance::install);
+            installOptional(installed, this::installDynamicLightPanelHooks);
+            deoptimizeCallers();
+            safeInit("fingerprintTheme.install", () -> fingerprintTheme.install(loader));
+            if (panelTint != null) {
+                installOptional(installed, (l, hooks) ->
+                        panelTint.installLockWallpaper(l, this::systemUiModificationsEnabled,
+                                () -> lockWallpaper, () -> activeStyle,
+                                () -> tileBlurStyleEnabled && activeStyle != Style.OFF && !themeInGlass,
+                                hooks));
+            }
+            if (headsUp != null) {
+                safeInit("headsUp.installThemeColors",
+                        () -> headsUp.installThemeColors(() -> ThemeColors.accent(lockWallpaper)));
             }
         }
 
@@ -514,7 +614,56 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             };
         }
 
+        private static void safeInit(String tag, Runnable action) {
+            try {
+                action.run();
+            } catch (Throwable error) {
+                XposedBridge.log("NotificationGlass: init failed for " + tag);
+                XposedBridge.log(error);
+            }
+        }
+
+        private void refreshOutline() {
+            if (outline != null) {
+                outline.refresh();
+            }
+        }
+
+        private void refreshHeadsUp() {
+            if (headsUp != null) {
+                headsUp.refresh();
+            }
+        }
+
+        private void refreshPanelTint() throws ReflectiveOperationException {
+            if (panelTint != null) {
+                panelTint.refresh();
+            }
+        }
+
+        private void refreshPanelTintTheme() throws ReflectiveOperationException {
+            if (panelTint != null) {
+                panelTint.refreshTheme();
+            }
+        }
+
+        private void refreshRowBlur() throws ReflectiveOperationException {
+            if (rowBlur != null) {
+                rowBlur.refresh();
+            }
+        }
+
+        private void refreshShadeDetails() throws ReflectiveOperationException {
+            if (shadeDetails != null) {
+                shadeDetails.refresh();
+            }
+        }
+
         private void registerControls(Context app) {
+            if (!controlsRegistered.compareAndSet(false, true)) {
+                return;
+            }
+            boolean receiverRegistered = false;
             try {
                 themeFlag = app.getResources().getIdentifier(
                         THEME_FLAG, "bool", ControlActivity.SYSTEM_UI);
@@ -532,10 +681,6 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 volumeStyle = ThemePreferences.readVolumeStyle(app);
                 powerSliderStyle = ThemePreferences.readPowerSliderStyle(app);
                 qsCornerRadiusDp = ThemePreferences.readQsCornerRadius(app);
-                volume.initialize(app.getResources());
-                initializeWallpaper(app);
-                GlassDynamicLight.setModulePaused(!systemUiModificationsEnabled());
-                GlassDynamicLight.onMaterialParamsChanged(app, MaterialParams.current());
                 darkTheme = Boolean.TRUE.equals(ThemePreferences.read(app));
                 fingerprintThemeEnabled = ThemePreferences.readFingerprintTheme(app);
                 fingerprintThemeStyleEnabled = ThemePreferences.readFingerprintThemeStyle(app);
@@ -557,37 +702,6 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 lockPageOrder = ThemePreferences.parseLockPageOrder(
                         ThemePreferences.readLockPageOrder(app), lockCustomPage);
                 wallpaperEffectMode = ThemePreferences.readWallpaperEffect(app);
-                lockBouncer.setUseNativeLockWallpaper(lockPageBgSync::shouldUseNativeLockWallpaper);
-                lockBouncer.setNativePresetWallpaper(() -> lockStyles.presetWallpaper(app));
-                lockBouncer.setActiveThemeWallpaper(() -> lockPageBgSync.currentThemeBouncerWallpaper(
-                        lockWallpaper == null ? 0 : lockWallpaper.portraitVariant()));
-                lockBouncer.setDesktopWallpaperEnabled(this::systemUiModificationsEnabled);
-                lockBouncer.setOnBouncerStateChanged(lockPageBgSync::syncCustomPageViews);
-                lockGlass.setOnStateChanged(() -> {
-                    fluidCloud.refresh();
-                    lockShortcuts.refreshAppearance();
-                    lockPageBgSync.syncCustomPageViews();
-                    lockCharging.onSleepStateChanged();
-                    GlassDynamicLight.setDozing(lockGlass.isDozing());
-                });
-                lockPageBgSync.setOnSleepStateChanged(lockCharging::onSleepStateChanged);
-                lockPageBgSync.setOnDisplayWallpaperChanged(lockBouncer::refresh);
-                lockPageBgSync.setChargingControls(
-                        () -> !systemUiModificationsEnabled() || lockThemeChargingEnabled,
-                        lockCharging::isThemeChargingVisible,
-                        lockCharging::dismissForTap);
-                lockPageBgSync.setWidgetStyleFollow(
-                        () -> systemUiModificationsEnabled() && lockWidgetStyleFollow,
-                        () -> iconStyleMode,
-                        () -> LockWallpaper.resolveControlCenterAccent(app),
-                        () -> lockWallpaper != null
-                                ? lockWallpaper.ornamentType()
-                                : LockWallpaper.resolveControlCenterOrnament(app));
-                lockPageBgSync.setChibiFollowEnabled(
-                        () -> ThemePreferences.readChibiWallpaperFollow(app));
-                lockPageBgSync.initialize(app);
-                registerSystemAodObserver(app);
-                schedulePanoramicAodSync();
                 lockFollow = ThemePreferences.readLockFollow(app);
                 lockThemeChargingEnabled = ThemePreferences.readLockThemeCharging(app);
                 chibiCharge = ThemePreferences.readChibiCharge(app);
@@ -598,28 +712,118 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 tileLiquidGlassEnabled = ThemePreferences.readTileLiquidGlass(app);
                 sliderLiquidEffectEnabled = ThemePreferences.readSliderLiquidEffect(app);
                 tileBlurStyleEnabled = ThemePreferences.readTileBlurStyle(app);
-                syncControlCenterModifiers();
                 phoneArtEnabled = ThemePreferences.readPhoneArt(app);
-                decoration.setPhoneArt(phoneArtEnabled);
-                lockGlass.initialize(app.getSystemService(KeyguardManager.class));
-                refreshLockShortcuts();
-                backgrounds.setFollowNightMode(darkTheme);
-                fingerprintTheme.attach(app);
-                syncFingerprintThemeState();
-                decoration.initialize(app);
-                lockCharging.initialize(app);
-                LockArtworkOwner.watchStandalone(app, installed -> {
-                    standaloneArtwork = installed;
-                    lockArtwork.refreshViews();
-                });
-                lockArtwork.initialize(app);
-                if (controlCenterTheme != null) {
-                    controlCenterTheme.initialize(app.getResources());
+
+                // Register control receiver before subsystem initializers so ControlActivity always communicates.
+                try {
+                    app.registerReceiver(new BroadcastReceiver() {
+                        @Override
+                        public void onReceive(Context receiverContext, Intent intent) {
+                            if (!ControlActivity.CONTROL.equals(intent.getAction())) {
+                                return;
+                            }
+                            if (isOrderedBroadcast() && (intent.hasExtra(ControlActivity.SHORTCUT_SIDE)
+                                    || intent.hasExtra(ControlActivity.SHORTCUT_QUERY))) {
+                                respondToShortcut(goAsync(), intent, receiverContext);
+                                return;
+                            }
+                            if (isOrderedBroadcast() && intent.hasExtra(ControlActivity.SYSTEM_LOCK_STYLE_ACTION)) {
+                                respondToSystemLockStyle(goAsync(), intent, receiverContext);
+                                return;
+                            }
+                            if (isOrderedBroadcast() && intent.hasExtra(ControlActivity.APPLY_BUILTIN_THEME_PATH)) {
+                                respondToBuiltInThemeApply(goAsync(), intent, receiverContext);
+                                return;
+                            }
+                            String status = handleControl(intent);
+                            if (isOrderedBroadcast()) {
+                                if (intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_START)
+                                        || intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_END)
+                                        || intent.getBooleanExtra(ControlActivity.RESET_DEFAULTS, false)) {
+                                    respondToImportShortcuts(goAsync(), intent, receiverContext, status);
+                                    return;
+                                }
+                                setResult(Activity.RESULT_OK, status, null);
+                            }
+                        }
+                    }, new IntentFilter(ControlActivity.CONTROL), ControlActivity.PERMISSION, null,
+                            Context.RECEIVER_EXPORTED);
+                    receiverRegistered = true;
+                } catch (Throwable error) {
+                    XposedBridge.log("NotificationGlass: failed to register control receiver");
+                    XposedBridge.log(error);
                 }
-                backgrounds.updateNightMode(app.getResources().getConfiguration().uiMode
-                        & Configuration.UI_MODE_NIGHT_MASK);
-                refreshVolumeStyle();
-                app.registerComponentCallbacks(new ComponentCallbacks() {
+
+                safeInit("volume.initialize", () -> volume.initialize(app.getResources()));
+                safeInit("initializeWallpaper", () -> initializeWallpaper(app));
+                safeInit("GlassDynamicLight", () -> {
+                    GlassDynamicLight.setModulePaused(!systemUiModificationsEnabled());
+                    GlassDynamicLight.onMaterialParamsChanged(app, MaterialParams.current());
+                });
+                safeInit("lockPageBgSync", () -> {
+                    lockBouncer.setUseNativeLockWallpaper(lockPageBgSync::shouldUseNativeLockWallpaper);
+                    lockBouncer.setNativePresetWallpaper(() -> lockStyles.presetWallpaper(app));
+                    lockBouncer.setActiveThemeWallpaper(() -> lockPageBgSync.currentThemeBouncerWallpaper(
+                            lockWallpaper == null ? 0 : lockWallpaper.portraitVariant()));
+                    lockBouncer.setDesktopWallpaperEnabled(this::systemUiModificationsEnabled);
+                    lockBouncer.setOnBouncerStateChanged(lockPageBgSync::syncCustomPageViews);
+                    lockGlass.setOnStateChanged(() -> {
+                        fluidCloud.refresh();
+                        lockShortcuts.refreshAppearance();
+                        lockPageBgSync.syncCustomPageViews();
+                        lockCharging.onSleepStateChanged();
+                        GlassDynamicLight.setDozing(lockGlass.isDozing());
+                    });
+                    lockPageBgSync.setOnSleepStateChanged(lockCharging::onSleepStateChanged);
+                    lockPageBgSync.setOnDisplayWallpaperChanged(lockBouncer::refresh);
+                    lockPageBgSync.setChargingControls(
+                            () -> !systemUiModificationsEnabled() || lockThemeChargingEnabled,
+                            lockCharging::isThemeChargingVisible,
+                            lockCharging::dismissForTap);
+                    lockPageBgSync.setWidgetStyleFollow(
+                            () -> systemUiModificationsEnabled() && lockWidgetStyleFollow,
+                            () -> iconStyleMode,
+                            () -> LockWallpaper.resolveControlCenterAccent(app),
+                            () -> lockWallpaper != null
+                                    ? lockWallpaper.ornamentType()
+                                    : LockWallpaper.resolveControlCenterOrnament(app));
+                    lockPageBgSync.setChibiFollowEnabled(
+                            () -> ThemePreferences.readChibiWallpaperFollow(app));
+                    lockPageBgSync.initialize(app);
+                });
+                safeInit("panoramicAod", () -> {
+                    registerSystemAodObserver(app);
+                    schedulePanoramicAodSync();
+                });
+                safeInit("syncControlCenterModifiers", this::syncControlCenterModifiers);
+                safeInit("decoration.setPhoneArt", () -> decoration.setPhoneArt(phoneArtEnabled));
+                safeInit("lockGlass.initialize", () -> {
+                    lockGlass.initialize(app.getSystemService(KeyguardManager.class));
+                    refreshLockShortcuts();
+                });
+                safeInit("backgrounds.setFollowNightMode", () -> backgrounds.setFollowNightMode(darkTheme));
+                safeInit("fingerprintTheme.attach", () -> {
+                    fingerprintTheme.attach(app);
+                    syncFingerprintThemeState();
+                });
+                safeInit("decoration.initialize", () -> decoration.initialize(app));
+                safeInit("lockCharging.initialize", () -> lockCharging.initialize(app));
+                safeInit("lockArtwork.initialize", () -> {
+                    LockArtworkOwner.watchStandalone(app, installed -> {
+                        standaloneArtwork = installed;
+                        lockArtwork.refreshViews();
+                    });
+                    lockArtwork.initialize(app);
+                });
+                if (controlCenterTheme != null) {
+                    safeInit("controlCenterTheme.initialize",
+                            () -> controlCenterTheme.initialize(app.getResources()));
+                }
+                safeInit("backgrounds.updateNightMode", () ->
+                        backgrounds.updateNightMode(app.getResources().getConfiguration().uiMode
+                                & Configuration.UI_MODE_NIGHT_MASK));
+                safeInit("refreshVolumeStyle", this::refreshVolumeStyle);
+                safeInit("componentCallbacks", () -> app.registerComponentCallbacks(new ComponentCallbacks() {
                     @Override
                     public void onConfigurationChanged(Configuration configuration) {
                         onSystemUiModeChanged(configuration.uiMode & Configuration.UI_MODE_NIGHT_MASK);
@@ -627,40 +831,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
 
                     @Override
                     public void onLowMemory() {}
-                });
-                app.registerReceiver(new BroadcastReceiver() {
-                    @Override
-                    public void onReceive(Context receiverContext, Intent intent) {
-                        if (!ControlActivity.CONTROL.equals(intent.getAction())) {
-                            return;
-                        }
-                        if (isOrderedBroadcast() && (intent.hasExtra(ControlActivity.SHORTCUT_SIDE)
-                                || intent.hasExtra(ControlActivity.SHORTCUT_QUERY))) {
-                            respondToShortcut(goAsync(), intent, receiverContext);
-                            return;
-                        }
-                        if (isOrderedBroadcast() && intent.hasExtra(ControlActivity.SYSTEM_LOCK_STYLE_ACTION)) {
-                            respondToSystemLockStyle(goAsync(), intent, receiverContext);
-                            return;
-                        }
-                        if (isOrderedBroadcast() && intent.hasExtra(ControlActivity.APPLY_BUILTIN_THEME_PATH)) {
-                            respondToBuiltInThemeApply(goAsync(), intent, receiverContext);
-                            return;
-                        }
-                        String status = handleControl(intent);
-                        if (isOrderedBroadcast()) {
-                            if (intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_START)
-                                    || intent.hasExtra(ControlActivity.IMPORT_SHORTCUT_END)
-                                    || intent.getBooleanExtra(ControlActivity.RESET_DEFAULTS, false)) {
-                                respondToImportShortcuts(goAsync(), intent, receiverContext, status);
-                                return;
-                            }
-                            setResult(Activity.RESULT_OK, status, null);
-                        }
-                    }
-                }, new IntentFilter(ControlActivity.CONTROL), ControlActivity.PERMISSION, null,
-                        Context.RECEIVER_EXPORTED);
-                try {
+                }));
+                safeInit("screenFilterReceiver", () -> {
                     IntentFilter screenFilter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
                     screenFilter.addAction(Intent.ACTION_SCREEN_ON);
                     app.registerReceiver(new BroadcastReceiver() {
@@ -676,11 +848,12 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                             }
                         }
                     }, screenFilter, Context.RECEIVER_NOT_EXPORTED);
-                } catch (RuntimeException ignored) {
+                });
+                safeInit("applyWhenShadeReady", this::applyWhenShadeReady);
+            } catch (Throwable error) {
+                if (!receiverRegistered) {
+                    context = null;
                 }
-                applyWhenShadeReady();
-            } catch (RuntimeException error) {
-                context = null;
                 XposedBridge.log(error);
             }
         }
@@ -1055,7 +1228,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 updateWallpaperColors();
                 shutdownAppearance.refresh();
                 volume.refresh();
-                outline.refresh();
+                refreshOutline();
                 lockGlass.refresh();
                 refreshNightAppearance(false);
                 if (accentChanged || variantChanged) {
@@ -1140,8 +1313,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 bannerSaved = ThemePreferences.writeBannerSync(context, next);
                 if (bannerSaved && bannerSync != next) {
                     bannerSync = next;
-                    headsUp.refresh();
-                    outline.refresh();
+                    refreshHeadsUp();
+                    refreshOutline();
                 }
             }
             boolean fluidCloudGlassSaved = true;
@@ -1155,8 +1328,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         fluidCloudStyle = applied;
                         lockGlass.refresh();
                         fluidCloud.refresh();
-                        outline.refresh();
-                        headsUp.refresh();
+                        refreshOutline();
+                        refreshHeadsUp();
                     }
                 }
             } else if (intent.hasExtra(ControlActivity.FLUID_CLOUD_GLASS)) {
@@ -1168,8 +1341,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         fluidCloudStyle = applied;
                         lockGlass.refresh();
                         fluidCloud.refresh();
-                        outline.refresh();
-                        headsUp.refresh();
+                        refreshOutline();
+                        refreshHeadsUp();
                     }
                 }
             }
@@ -1184,8 +1357,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         lockIslandStyle = applied;
                         lockGlass.refresh();
                         fluidCloud.refresh();
-                        outline.refresh();
-                        headsUp.refresh();
+                        refreshOutline();
+                        refreshHeadsUp();
                     }
                 }
             } else if (intent.hasExtra(ControlActivity.LOCK_NOTIFICATION_GLASS)) {
@@ -1197,8 +1370,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         lockIslandStyle = applied;
                         lockGlass.refresh();
                         fluidCloud.refresh();
-                        outline.refresh();
-                        headsUp.refresh();
+                        refreshOutline();
+                        refreshHeadsUp();
                     }
                 }
             }
@@ -1243,7 +1416,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 followSaved = ThemePreferences.writeLockFollow(context, next);
                 if (followSaved && lockFollow != next) {
                     lockFollow = next;
-                    outline.refresh();
+                    refreshOutline();
                     refreshVolumeStyle();
                     lockPageBgSync.refreshViews();
                     GlobalIconStyle.refreshCurrentProcess(context);
@@ -1359,7 +1532,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 if (tileBlurStyleSaved) {
                     tileBlurStyleEnabled = next;
                     try {
-                        panelTint.refresh();
+                        refreshPanelTint();
                     } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                         XposedBridge.log(error);
                     }
@@ -1689,13 +1862,13 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 if (lockWallpaper != null) {
                     lockWallpaper.refresh();
                 }
-                outline.refresh();
+                refreshOutline();
                 lockGlass.refresh();
                 fluidCloud.refresh();
                 shutdownAppearance.refresh();
                 refreshVolumeStyle();
                 try {
-                    shadeDetails.refresh();
+                    refreshShadeDetails();
                 } catch (ReflectiveOperationException error) {
                     XposedBridge.log(error);
                 }
@@ -1711,16 +1884,16 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 if (lockWallpaper != null) {
                     lockWallpaper.refresh();
                 }
-                outline.refresh();
+                refreshOutline();
                 fluidCloud.refresh();
                 shutdownAppearance.refresh();
                 volume.refresh();
                 try {
-                    panelTint.refresh();
+                    refreshPanelTint();
                 } catch (ReflectiveOperationException ignored) {
                 }
                 try {
-                    shadeDetails.refresh();
+                    refreshShadeDetails();
                 } catch (ReflectiveOperationException error) {
                     XposedBridge.log(error);
                 }
@@ -1929,7 +2102,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 lockPageBgSync.refreshViews();
                 GlobalIconStyle.refreshCurrentProcess(context);
                 syncFingerprintThemeState();
-                outline.refresh();
+                refreshOutline();
                 shutdownAppearance.refresh();
             }
             if (!surfacesSaved) {
@@ -2019,11 +2192,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private boolean restoreShadeAndSurfaces() {
             boolean restored = restore(latestInputs);
             try {
-                panelTint.refreshTheme();
-                outline.refresh();
+                refreshPanelTintTheme();
+                refreshOutline();
                 refreshControlCenter(false);
-                shadeDetails.refresh();
-                headsUp.refresh();
+                refreshShadeDetails();
+                refreshHeadsUp();
                 lockGlass.refresh();
                 fluidCloud.refresh();
                 if (controlCenterTheme != null) {
@@ -2141,7 +2314,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             characterArtEnabled = enabled;
             syncControlCenterModifiers();
-            outline.refresh();
+            refreshOutline();
             refreshVolumeStyle();
             if (systemUiModificationsEnabled() && controlCenterTheme != null) {
                 try {
@@ -2165,7 +2338,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             if (lockWallpaper != null) {
                 lockWallpaper.refresh();
             }
-            outline.refresh();
+            refreshOutline();
             refreshVolumeStyle();
             if (systemUiModificationsEnabled() && controlCenterTheme != null) {
                 try {
@@ -2175,7 +2348,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 }
             }
             try {
-                panelTint.refresh();
+                refreshPanelTint();
             } catch (ReflectiveOperationException ignored) {
             }
             return true;
@@ -2188,10 +2361,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             if (lockWallpaper != null) {
                 lockWallpaper.refresh();
             }
-            outline.refresh();
+            refreshOutline();
             refreshVolumeStyle();
             try {
-                panelTint.refresh();
+                refreshPanelTint();
             } catch (ReflectiveOperationException ignored) {
             }
             return true;
@@ -2206,10 +2379,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
             lockPageBgSync.clearMusicDiscCache();
             lockPageBgSync.refreshViews();
-            outline.refresh();
+            refreshOutline();
             refreshVolumeStyle();
             try {
-                panelTint.refresh();
+                refreshPanelTint();
             } catch (ReflectiveOperationException ignored) {
             }
             return true;
@@ -2230,10 +2403,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private String applyOptions() {
             syncControlCenterModifiers();
             if (activeStyle != Style.OFF) {
-                outline.refresh();
+                refreshOutline();
                 refreshVolumeStyle();
                 try {
-                    panelTint.refresh();
+                    refreshPanelTint();
                 } catch (ReflectiveOperationException ignored) {
                 }
                 if (!refreshControlCenter(!themeInGlass)) {
@@ -2299,12 +2472,12 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         recalculate(colorUpdate, inputs.color(), 4, enabled);
                     }
                     if (darkTheme || night || configurationChanged) {
-                        panelTint.refreshTheme();
+                        refreshPanelTintTheme();
                     }
-                    outline.refresh();
-                    rowBlur.refresh();
-                    shadeDetails.refresh();
-                    headsUp.refresh();
+                    refreshOutline();
+                    refreshRowBlur();
+                    refreshShadeDetails();
+                    refreshHeadsUp();
                 }
                 lockGlass.refresh();
                 fluidCloud.refresh();
@@ -2356,13 +2529,13 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             syncControlCenterModifiers();
             try {
                 if (isDarkTheme(context)) {
-                    panelTint.refreshTheme();
+                    refreshPanelTintTheme();
                 }
                 if (requested == Style.GLASS) {
-                    panelTint.refresh();
+                    refreshPanelTint();
                     recalculate(blurUpdate, inputs.blur(), 3, true);
                 } else if (programmatic && !themeInGlass) {
-                    panelTint.refresh();
+                    refreshPanelTint();
                 }
                 if (programmatic) {
                     if (inputs != null) {
@@ -2371,9 +2544,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                         } catch (Throwable ignored) {
                         }
                     }
-                    outline.refresh();
-                    shadeDetails.refresh();
-                    headsUp.refresh();
+                    refreshOutline();
+                    refreshShadeDetails();
+                    refreshHeadsUp();
                     lockGlass.refresh();
                     refreshVolumeStyle();
                     if (controlCenterTheme != null && backgrounds.isApplied() && themeInGlass) {
@@ -2385,10 +2558,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 }
                 recalculate(colorUpdate, inputs.color(), 4, true);
                 if (verifyModes(inputs.blur(), requested)
-                        && (requested != Style.GLASS || rowBlur.refreshAndVerify())) {
-                    outline.refresh();
-                    shadeDetails.refresh();
-                    headsUp.refresh();
+                        && (requested != Style.GLASS || rowBlur == null || rowBlur.refreshAndVerify())) {
+                    refreshOutline();
+                    refreshShadeDetails();
+                    refreshHeadsUp();
                     lockGlass.refresh();
                     refreshVolumeStyle();
                     if (controlCenterTheme != null && backgrounds.isApplied()
@@ -2427,15 +2600,15 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 XposedBridge.log(error);
             }
             try {
-                if (previous == Style.GLASS) {
-                    rowBlur.refresh();
+                if (previous == Style.GLASS && rowBlur != null) {
+                    refreshRowBlur();
                     rowBlur.trackClearAllProxy(null);
                 }
-                panelTint.refreshTheme();
-                outline.refresh();
+                refreshPanelTintTheme();
+                refreshOutline();
                 refreshControlCenter(false);
-                shadeDetails.refresh();
-                headsUp.refresh();
+                refreshShadeDetails();
+                refreshHeadsUp();
                 lockGlass.refresh();
                 fluidCloud.refresh();
                 refreshVolumeStyle();
@@ -2454,6 +2627,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private boolean verifyModes(Object[] inputs, Style requested) throws ReflectiveOperationException {
+            if (inputs == null || flowValue == null || blurMode == null || colorMode == null) {
+                return false;
+            }
             Object controller = inputs[0];
             Object blur = flowValue.invoke(blurMode.invoke(controller));
             Object color = flowValue.invoke(colorMode.invoke(controller));
@@ -2475,7 +2651,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
 
         private void recalculate(Method method, Object[] snapshot, int disabledIndex, boolean useGlass)
                 throws Throwable {
-            if (snapshot == null) {
+            if (method == null || snapshot == null) {
                 return;
             }
             Object[] args = snapshot.clone();
@@ -2636,9 +2812,11 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 return false;
             }
             try {
-                return !powerState.getBoolean(powerObserver.invoke(null))
-                        && Boolean.FALSE.equals(gaussianDisabled.invoke(null))
-                        && Boolean.TRUE.equals(animLevel.invoke(null, candidate, false));
+                boolean superPower = powerState != null && powerObserver != null
+                        && powerState.getBoolean(powerObserver.invoke(null));
+                boolean gaussOff = gaussianDisabled != null
+                        && Boolean.TRUE.equals(gaussianDisabled.invoke(null));
+                return !superPower && !gaussOff && animLevel.evaluate(candidate);
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                 return false;
             }
@@ -2647,16 +2825,33 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private void deoptimizeCallers() {
             try {
                 Method deopt = XposedBridge.class.getMethod("deoptimizeMethod", Member.class);
-                Method collector = exact(load(loader, CONTROLLER + "$start$2$2"),
-                        "invokeSuspend", Object.class);
-                for (Method method : new Method[] {collector, blurUpdate, colorUpdate}) {
-                    deopt.invoke(null, method);
+                try {
+                    Method collector = exact(load(loader, CONTROLLER + "$start$2$2"),
+                            "invokeSuspend", Object.class);
+                    deopt.invoke(null, collector);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
                 }
-                rowBlur.deoptimizeCallers(loader, deopt);
-                panelTint.deoptimizeCallers(deopt);
-                outline.deoptimizeCallers(deopt);
-                headsUp.deoptimizeCallers(deopt);
-                shadeDetails.deoptimizeCallers(deopt);
+                if (blurUpdate != null) {
+                    deopt.invoke(null, blurUpdate);
+                }
+                if (colorUpdate != null) {
+                    deopt.invoke(null, colorUpdate);
+                }
+                if (rowBlur != null) {
+                    rowBlur.deoptimizeCallers(loader, deopt);
+                }
+                if (panelTint != null) {
+                    panelTint.deoptimizeCallers(deopt);
+                }
+                if (outline != null) {
+                    outline.deoptimizeCallers(deopt);
+                }
+                if (headsUp != null) {
+                    headsUp.deoptimizeCallers(deopt);
+                }
+                if (shadeDetails != null) {
+                    shadeDetails.deoptimizeCallers(deopt);
+                }
                 if (controlCenterTheme != null) {
                     controlCenterTheme.deoptimizeCallers(loader, deopt);
                 }

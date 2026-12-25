@@ -250,14 +250,12 @@ final class ThemeColors {
         if (!FAST_SCROLLER_INSTALLED.compareAndSet(false, true)) {
             return;
         }
+        boolean installedAny = false;
+        ClassLoader loader = Resources.class.getClassLoader();
         try {
-            ClassLoader loader = Resources.class.getClassLoader();
             Class<?> ext = GlassModule.load(loader, "android.content.res.ResourcesImplExt");
-            Class<?> impl = GlassModule.load(loader, "android.content.res.ResourcesImpl");
             Method overlay = GlassModule.exact(ext, "loadOverlayDrawable", Resources.class, TypedValue.class,
                     int.class);
-            Method loadDrawable = GlassModule.exact(impl, "loadDrawable", Resources.class, TypedValue.class,
-                    int.class, int.class, Resources.Theme.class, boolean.class);
             GlassModule.addHook(new ArrayList<>(), overlay, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
@@ -276,37 +274,49 @@ final class ThemeColors {
                     }
                 }
             });
-            GlassModule.addHook(new ArrayList<>(), loadDrawable, new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.hasThrowable() || !(param.getResult() instanceof Drawable original)
-                            || original instanceof FastScrollerDrawable) {
-                        return;
-                    }
-                    Resources resources = (Resources) param.args[0];
-                    int id = (int) param.args[2];
-                    try {
-                        String entry = resources.getResourceEntryName(id);
-                        if (!NATIVE_FAST_SCROLLER.contains(entry)) {
+            installedAny = true;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            XposedBridge.log(unavailable);
+        }
+        try {
+            Class<?> impl = GlassModule.load(loader, "android.content.res.ResourcesImpl");
+            Method loadDrawable = ScrimCompat.resolveLoadDrawable(impl);
+            if (loadDrawable != null) {
+                GlassModule.addHook(new ArrayList<>(), loadDrawable, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.hasThrowable() || !(param.getResult() instanceof Drawable original)
+                                || original instanceof FastScrollerDrawable) {
                             return;
                         }
-                        boolean union = "coui_fast_scroller_union".equals(entry);
-                        boolean night = (resources.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                                == Configuration.UI_MODE_NIGHT_YES;
-                        FastScrollerDrawable styled = new FastScrollerDrawable(original, wallpaper, union, night);
-                        LockWallpaper follow = wallpaper.get();
-                        if (follow != null) {
-                            follow.track(styled);
+                        Resources resources = (Resources) param.args[0];
+                        int id = (int) param.args[2];
+                        try {
+                            String entry = resources.getResourceEntryName(id);
+                            if (!NATIVE_FAST_SCROLLER.contains(entry)) {
+                                return;
+                            }
+                            boolean union = "coui_fast_scroller_union".equals(entry);
+                            boolean night = (resources.getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                                    == Configuration.UI_MODE_NIGHT_YES;
+                            FastScrollerDrawable styled = new FastScrollerDrawable(original, wallpaper, union, night);
+                            LockWallpaper follow = wallpaper.get();
+                            if (follow != null) {
+                                follow.track(styled);
+                            }
+                            param.setResult(styled);
+                        } catch (Resources.NotFoundException unrecognized) {
+                            // Keep the original asset.
                         }
-                        param.setResult(styled);
-                    } catch (Resources.NotFoundException unrecognized) {
-                        // Keep the original asset.
                     }
-                }
-            });
+                });
+                installedAny = true;
+            }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
-            FAST_SCROLLER_INSTALLED.set(false);
             XposedBridge.log(unavailable);
+        }
+        if (!installedAny) {
+            FAST_SCROLLER_INSTALLED.set(false);
         }
     }
 

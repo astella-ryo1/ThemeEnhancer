@@ -288,8 +288,7 @@ final class AppThemeBackgrounds {
     private void installWallpaperHooks() throws ReflectiveOperationException {
         Method attach = GlassModule.exact(Application.class, "attach", Context.class);
         Class<?> impl = GlassModule.load(Resources.class.getClassLoader(), "android.content.res.ResourcesImpl");
-        Method drawable = GlassModule.exact(impl, "loadDrawable", Resources.class, TypedValue.class,
-                int.class, int.class, Resources.Theme.class, boolean.class);
+        Method drawable = ScrimCompat.resolveLoadDrawable(impl);
         List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
         try {
             GlassModule.addHook(hooks, attach, new XC_MethodHook() {
@@ -302,50 +301,52 @@ final class AppThemeBackgrounds {
                     }
                 }
             });
-            GlassModule.addHook(hooks, drawable, new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    LockWallpaper wallpaper = lockWallpaper;
-                    TypedValue value = (TypedValue) param.args[1];
-                    if (wallpaper == null || param.hasThrowable()
-                            || !(param.getResult() instanceof Drawable original)) {
-                        return;
-                    }
-                    Resources resources = (Resources) param.args[0];
-                    int id = (int) param.args[2];
-                    Drawable card = CardAppearance.resource(packageName, resources, id, original, wallpaper);
-                    if (card != original) {
-                        param.setResult(card);
-                        return;
-                    }
-                    if (value.string == null) {
-                        return;
-                    }
-                    String path = value.string.toString();
-                    boolean preferenceList = SETTINGS.equals(packageName)
-                            && path.contains("/coui_list_preference_bg.");
-                    if (!preferenceList && !path.contains("/coui_window_background")) {
-                        return;
-                    }
-                    try {
-                        String name = resources.getResourceEntryName(id);
-                        boolean listBackground = preferenceList && "coui_list_preference_bg".equals(name);
-                        if ((listBackground || WINDOWS.contains(name))
-                                && packageName.equals(resources.getResourcePackageName(id))) {
-                            if (SETTINGS.equals(packageName)) {
-                                param.setResult(wallpaper.wrapSettings(original, () -> dimWallpaper(resources),
-                                        () -> settingsBackgroundAllowed(resources)));
-                            } else {
-                                boolean themed = original instanceof DimmedSurface
-                                        || isBitmapSurface(original.getCurrent());
-                                param.setResult(wallpaper.wrap(original, themed, () -> dimWallpaper(resources)));
-                            }
+            if (drawable != null) {
+                GlassModule.addHook(hooks, drawable, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        LockWallpaper wallpaper = lockWallpaper;
+                        TypedValue value = (TypedValue) param.args[1];
+                        if (wallpaper == null || param.hasThrowable()
+                                || !(param.getResult() instanceof Drawable original)) {
+                            return;
                         }
-                    } catch (Resources.NotFoundException unavailable) {
-                        // Keep the resolved drawable if it cannot be identified.
+                        Resources resources = (Resources) param.args[0];
+                        int id = (int) param.args[2];
+                        Drawable card = CardAppearance.resource(packageName, resources, id, original, wallpaper);
+                        if (card != original) {
+                            param.setResult(card);
+                            return;
+                        }
+                        if (value.string == null) {
+                            return;
+                        }
+                        String path = value.string.toString();
+                        boolean preferenceList = SETTINGS.equals(packageName)
+                                && path.contains("/coui_list_preference_bg.");
+                        if (!preferenceList && !path.contains("/coui_window_background")) {
+                            return;
+                        }
+                        try {
+                            String name = resources.getResourceEntryName(id);
+                            boolean listBackground = preferenceList && "coui_list_preference_bg".equals(name);
+                            if ((listBackground || WINDOWS.contains(name))
+                                    && packageName.equals(resources.getResourcePackageName(id))) {
+                                if (SETTINGS.equals(packageName)) {
+                                    param.setResult(wallpaper.wrapSettings(original, () -> dimWallpaper(resources),
+                                            () -> settingsBackgroundAllowed(resources)));
+                                } else {
+                                    boolean themed = original instanceof DimmedSurface
+                                            || isBitmapSurface(original.getCurrent());
+                                    param.setResult(wallpaper.wrap(original, themed, () -> dimWallpaper(resources)));
+                                }
+                            }
+                        } catch (Resources.NotFoundException unavailable) {
+                            // Keep the resolved drawable if it cannot be identified.
+                        }
                     }
-                }
-            });
+                });
+            }
         } catch (RuntimeException | LinkageError error) {
             hooks.forEach(XC_MethodHook.Unhook::unhook);
             throw error;

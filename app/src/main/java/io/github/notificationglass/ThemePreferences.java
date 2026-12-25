@@ -159,6 +159,93 @@ final class ThemePreferences {
     );
     static final int TOTAL_APP_SCOPE_COUNT = SCOPE_COUNT + THEME_LOCK_SCOPE_PACKAGES.size();
     static final int THEME_LOCK_SCOPES_MASK = ((1 << THEME_LOCK_SCOPE_PACKAGES.size()) - 1) << SCOPE_COUNT;
+    static final String TESTED_DEVICE_MODEL = "PYK110";
+    static final String TESTED_BUILD_DISPLAY = "PYK110_17.0.1.201(CN01)";
+
+    static boolean isTestedDeviceBuild(String model, String display) {
+        return TESTED_DEVICE_MODEL.equals(model) && TESTED_BUILD_DISPLAY.equals(display);
+    }
+
+    static String formatScopeHealthTagline(int totalCount, int checkedCount,
+            boolean probeReceived, boolean moduleActive, int invalidCount) {
+        if (!probeReceived) {
+            return "共 " + totalCount + " 项 · 已选 " + checkedCount + " · 检测中";
+        }
+        if (!moduleActive) {
+            return "共 " + totalCount + " 项 · 已选 " + checkedCount + " · 待激活";
+        }
+        int activeCount = Math.max(0, checkedCount - Math.max(0, invalidCount));
+        return "共 " + totalCount + " 项 · 已选 " + checkedCount + " · 生效 " + activeCount;
+    }
+
+    static boolean shouldAlertInvalidScopes(boolean allowDialog, boolean probeReceived,
+            boolean moduleActive, int effectiveInvalid, int lastAlertedInvalidMask) {
+        return allowDialog && probeReceived && moduleActive
+                && effectiveInvalid != 0 && effectiveInvalid != lastAlertedInvalidMask;
+    }
+
+    static boolean shouldShowPhoneFirstRebootGuide(boolean phoneResponded, boolean phoneEverConfirmed) {
+        return !phoneResponded && !phoneEverConfirmed;
+    }
+
+    static String phoneFirstRebootDialogMessage(boolean otherScopesRestarted) {
+        String base = "「电话服务」属于系统常驻进程，首次启用或刚勾选作用域时无法通过热重启注入，请重启一次手机使其生效（同时确认已在 LSPosed 中勾选「电话服务」）。";
+        return otherScopesRestarted
+                ? "其余所选作用域已正常重启。\n\n" + base
+                : base;
+    }
+
+    static String phoneRestartFallbackMessage(boolean phoneEverConfirmed) {
+        return phoneEverConfirmed
+                ? "电话服务暂未生效，请确认已在 LSPosed 勾选「电话服务」或重启手机重试。"
+                : "电话服务首次注入需重启一次手机方可生效。";
+    }
+
+    static boolean isModuleSwitchAvailable(boolean waiting, boolean moduleActive, boolean customThemeActive) {
+        return !waiting && moduleActive && customThemeActive;
+    }
+
+    static String formatModuleEnabledNote(boolean probeReceived, boolean moduleActive,
+            boolean customThemeActive, boolean moduleChecked) {
+        if (!probeReceived) {
+            return "正在检测模块状态…";
+        }
+        if (!moduleActive) {
+            return "模块未激活 · 请在 LSPosed 启用并重启系统界面";
+        }
+        if (!customThemeActive) {
+            return "主题未适配 · 请先切换至 R17 洛天依主题";
+        }
+        return moduleChecked ? "主题已适配 · 模块已生效" : "主题已适配 · 开启即可生效";
+    }
+
+    static String disabledModuleSwitchHint(boolean probeReceived, boolean moduleActive, boolean customThemeActive) {
+        if (!probeReceived) {
+            return null;
+        }
+        if (!moduleActive) {
+            return "请先在 LSPosed 启用模块、勾选「系统界面」并重启系统界面或手机";
+        }
+        if (!customThemeActive) {
+            return "当前仅适配 R17 洛天依主题，请点击下方「主题管理页面」切换后再开启";
+        }
+        return null;
+    }
+
+    static String formatCurrentThemeNote(String themeName, boolean customThemeActive) {
+        String safeName = themeName == null || themeName.isBlank() ? "默认主题" : themeName;
+        return customThemeActive
+                ? "当前主题：" + safeName
+                : "当前：" + safeName + "（需切换 R17 洛天依主题）";
+    }
+
+    static boolean shouldShowUnactivatedGuide(boolean probeReceived, boolean moduleActive) {
+        return probeReceived && !moduleActive;
+    }
+
+    static String unactivatedGuideMessage() {
+        return "请先在 LSPosed 启用模块并勾选推荐作用域，再点击下方重启系统界面激活（系统框架与电话服务将在下次重启手机后注入）。";
+    }
     // Bit order matches res/values/arrays.xml xposed_scope.
     private static final List<String> MODIFICATION_PACKAGES = List.of(
             "com.android.systemui", "com.android.settings", "com.android.contacts", "com.android.mms",

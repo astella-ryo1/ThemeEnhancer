@@ -58,7 +58,7 @@ final class DefaultShadeDetails {
     private final Method setCorner;
     private final Method createCorner;
     private final Method applyConfig;
-    private final Method wallpaperAnim;
+    private final ScrimCompat.AnimPredicate wallpaperAnim;
     private final Field buttonField;
     private final Field managerField;
     private final Object clearAllType;
@@ -105,7 +105,7 @@ final class DefaultShadeDetails {
         Class<?> backend = GlassModule.load(loader, BLUR + "ViewBlurProxy$BlurType");
         Class<?> round = GlassModule.load(loader, NOTIFY + "base.radius.SmoothRoundEx");
         Class<?> corner = GlassModule.load(loader, "com.oplus.posteffect.params.CornerParams");
-        Class<?> scrim = GlassModule.load(loader, "com.oplusos.systemui.common.util.ScrimUtil");
+        Class<?> scrim = ScrimCompat.loadScrimClass(loader);
         clearAllUpdate = GlassModule.exact(controller, "updatePlatformBlurDrawable$default", controller);
         drawButton = GlassModule.exact(button, "onDraw", Canvas.class);
         buttonField = GlassModule.field(controller, "clearAll");
@@ -119,7 +119,7 @@ final class DefaultShadeDetails {
         setCorner = GlassModule.exact(config, "setGradientStrokeCornerParam", corner);
         createCorner = GlassModule.exact(round, "createDecoratorCornerParams", float.class);
         smoothRound = round.getField("INSTANCE").get(null);
-        wallpaperAnim = GlassModule.exact(scrim, "isBPAnimLevel", boolean.class);
+        wallpaperAnim = ScrimCompat.resolveWallpaperAnimLevel(scrim);
         staticBackend = GlassModule.load(loader, BLUR + "ViewBlurProxy$BlurType$BlurTypePlatformStatic")
                 .getField("INSTANCE").get(null);
         wallpaperBackend = GlassModule.load(loader, BLUR + "ViewBlurProxy$BlurType$BlurTypeBlendWallpaper")
@@ -414,7 +414,7 @@ final class DefaultShadeDetails {
         if (proxy == null) {
             return null;
         }
-        Object backend = Boolean.TRUE.equals(wallpaperAnim.invoke(null, false))
+        Object backend = wallpaperAnim.evaluate(null)
                 ? wallpaperBackend : staticBackend;
         setBlurType.invoke(proxy, backend);
         Object config = getConfig.invoke(proxy);
@@ -444,7 +444,7 @@ final class DefaultShadeDetails {
         if (proxy == null) {
             return null;
         }
-        Object backend = Boolean.TRUE.equals(wallpaperAnim.invoke(null, false))
+        Object backend = wallpaperAnim.evaluate(null)
                 ? wallpaperBackend : staticBackend;
         setBlurType.invoke(proxy, backend);
         Object config = getConfig.invoke(proxy);

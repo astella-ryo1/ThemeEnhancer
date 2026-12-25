@@ -159,8 +159,7 @@ final class ControlCenterTheme {
         themeValue = GlassModule.exact(ext, "getThemeInt", int.class, int.class, int.class);
         getBoolean = GlassModule.exact(Resources.class, "getBoolean", int.class);
         getDrawable = GlassModule.exact(Resources.class, "getDrawable", int.class, Resources.Theme.class);
-        loadDrawable = GlassModule.exact(impl, "loadDrawable", Resources.class,
-                TypedValue.class, int.class, int.class, Resources.Theme.class, boolean.class);
+        loadDrawable = ScrimCompat.resolveLoadDrawable(impl);
         getDrawableForDensity = GlassModule.exact(Resources.class, "getDrawableForDensity",
                 int.class, int.class, Resources.Theme.class);
         getCompatDrawable = GlassModule.exact(GlassModule.load(loader,
@@ -273,36 +272,38 @@ final class ControlCenterTheme {
                 }
             }
         });
-        GlassModule.addHook(hooks, loadDrawable, new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                Resources live = (Resources) param.args[0];
-                String themeName = themeDrawableNames.get(param.args[2]);
-                if (replaceThemeDrawable(param, live, themeName)) {
-                    return;
-                }
-                if (!useStock || !themeIds.contains(param.args[2])
-                        || Boolean.TRUE.equals(loadingStock.get()) || !isControlCenterLookup()) {
-                    return;
-                }
-                loadingStock.set(true);
-                try {
-                    Resources stock = stockResources(live);
-                    Resources.Theme theme = null;
-                    if (param.args[4] instanceof Resources.Theme liveTheme) {
-                        theme = stock.newTheme();
-                        theme.setTo(liveTheme);
+        if (loadDrawable != null) {
+            GlassModule.addHook(hooks, loadDrawable, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    Resources live = (Resources) param.args[0];
+                    String themeName = themeDrawableNames.get(param.args[2]);
+                    if (replaceThemeDrawable(param, live, themeName)) {
+                        return;
                     }
-                    Drawable drawable = stock.getDrawableForDensity(
-                            (Integer) param.args[2], (Integer) param.args[3], theme);
-                    param.setResult(drawable);
-                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
-                    XposedBridge.log(error);
-                } finally {
-                    loadingStock.remove();
+                    if (!useStock || !themeIds.contains(param.args[2])
+                            || Boolean.TRUE.equals(loadingStock.get()) || !isControlCenterLookup()) {
+                        return;
+                    }
+                    loadingStock.set(true);
+                    try {
+                        Resources stock = stockResources(live);
+                        Resources.Theme theme = null;
+                        if (param.args[4] instanceof Resources.Theme liveTheme) {
+                            theme = stock.newTheme();
+                            theme.setTo(liveTheme);
+                        }
+                        Drawable drawable = stock.getDrawableForDensity(
+                                (Integer) param.args[2], (Integer) param.args[3], theme);
+                        param.setResult(drawable);
+                    } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                        XposedBridge.log(error);
+                    } finally {
+                        loadingStock.remove();
+                    }
                 }
-            }
-        });
+            });
+        }
         XC_MethodHook themedDrawable = new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {

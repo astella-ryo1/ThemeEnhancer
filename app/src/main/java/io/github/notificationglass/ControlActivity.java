@@ -194,6 +194,7 @@ public final class ControlActivity extends Activity {
     static final String MATERIAL_PARAMS = "material_params";
     static final String RESTART = "io.github.themeenhancer.action.RESTART_SCOPES";
     static final String RESTART_PHONE = "io.github.themeenhancer.action.RESTART_PHONE";
+    static final String QUERY_PHONE = "io.github.themeenhancer.action.QUERY_PHONE";
     static final String RESTART_PACKAGES = "restart_packages";
 
     private static final int WALLPAPER_PAGE = 5;
@@ -336,6 +337,14 @@ public final class ControlActivity extends Activity {
     private Switch moduleEnabled;
     private View moduleEnabledRow;
     private TextView moduleEnabledNote;
+    private View unactivatedGuideDivider;
+    private LinearLayout unactivatedGuideBox;
+    private TextView unactivatedGuideText;
+    private TextView unactivatedRestartButton;
+    private TextView unactivatedReprobeButton;
+    private final Handler reprobeHandler = new Handler(Looper.getMainLooper());
+    private Runnable pendingReprobeFirst;
+    private Runnable pendingReprobeRetry;
     private TextView currentThemeNote;
     private ThemeLockButton themeLockButton;
     private View themeLockDivider;
@@ -643,7 +652,10 @@ public final class ControlActivity extends Activity {
     private boolean syncing;
     private boolean waiting;
     private static final String PREF_TEST_MODE = "test_mode_skip_stale_dialog";
+    private static final String PREF_PHONE_INJECTION_CONFIRMED = "phone_injection_confirmed";
     private AlertDialog staleScopeDialog;
+    private AlertDialog phoneFirstRebootDialog;
+    private boolean pendingPhoneRebootGuide;
     private boolean staleScopeRequired;
     private boolean staleScopeRetriedFallback;
     private boolean adbInstalled;
@@ -652,6 +664,7 @@ public final class ControlActivity extends Activity {
     private LinearLayout scopesSectionCard;
     private AlertDialog invalidScopeDialog;
     private boolean scopeProbeReceived;
+    private boolean moduleProbeActive;
     private int invalidScopeMask;
     private int lastAlertedInvalidMask;
 
@@ -875,9 +888,67 @@ public final class ControlActivity extends Activity {
         moduleEnabledRow = (View) moduleEnabled.getTag();
         moduleEnabledNote = moduleEnabledRow != null ? moduleEnabledRow.findViewWithTag("row_note") : null;
         if (moduleEnabledNote != null) {
-            moduleEnabledNote.setSingleLine(true);
+            moduleEnabledNote.setMaxLines(2);
             moduleEnabledNote.setEllipsize(TextUtils.TruncateAt.END);
         }
+        if (moduleEnabledRow != null) {
+            moduleEnabledRow.setOnClickListener(v -> {
+                if (moduleEnabled.isEnabled()) {
+                    moduleEnabled.performClick();
+                    return;
+                }
+                if (waiting) {
+                    return;
+                }
+                String hint = ThemePreferences.disabledModuleSwitchHint(
+                        scopeProbeReceived, moduleProbeActive, customThemeActive);
+                if (hint != null) {
+                    Toast.makeText(ControlActivity.this, hint, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+
+        unactivatedGuideDivider = ui.divider(16);
+        unactivatedGuideDivider.setVisibility(View.GONE);
+        overview.addView(unactivatedGuideDivider);
+        unactivatedGuideBox = ui.column();
+        unactivatedGuideBox.setPadding(dp(10), dp(10), dp(10), dp(12));
+        unactivatedGuideBox.setVisibility(View.GONE);
+        unactivatedGuideText = ui.text(ThemePreferences.unactivatedGuideMessage(), 12.5f, ui.secondary);
+        unactivatedGuideText.setLineSpacing(dp(2), 1f);
+        unactivatedGuideBox.addView(unactivatedGuideText, new LinearLayout.LayoutParams(-1, -2));
+
+        LinearLayout guideButtons = ui.horizontal();
+        LinearLayout.LayoutParams guideButtonsLp = new LinearLayout.LayoutParams(-1, -2);
+        guideButtonsLp.topMargin = dp(10);
+        unactivatedRestartButton = ui.text("重启系统界面", 14f, Color.WHITE);
+        unactivatedRestartButton.setTypeface(null, Typeface.BOLD);
+        unactivatedRestartButton.setGravity(Gravity.CENTER);
+        unactivatedRestartButton.setMinimumHeight(dp(40));
+        unactivatedRestartButton.setPadding(dp(14), dp(9), dp(14), dp(9));
+        unactivatedRestartButton.setSingleLine(true);
+        unactivatedRestartButton.setBackground(ui.shape(ui.accent, 12));
+        unactivatedRestartButton.setOnClickListener(v -> restartScopesViaRoot(List.of(SYSTEM_UI), false));
+        LinearLayout.LayoutParams restartBtnLp = new LinearLayout.LayoutParams(0, -2, 1f);
+        restartBtnLp.setMarginEnd(dp(8));
+        guideButtons.addView(unactivatedRestartButton, restartBtnLp);
+
+        unactivatedReprobeButton = ui.text("重新检测", 14f, ui.accent);
+        unactivatedReprobeButton.setTypeface(null, Typeface.BOLD);
+        unactivatedReprobeButton.setGravity(Gravity.CENTER);
+        unactivatedReprobeButton.setMinimumHeight(dp(40));
+        unactivatedReprobeButton.setPadding(dp(16), dp(9), dp(16), dp(9));
+        unactivatedReprobeButton.setSingleLine(true);
+        unactivatedReprobeButton.setBackground(ui.shape(ui.selection, 12));
+        unactivatedReprobeButton.setOnClickListener(v -> {
+            if (!waiting) {
+                sendControl(controlIntent().putExtra(SHORTCUT_QUERY, true), "正在重新检测模块状态…");
+                probePhoneInjection();
+            }
+        });
+        guideButtons.addView(unactivatedReprobeButton, new LinearLayout.LayoutParams(-2, -2));
+        unactivatedGuideBox.addView(guideButtons, guideButtonsLp);
+        overview.addView(unactivatedGuideBox);
 
         LinearLayout themePresetCard = ui.group(home);
         LinearLayout presetContent = ui.column();
@@ -930,7 +1001,8 @@ public final class ControlActivity extends Activity {
         LinearLayout themeTexts = ui.column();
         themeTexts.addView(ui.text("主题管理页面", 16, ui.primary));
         currentThemeNote = secondaryNote("正在检测当前主题…");
-        currentThemeNote.setSingleLine(true);
+        currentThemeNote.setMaxLines(2);
+        currentThemeNote.setEllipsize(TextUtils.TruncateAt.END);
         themeTexts.addView(currentThemeNote);
         themeEntryArea.addView(themeTexts, new LinearLayout.LayoutParams(0, -2, 1f));
         ImageView themeArrow = rightIcon(R.drawable.settings_icon_chevron_right, 18);
@@ -955,6 +1027,12 @@ public final class ControlActivity extends Activity {
             if (waiting) {
                 return;
             }
+            if (!moduleProbeActive) {
+                if (scopeProbeReceived) {
+                    Toast.makeText(this, "请先在 LSPosed 启用模块并重启系统界面或手机", Toast.LENGTH_SHORT).show();
+                }
+                return;
+            }
             boolean next = !themeLocked;
             themeLocked = next;
             updateThemeLockUi(true);
@@ -970,7 +1048,8 @@ public final class ControlActivity extends Activity {
         deviceEntryRow.addView(monochromeBadge(R.drawable.settings_icon_device));
         LinearLayout deviceEntryTexts = ui.column();
         deviceEntryTexts.addView(ui.text("设备信息", 16, ui.primary));
-        deviceEntryNote = secondaryNote(android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE);
+        deviceEntryNote = secondaryNote(formatDeviceEntryNote(
+                android.os.Build.MODEL + " · Android " + android.os.Build.VERSION.RELEASE));
         deviceEntryNote.setSingleLine(true);
         deviceEntryTexts.addView(deviceEntryNote);
         deviceEntryRow.addView(deviceEntryTexts, new LinearLayout.LayoutParams(0, -2, 1f));
@@ -2544,11 +2623,16 @@ public final class ControlActivity extends Activity {
                     if (deviceSecurityPatch != null) deviceSecurityPatch.setText(device.securityPatch());
                     if (deviceHardware != null) deviceHardware.setText(device.hardware());
                     if (deviceEntryNote != null) {
-                        deviceEntryNote.setText(device.summary());
+                        deviceEntryNote.setText(formatDeviceEntryNote(device.summary()));
                     }
                 }
             });
         }, "NotificationGlass device info").start();
+    }
+
+    private static String formatDeviceEntryNote(String baseSummary) {
+        return ThemePreferences.isTestedDeviceBuild(android.os.Build.MODEL, android.os.Build.DISPLAY)
+                ? baseSummary : baseSummary + " · 非实测机型";
     }
 
     private void openArtwork(String page) {
@@ -3036,6 +3120,20 @@ public final class ControlActivity extends Activity {
             shareLogsButton.setBackground(ui.shape(ui.accent, 14));
             shareLogsButton.setTextColor(accentOnText);
         }
+        if (unactivatedGuideDivider != null) {
+            unactivatedGuideDivider.setBackgroundColor(ui.divider);
+        }
+        if (unactivatedGuideText != null) {
+            unactivatedGuideText.setTextColor(ui.secondary);
+        }
+        if (unactivatedRestartButton != null) {
+            unactivatedRestartButton.setBackground(ui.shape(ui.accent, 12));
+            unactivatedRestartButton.setTextColor(accentOnText);
+        }
+        if (unactivatedReprobeButton != null) {
+            unactivatedReprobeButton.setBackground(ui.shape(ui.selection, 12));
+            unactivatedReprobeButton.setTextColor(ui.accent);
+        }
         updateSystemLockStyleActionButtons();
         updateSystemLockStyleCardsUi();
         refreshSearchHistory();
@@ -3346,6 +3444,10 @@ public final class ControlActivity extends Activity {
     }
 
     private void restartSystemUiScope() {
+        if (!moduleProbeActive) {
+            restartScopesViaRoot(List.of(SYSTEM_UI), false);
+            return;
+        }
         Intent restart = new Intent(RESTART)
                 .setPackage(SYSTEM_UI)
                 .putExtra(RESTART_PACKAGES, new String[]{SYSTEM_UI});
@@ -3689,6 +3791,11 @@ public final class ControlActivity extends Activity {
             invalidScopeDialog.dismiss();
         }
         invalidScopeDialog = null;
+        if (phoneFirstRebootDialog != null && phoneFirstRebootDialog.isShowing()) {
+            phoneFirstRebootDialog.dismiss();
+        }
+        phoneFirstRebootDialog = null;
+        cancelPendingReprobes();
         materialLightResumed = false;
         if (materialPreviewCanvas != null) {
             GlassDynamicLight.setPreviewHost(materialPreviewCanvas, false);
@@ -3748,6 +3855,7 @@ public final class ControlActivity extends Activity {
         if (!waiting) {
             sendControl(controlIntent().putExtra(SHORTCUT_QUERY, true), "正在读取模块状态…");
         }
+        probePhoneInjection();
     }
 
     private int dp(int value) {
@@ -6421,10 +6529,15 @@ public final class ControlActivity extends Activity {
         for (View view : controls) {
             setRowEnabled(view, !waiting);
         }
-        boolean moduleSwitchAvailable = !waiting && customThemeActive;
+        boolean moduleSwitchAvailable = ThemePreferences.isModuleSwitchAvailable(
+                waiting, moduleProbeActive, customThemeActive);
         setRowEnabled(moduleEnabled, moduleSwitchAvailable);
         if (moduleEnabledRow != null) {
-            setRowEnabled(moduleEnabledRow, moduleSwitchAvailable);
+            moduleEnabledRow.setEnabled(!waiting);
+            moduleEnabledRow.setAlpha(moduleSwitchAvailable ? 1f : 0.55f);
+        }
+        if (themeLockButton != null) {
+            themeLockButton.setAlpha(!waiting && moduleProbeActive ? 1f : 0.45f);
         }
         boolean presetAvailable = moduleSwitchAvailable && moduleEnabled.isChecked();
         if (themePresetPill != null) {
@@ -6438,11 +6551,13 @@ public final class ControlActivity extends Activity {
             setRowEnabled(themePresetCustomRow, !waiting);
         }
         updateModuleEnabledNote();
+        updateCurrentThemeNote();
+        updateUnactivatedGuideUi();
         if (appearance == null || surfaces == null) {
             return;
         }
 
-        boolean m = customThemeActive && moduleEnabled.isChecked();
+        boolean m = moduleProbeActive && customThemeActive && moduleEnabled.isChecked();
         boolean systemUiAvailable = isSystemUiAvailable();
         boolean x = systemUiAvailable && m;
         for (View view : systemUiControls) {
@@ -6711,13 +6826,84 @@ public final class ControlActivity extends Activity {
         if (moduleEnabledNote == null) {
             return;
         }
-        if (!customThemeActive) {
-            moduleEnabledNote.setText("主题未适配 · 模块暂未生效");
-        } else if (moduleEnabled.isChecked()) {
-            moduleEnabledNote.setText("主题已适配 · 模块已生效");
-        } else {
-            moduleEnabledNote.setText("主题已适配 · 开启即可生效");
+        moduleEnabledNote.setText(ThemePreferences.formatModuleEnabledNote(
+                scopeProbeReceived, moduleProbeActive, customThemeActive, moduleEnabled.isChecked()));
+    }
+
+    private void updateUnactivatedGuideUi() {
+        boolean showGuide = ThemePreferences.shouldShowUnactivatedGuide(scopeProbeReceived, moduleProbeActive);
+        setVisible(unactivatedGuideDivider, showGuide);
+        setVisible(unactivatedGuideBox, showGuide);
+        if (unactivatedRestartButton != null) {
+            unactivatedRestartButton.setEnabled(!waiting);
+            unactivatedRestartButton.setAlpha(waiting ? 0.5f : 1f);
         }
+        if (unactivatedReprobeButton != null) {
+            unactivatedReprobeButton.setEnabled(!waiting);
+            unactivatedReprobeButton.setAlpha(waiting ? 0.5f : 1f);
+        }
+    }
+
+    private void cancelPendingReprobes() {
+        if (pendingReprobeFirst != null) {
+            reprobeHandler.removeCallbacks(pendingReprobeFirst);
+            pendingReprobeFirst = null;
+        }
+        if (pendingReprobeRetry != null) {
+            reprobeHandler.removeCallbacks(pendingReprobeRetry);
+            pendingReprobeRetry = null;
+        }
+    }
+
+    private void scheduleAutoReprobeAfterSystemUiRestart() {
+        cancelPendingReprobes();
+        pendingReprobeFirst = () -> {
+            pendingReprobeFirst = null;
+            if (!isFinishing() && !isDestroyed() && !waiting) {
+                sendControl(controlIntent().putExtra(SHORTCUT_QUERY, true), "正在检测模块激活状态…");
+                probePhoneInjection();
+            }
+        };
+        pendingReprobeRetry = () -> {
+            pendingReprobeRetry = null;
+            if (!isFinishing() && !isDestroyed() && !waiting && !moduleProbeActive) {
+                sendControl(controlIntent().putExtra(SHORTCUT_QUERY, true), "正在重新检测模块激活状态…");
+                probePhoneInjection();
+            }
+        };
+        reprobeHandler.postDelayed(pendingReprobeFirst, 3500L);
+        reprobeHandler.postDelayed(pendingReprobeRetry, 7500L);
+    }
+
+    private void restartScopesViaRoot(List<String> packages, boolean includePhoneNotice) {
+        if (waiting) {
+            return;
+        }
+        cancelPendingReprobes();
+        waiting = true;
+        controls.forEach(view -> view.setEnabled(false));
+        updateUnactivatedGuideUi();
+        final List<String> snapshot = new ArrayList<>(packages);
+        new Thread(() -> {
+            RootScopeRestarter.Result result = RootScopeRestarter.restart(snapshot, includePhoneNotice);
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) {
+                    return;
+                }
+                waiting = false;
+                if (result.success() && staleScopeRequired) {
+                    staleScopeRequired = false;
+                    staleScopeRetriedFallback = false;
+                }
+                updateControlAvailability();
+                Toast.makeText(ControlActivity.this, result.message(), Toast.LENGTH_LONG).show();
+                if (result.systemUiRestarted()) {
+                    scheduleAutoReprobeAfterSystemUiRestart();
+                } else if (staleScopeRequired) {
+                    showStaleScopeDialog(result.message());
+                }
+            });
+        }, "NotificationGlassRootRestart").start();
     }
 
     private static void setRowEnabled(View target, boolean enabled) {
@@ -7317,9 +7503,39 @@ public final class ControlActivity extends Activity {
             return;
         }
         boolean restartPhone = requested.remove(PhoneSettingsBackgrounds.PACKAGE);
+        if (!moduleProbeActive) {
+            restartScopesViaRoot(requested, restartPhone);
+            return;
+        }
         if (restartPhone && requested.isEmpty()) {
-            sendControl(new Intent(RESTART_PHONE).setPackage(PhoneSettingsBackgrounds.PACKAGE),
-                    "正在重启电话服务…", null);
+            if (waiting) {
+                return;
+            }
+            waiting = true;
+            controls.forEach(view -> view.setEnabled(false));
+            Intent phoneIntent = new Intent(RESTART_PHONE).setPackage(PhoneSettingsBackgrounds.PACKAGE);
+            sendOrderedBroadcast(phoneIntent, null, new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent response) {
+                    waiting = false;
+                    if (isFinishing() || isDestroyed()) {
+                        return;
+                    }
+                    updateControlAvailability();
+                    if (getResultCode() == RESULT_OK) {
+                        markPhoneInjectionConfirmed();
+                        String msg = getResultData() != null ? getResultData() : "电话服务即将重启。";
+                        Toast.makeText(ControlActivity.this, msg, Toast.LENGTH_LONG).show();
+                    } else if (ThemePreferences.shouldShowPhoneFirstRebootGuide(
+                            false, isPhoneInjectionConfirmed())) {
+                        showPhoneFirstRebootDialog(false);
+                    } else {
+                        Toast.makeText(ControlActivity.this,
+                                ThemePreferences.phoneRestartFallbackMessage(true),
+                                Toast.LENGTH_LONG).show();
+                    }
+                }
+            }, null, RESULT_CANCELED, null, null);
             return;
         }
         if (restartPhone) {
@@ -7334,11 +7550,22 @@ public final class ControlActivity extends Activity {
                 public void onReceive(Context context, Intent response) {
                     waiting = false;
                     if (isFinishing() || isDestroyed()) {
+                        pendingPhoneRebootGuide = false;
                         return;
                     }
-                    String phoneResult = getResultCode() == RESULT_OK
-                            ? (getResultData() != null ? getResultData() : "电话服务即将重启。")
-                            : "电话服务未响应（首次升级请先重启手机一次）。";
+                    String phoneResult;
+                    if (getResultCode() == RESULT_OK) {
+                        markPhoneInjectionConfirmed();
+                        pendingPhoneRebootGuide = false;
+                        phoneResult = getResultData() != null ? getResultData() : "电话服务即将重启。";
+                    } else if (ThemePreferences.shouldShowPhoneFirstRebootGuide(
+                            false, isPhoneInjectionConfirmed())) {
+                        pendingPhoneRebootGuide = true;
+                        phoneResult = null;
+                    } else {
+                        pendingPhoneRebootGuide = false;
+                        phoneResult = ThemePreferences.phoneRestartFallbackMessage(true);
+                    }
                     Intent request = new Intent(RESTART).setPackage(SYSTEM_UI)
                             .putExtra(RESTART_PACKAGES, requested.toArray(new String[0]));
                     sendControl(request, "正在重启所选作用域…", phoneResult);
@@ -7382,9 +7609,17 @@ public final class ControlActivity extends Activity {
                     pendingPresetTarget = null;
                     pendingPresetToast = null;
                     pendingResetDefaults = false;
+                    pendingPhoneRebootGuide = false;
                     return;
                 }
                 String text = getResultData();
+                if (RESTART.equals(intent.getAction()) && getResultCode() != RESULT_OK && text == null) {
+                    String[] pkgs = intent.getStringArrayExtra(RESTART_PACKAGES);
+                    boolean phoneNotice = pendingPhoneRebootGuide;
+                    pendingPhoneRebootGuide = false;
+                    restartScopesViaRoot(pkgs == null ? List.of() : Arrays.asList(pkgs), phoneNotice);
+                    return;
+                }
                 String resultMessage = text == null ? "未收到模块响应，请检查 LSPosed 作用域。" : text;
                 String fullMessage = extraMessage != null && !extraMessage.isEmpty()
                         ? extraMessage + "\n" + resultMessage : resultMessage;
@@ -7499,6 +7734,10 @@ public final class ControlActivity extends Activity {
                     } else {
                         showStaleScopeDialog(fullMessage);
                     }
+                }
+                if (RESTART.equals(intent.getAction()) && pendingPhoneRebootGuide) {
+                    pendingPhoneRebootGuide = false;
+                    showPhoneFirstRebootDialog(getResultCode() == RESULT_OK);
                 }
                 syncing = true;
                 updateModule(ThemePreferences.readModule(ControlActivity.this));
@@ -7631,9 +7870,15 @@ public final class ControlActivity extends Activity {
                     framework.setText(api > 0 ? "Xposed API " + api
                             : active ? "SystemUI 已响应" : "等待响应");
                     scopeProbeReceived = true;
-                    int systemUiBit = 1 << ThemePreferences.modificationScopeIndex(SYSTEM_UI);
+                    moduleProbeActive = active;
                     invalidScopeMask = active && result != null
-                            ? result.getInt(INVALID_SCOPES, 0) : systemUiBit;
+                            ? result.getInt(INVALID_SCOPES, 0) : 0;
+                    if (!active || invalidScopeMask == 0) {
+                        lastAlertedInvalidMask = 0;
+                        if (invalidScopeDialog != null && invalidScopeDialog.isShowing()) {
+                            invalidScopeDialog.dismiss();
+                        }
+                    }
                     if (staleSystemUi) {
                         staleScopeRequired = true;
                         if (shouldBypassStaleScopeDialog()) {
@@ -7679,15 +7924,13 @@ public final class ControlActivity extends Activity {
         int checkedMask = modCheckedMask | ThemePreferences.THEME_LOCK_SCOPES_MASK;
         int totalCount = ThemePreferences.TOTAL_APP_SCOPE_COUNT;
         int checkedCount = Integer.bitCount(checkedMask);
-        if (!scopeProbeReceived) {
-            activationTagline.setText("共 " + totalCount + " 项 · 已选 " + checkedCount + " · 检测中");
-            return;
-        }
-        int effectiveInvalid = checkedMask & invalidScopeMask;
+        int effectiveInvalid = moduleProbeActive ? (checkedMask & invalidScopeMask) : 0;
         int invalidCount = Integer.bitCount(effectiveInvalid);
-        int activeCount = Math.max(0, checkedCount - invalidCount);
-        activationTagline.setText("共 " + totalCount + " 项 · 已选 " + checkedCount + " · 生效 " + activeCount);
-        if (allowDialog && effectiveInvalid != 0 && effectiveInvalid != lastAlertedInvalidMask
+        activationTagline.setText(ThemePreferences.formatScopeHealthTagline(
+                totalCount, checkedCount, scopeProbeReceived, moduleProbeActive, invalidCount));
+        updateUnactivatedGuideUi();
+        if (ThemePreferences.shouldAlertInvalidScopes(
+                allowDialog, scopeProbeReceived, moduleProbeActive, effectiveInvalid, lastAlertedInvalidMask)
                 && !(shouldBypassStaleScopeDialog() && staleScopeRequired)
                 && (staleScopeDialog == null || !staleScopeDialog.isShowing())) {
             lastAlertedInvalidMask = effectiveInvalid;
@@ -7715,6 +7958,44 @@ public final class ControlActivity extends Activity {
         invalidScopeDialog = new AlertDialog.Builder(this)
                 .setTitle("存在无效作用域")
                 .setMessage("以下已勾选的作用域注入无效（未安装、已停用或未成功注入）：\n\n" + names)
+                .setPositiveButton("知道了", null)
+                .show();
+    }
+
+    private boolean isPhoneInjectionConfirmed() {
+        return preferences != null && preferences.getBoolean(PREF_PHONE_INJECTION_CONFIRMED, false);
+    }
+
+    private void markPhoneInjectionConfirmed() {
+        if (preferences != null && !preferences.getBoolean(PREF_PHONE_INJECTION_CONFIRMED, false)) {
+            preferences.edit().putBoolean(PREF_PHONE_INJECTION_CONFIRMED, true).apply();
+        }
+    }
+
+    private void probePhoneInjection() {
+        if (isFinishing() || isDestroyed() || isPhoneInjectionConfirmed()) {
+            return;
+        }
+        Intent probe = new Intent(QUERY_PHONE).setPackage(PhoneSettingsBackgrounds.PACKAGE);
+        sendOrderedBroadcast(probe, null, new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context context, Intent response) {
+                if (!isFinishing() && !isDestroyed() && getResultCode() == RESULT_OK) {
+                    markPhoneInjectionConfirmed();
+                }
+            }
+        }, null, RESULT_CANCELED, null, null);
+    }
+
+    private void showPhoneFirstRebootDialog(boolean otherScopesRestarted) {
+        if (isFinishing() || isDestroyed()
+                || (phoneFirstRebootDialog != null && phoneFirstRebootDialog.isShowing())
+                || (staleScopeDialog != null && staleScopeDialog.isShowing())) {
+            return;
+        }
+        phoneFirstRebootDialog = new AlertDialog.Builder(this)
+                .setTitle("需要重启手机以注入电话服务")
+                .setMessage(ThemePreferences.phoneFirstRebootDialogMessage(otherScopesRestarted))
                 .setPositiveButton("知道了", null)
                 .show();
     }
@@ -8975,11 +9256,15 @@ public final class ControlActivity extends Activity {
         }
     }
 
-    private void updateThemeLockUi(boolean animate) {
+    private void updateCurrentThemeNote() {
         if (currentThemeNote != null) {
             String themeName = ThemePreferences.readCurrentThemeName(this);
-            currentThemeNote.setText("当前主题：" + themeName);
+            currentThemeNote.setText(ThemePreferences.formatCurrentThemeNote(themeName, customThemeActive));
         }
+    }
+
+    private void updateThemeLockUi(boolean animate) {
+        updateCurrentThemeNote();
         if (themeLockButton != null) {
             themeLockButton.setLocked(themeLocked, animate);
         }

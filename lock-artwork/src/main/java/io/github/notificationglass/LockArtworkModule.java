@@ -11,10 +11,13 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 public final class LockArtworkModule implements IXposedHookLoadPackage {
     @Override public void handleLoadPackage(LoadPackageParam param) {
         if (!LockArtworkOwner.SYSTEM_UI.equals(param.packageName)
-                || !LockArtworkOwner.SYSTEM_UI.equals(param.processName)
-                || !"PYK110".equals(Build.MODEL)
-                || !"PYK110_17.0.1.201(CN01)".equals(Build.DISPLAY)) {
+                || !LockArtworkOwner.SYSTEM_UI.equals(param.processName)) {
             return;
+        }
+        if (!"PYK110".equals(Build.MODEL) || !"PYK110_17.0.1.201(CN01)".equals(Build.DISPLAY)) {
+            XposedBridge.log("LockArtwork: running on untested device/build "
+                    + Build.MODEL + " / " + Build.DISPLAY
+                    + " (tested on PYK110_17.0.1.201(CN01))");
         }
         try {
             ClassLoader loader = param.classLoader;

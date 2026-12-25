@@ -47,8 +47,8 @@ final class HeadsUpAppearance {
     private final Method getLazy;
     private final Field darkIconIntensity;
     private final Method flowValue;
-    private final Method highGaussian;
-    private final Method middleGaussian;
+    private final ScrimCompat.AnimPredicate highGaussian;
+    private final ScrimCompat.AnimPredicate middleGaussian;
     private final Method onBannerAdded;
     private final Method onMaterialChanged;
     private final Method getRow;
@@ -130,9 +130,9 @@ final class HeadsUpAppearance {
         applyColorMode = GlassModule.exact(applier, "applyColorMode", Context.class, rowClass, colors);
         colorTransition = GlassModule.exact(applier, "applyColorTransition", Context.class,
                 rowClass, colors, colors, float.class);
-        Class<?> scrim = GlassModule.load(loader, "com.oplusos.systemui.common.util.ScrimUtil");
-        highGaussian = GlassModule.exact(scrim, "isHighGaussianLevel", Context.class);
-        middleGaussian = GlassModule.exact(scrim, "isMiddleGaussianLevel", Context.class);
+        Class<?> scrim = ScrimCompat.loadScrimClass(loader);
+        highGaussian = ScrimCompat.resolveGaussianLevel(scrim, "isHighGaussianLevel", false);
+        middleGaussian = ScrimCompat.resolveGaussianLevel(scrim, "isMiddleGaussianLevel", false);
 
         Class<?> layout = GlassModule.load(loader, NOTIFY + "headsup.windowframe.HeadsUpLayout");
         onBannerAdded = GlassModule.exact(layout, "onViewAddedInternal", View.class, String.class);
@@ -678,9 +678,11 @@ final class HeadsUpAppearance {
                     || Boolean.TRUE.equals(isHeadsUp.invoke(row)));
     }
 
-    private boolean canBlur(Context context) throws ReflectiveOperationException {
-        return Boolean.TRUE.equals(highGaussian.invoke(null, context))
-                || Boolean.TRUE.equals(middleGaussian.invoke(null, context));
+    private boolean canBlur(Context context) {
+        if (highGaussian.method() == null && middleGaussian.method() == null) {
+            return true;
+        }
+        return highGaussian.evaluate(context) || middleGaussian.evaluate(context);
     }
 
     private void invalidateBannerAfterColorChange(XC_MethodHook.MethodHookParam param)

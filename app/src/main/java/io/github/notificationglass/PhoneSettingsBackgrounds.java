@@ -627,10 +627,19 @@ final class PhoneSettingsBackgrounds {
             return;
         }
         try {
+            IntentFilter filter = new IntentFilter(ControlActivity.RESTART_PHONE);
+            filter.addAction(ControlActivity.QUERY_PHONE);
             host.registerReceiver(new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context ctx, Intent intent) {
-                    if (!ControlActivity.RESTART_PHONE.equals(intent.getAction())) {
+                    String action = intent == null ? null : intent.getAction();
+                    if (ControlActivity.QUERY_PHONE.equals(action)) {
+                        if (isOrderedBroadcast()) {
+                            setResult(Activity.RESULT_OK, "电话服务已注入。", null);
+                        }
+                        return;
+                    }
+                    if (!ControlActivity.RESTART_PHONE.equals(action)) {
                         return;
                     }
                     if (isOrderedBroadcast()) {
@@ -639,7 +648,7 @@ final class PhoneSettingsBackgrounds {
                     new Handler(Looper.getMainLooper()).postDelayed(
                             () -> Process.killProcess(Process.myPid()), 400);
                 }
-            }, new IntentFilter(ControlActivity.RESTART_PHONE), ControlActivity.PERMISSION, null,
+            }, filter, ControlActivity.PERMISSION, null,
                     Context.RECEIVER_EXPORTED);
         } catch (RuntimeException | LinkageError error) {
             RESTART_RECEIVER_REGISTERED.set(false);

@@ -25,8 +25,8 @@ final class NotificationRowBlur {
     private final Method decideBlurType;
     private final Method updateRows;
     private final Method nonShade;
-    private final Method lowAnim;
-    private final Method wallpaperAnim;
+    private final ScrimCompat.AnimPredicate lowAnim;
+    private final ScrimCompat.AnimPredicate wallpaperAnim;
     private final Object none;
     private final Object platformStatic;
     private final Object blendWallpaper;
@@ -43,7 +43,7 @@ final class NotificationRowBlur {
         Class<?> mode = GlassModule.load(loader, MATERIAL + "NotificationBlurMode");
         Class<?> proxy = GlassModule.load(loader, BLUR + "ViewBlurProxy");
         Class<?> config = GlassModule.load(loader, BLUR + "BlurConfig");
-        Class<?> scrim = GlassModule.load(loader, "com.oplusos.systemui.common.util.ScrimUtil");
+        Class<?> scrim = ScrimCompat.loadScrimClass(loader);
         requireProxy = GlassModule.exact(managerClass, "requireBlurProxyForView",
                 View.class, cardType, float.class, mode);
         refreshCard = GlassModule.exact(managerClass, "refreshCardBlurType", proxy);
@@ -53,8 +53,8 @@ final class NotificationRowBlur {
         getConfig = GlassModule.exact(proxy, "getBlurConfig");
         getBlurType = GlassModule.exact(proxy, "getBlurType");
         getCardType = GlassModule.exact(config, "getCardType");
-        lowAnim = GlassModule.exact(scrim, "isBAnimLevel", boolean.class);
-        wallpaperAnim = GlassModule.exact(scrim, "isBPAnimLevel", boolean.class);
+        lowAnim = ScrimCompat.resolveLowAnimLevel(scrim);
+        wallpaperAnim = ScrimCompat.resolveWallpaperAnimLevel(scrim);
         none = typeInstance(loader, "Non");
         platformStatic = typeInstance(loader, "PlatformStatic");
         blendWallpaper = typeInstance(loader, "BlendWallpaper");
@@ -80,10 +80,10 @@ final class NotificationRowBlur {
                 }
                 rememberManager(param.thisObject);
                 if (!allow.getAsBoolean() || Boolean.TRUE.equals(nonShade.invoke(param.thisObject))
-                        || Boolean.TRUE.equals(lowAnim.invoke(null, false))) {
+                        || lowAnim.evaluate(null)) {
                     return;
                 }
-                Object backend = Boolean.TRUE.equals(wallpaperAnim.invoke(null, false))
+                Object backend = wallpaperAnim.evaluate(null)
                         ? blendWallpaper : platformStatic;
                 param.setObjectExtra(SCOPE, new CardScope(desiredBackend.get(), backend));
                 desiredBackend.set(backend);
