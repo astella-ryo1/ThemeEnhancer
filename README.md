@@ -72,6 +72,11 @@
 - 主要维护者（Primary Maintainer）：**Astella**（GitHub [@astella-ryo1](https://github.com/astella-ryo1) / [酷安主页](https://www.coolapk.com/u/3292811)）
 - 本项目及全部功能永久免费开源，请勿购买任何付费转售或打包版本。
 
+## 参考与致谢
+
+- [Status C17 (SANWU5/c17-statusbar)](https://github.com/SANWU5/c17-statusbar)：参考并使用了部分液态玻璃实现代码，同时参考了其项目主页结构（原项目采用 GPL-3.0 协议，与本项目源码协议一致）
+- [LuckyTool (luckyzyx/LuckyTool)](https://github.com/luckyzyx/LuckyTool)：模块设置界面与交互布局参考
+- [XposedBridge](https://github.com/rovo89/XposedBridge) 与 [LSPosed](https://github.com/LSPosed/LSPosed)：提供 Xposed API 82 接口与运行框架支持
 ## 免责声明与许可
 
 - 本项目为独立开源项目，与 OPPO、ColorOS 官方无任何关联。LSPosed 模块修改系统界面存在显示异常或 SystemUI 崩溃风险，使用前请做好备份。
