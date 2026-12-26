@@ -42,7 +42,6 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             "com.oplus.systemui.notification.row.material.NotificationMaterialColorModeController";
     private static final String SUPPORT =
             "com.oplus.systemui.notification.row.material.NotificationMaterialColorExImpl$Companion";
-    private static final String APP = "com.android.systemui.application.impl.SystemUIApplicationImpl";
     private static final String THEME_FLAG = "status_bar_qs_icon_bg_drawable_global_theme";
     private static final int SHADE = 0;
     static volatile String modulePath;
@@ -129,10 +128,12 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     () -> GlobalIconStyle.install(param.packageName));
             if (ControlActivity.SYSTEM_UI.equals(param.packageName)
                     && ControlActivity.SYSTEM_UI.equals(param.processName)) {
-                runIsolated("ScopeRestarter",
-                        () -> ScopeRestarter.install(param.classLoader, APP));
-                if (!SystemUiCrashGuard.shouldTrip(param, APP)) {
-                    new Hooks(param.classLoader).install();
+                Method startup = SystemUiStartup.resolve(param.classLoader);
+                XposedBridge.log("NotificationGlass: SystemUI startup via "
+                        + startup.getDeclaringClass().getName() + "." + startup.getName());
+                runIsolated("ScopeRestarter", () -> ScopeRestarter.install(startup));
+                if (!SystemUiCrashGuard.shouldTrip(param, startup)) {
+                    new Hooks(param.classLoader, startup).install();
                     RuntimeLogStore.logSystemUi(param.appInfo, "SystemUI",
                             "Hooks installed for " + param.packageName);
                 }
@@ -190,6 +191,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private PanelTint panelTint;
         private NotificationOutline outline;
         private HeadsUpAppearance headsUp;
+        private HeadsUpContrast bannerContrast;
         private DefaultShadeDetails shadeDetails;
         private final AtomicBoolean controlsRegistered = new AtomicBoolean();
         private final DecorationArt decoration = new DecorationArt();
@@ -307,17 +309,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private volatile MaterialInputs latestInputs;
         private Style pendingRestore = Style.OFF;
 
-        Hooks(ClassLoader loader) throws ReflectiveOperationException {
+        Hooks(ClassLoader loader, Method startup) throws ReflectiveOperationException {
             this.loader = loader;
-            Method appCreate;
-            try {
-                appCreate = exact(load(loader, APP), "onCreate");
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
-                XposedBridge.log("NotificationGlass: SystemUIApplicationImpl.onCreate unavailable, falling back to Application.onCreate");
-                XposedBridge.log(error);
-                appCreate = exact(android.app.Application.class, "onCreate");
-            }
-            applicationCreate = appCreate;
+            applicationCreate = startup;
             try {
                 Class<?> controller = load(loader, CONTROLLER);
                 Method s = exact(load(loader, SUPPORT), "isSupported", Context.class);
@@ -389,8 +383,6 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 try {
                     headsUp = new HeadsUpAppearance(loader, this::currentBannerStyle,
                             () -> !bannerSync && activeStyle != Style.OFF, outline);
-                    outline.setBannerAppearance(this::currentBannerStyle, headsUp::bannerBlurDrawable,
-                            headsUp::usesDarkBannerText, headsUp::usesDarkBannerArt, this::currentBannerArt);
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                     headsUp = null;
                     XposedBridge.log("NotificationGlass: optional HeadsUpAppearance unavailable");
@@ -419,17 +411,18 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             addHook(installed, applicationCreate, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (param.thisObject instanceof Context app
-                            && ControlActivity.SYSTEM_UI.equals(app.getPackageName())) {
+                    Context app = SystemUiStartup.application(param.thisObject, param.args);
+                    if (app != null) {
                         safeInit("initializeWallpaper(before)", () -> initializeWallpaper(app));
                     }
                 }
 
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    if (!param.hasThrowable() && param.thisObject instanceof Context app
-                            && ControlActivity.SYSTEM_UI.equals(app.getPackageName())) {
+                    android.app.Application app = SystemUiStartup.application(param.thisObject, param.args);
+                    if (!param.hasThrowable() && app != null) {
                         registerControls(app);
+                        safeInit("SystemUI icon observers", () -> GlobalIconStyle.ensureSystemUiObservers(app));
                     }
                 }
             });
@@ -462,11 +455,15 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             if (outline != null) {
                 installOptional(installed, (l, hooks) -> outline.install(hooks));
             }
-            if (headsUp != null) {
-                installOptional(installed, (l, hooks) -> headsUp.install(hooks));
+            if (headsUp != null && installOptional(installed, (l, hooks) -> headsUp.install(hooks))) {
+                outline.setBannerAppearance(this::currentBannerStyle, headsUp::bannerBlurDrawable,
+                        headsUp::usesDarkBannerText, headsUp::usesDarkBannerArt, this::currentBannerArt);
                 installOptional(installed, (l, hooks) ->
                         headsUp.installFullScreenBannerAppearance(l, hooks,
                                 () -> systemUiModificationsEnabled() && activeStyle != Style.OFF));
+            } else {
+                headsUp = null;
+                installBannerContrast(installed);
             }
             if (shadeDetails != null) {
                 installOptional(installed, (l, hooks) -> shadeDetails.install(hooks));
@@ -529,6 +526,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 candidate.install(loader, optional);
                 installed.addAll(optional);
                 controlCenterTheme = candidate;
+                XposedBridge.log("NotificationGlass: control center theme installed");
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                 for (XC_MethodHook.Unhook hook : optional) {
                     hook.unhook();
@@ -564,14 +562,34 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             }
         }
 
-        private void installOptional(List<XC_MethodHook.Unhook> installed, OptionalAppearance appearance) {
+        private void installBannerContrast(List<XC_MethodHook.Unhook> installed) {
+            try {
+                HeadsUpContrast contrast = new HeadsUpContrast(loader, () ->
+                        activeStyle != Style.OFF && systemUiModificationsEnabled() && !lockGlass.isLockedIncludingDoze());
+                if (installOptional(installed, (l, hooks) -> contrast.install(hooks))) {
+                    bannerContrast = contrast;
+                    boolean rowMode = installOptional(installed, contrast::installRowMode);
+                    boolean refresh = contrast.canRefresh()
+                            && installOptional(installed, contrast::installRefresh);
+                    boolean tint = refresh && installOptional(installed, contrast::installTint);
+                    XposedBridge.log("NotificationGlass: native banner contrast installed, rowMode="
+                            + rowMode + ", refresh=" + refresh + ", tint=" + tint);
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                XposedBridge.log("NotificationGlass: keeping native banner colors: " + error);
+            }
+        }
+
+        private boolean installOptional(List<XC_MethodHook.Unhook> installed, OptionalAppearance appearance) {
             List<XC_MethodHook.Unhook> hooks = new ArrayList<>();
             try {
                 appearance.install(loader, hooks);
                 installed.addAll(hooks);
+                return !hooks.isEmpty();
             } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
                 hooks.forEach(XC_MethodHook.Unhook::unhook);
                 XposedBridge.log(unavailable);
+                return false;
             }
         }
 
@@ -632,6 +650,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private void refreshHeadsUp() {
             if (headsUp != null) {
                 headsUp.refresh();
+            } else if (bannerContrast != null) {
+                bannerContrast.refresh();
             }
         }
 
@@ -749,6 +769,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }, new IntentFilter(ControlActivity.CONTROL), ControlActivity.PERMISSION, null,
                             Context.RECEIVER_EXPORTED);
                     receiverRegistered = true;
+                    XposedBridge.log("NotificationGlass: SystemUI control receiver registered");
                 } catch (Throwable error) {
                     XposedBridge.log("NotificationGlass: failed to register control receiver");
                     XposedBridge.log(error);
@@ -2410,7 +2431,8 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 } catch (ReflectiveOperationException ignored) {
                 }
                 if (!refreshControlCenter(!themeInGlass)) {
-                    return status() + "。控制中心样式未能切换。";
+                    return status() + "。" + ControlActivity.QS_SWITCH_FAILED
+                            + (controlCenterTheme == null ? "，主题组件未安装。" : "。");
                 }
             }
             return status();
@@ -2491,7 +2513,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private boolean refreshControlCenter(boolean stock) {
-            return controlCenterTheme != null ? controlCenterTheme.refresh(context, stock) : !stock;
+            return controlCenterTheme != null && controlCenterTheme.refresh(context, stock);
         }
 
         private String status() {

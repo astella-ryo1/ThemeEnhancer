@@ -57,8 +57,8 @@ final class ControlCenterTheme {
     private static final String RECEIVER = "com.oplusos.systemui.common.receiver.";
     private static final String THEME = "/data/theme/com.android.systemui";
     private static final String THEME_FLAG = "status_bar_qs_icon_bg_drawable_global_theme";
-    private static final int ACTIVE_TITLE = 0x7f060fee; // status_bar_qs_highlight_tile_label_color_active_default
-    private static final int ACTIVE_SUBTITLE = 0x7f060ff2; // status_bar_qs_highlight_tile_label_second_color_active
+    private static final String ACTIVE_TITLE = "status_bar_qs_highlight_tile_label_color_active_default";
+    private static final String ACTIVE_SUBTITLE = "status_bar_qs_highlight_tile_label_second_color_active";
     private static final int STATE_ACTIVE = 2;
     private static final String SQUARE_INACTIVE = "status_square_card_bg_inactive";
     private static final String RECTANGLE_INACTIVE = "status_rectangle_card_bg_inactive";
@@ -79,7 +79,7 @@ final class ControlCenterTheme {
     private final Method flowValue;
     private final Method qsThemeApplied;
     private final Method qsGradientTheme;
-    private final Method deviceThemeApplied;
+    private Method deviceThemeApplied;
     private final Constructor<?> configurationConstructor;
     private final Method addListener;
     private final Method removeListener;
@@ -89,12 +89,7 @@ final class ControlCenterTheme {
     private final Constructor<?> assetBuilder;
     private final Method addApkAssets;
     private final Method buildAssets;
-    private final Constructor<?> devicePanelConstructor;
-    private final Method attachDevicePlugin;
-    private final Method devicePluginContainer;
-    private final Field devicePluginAttached;
-    private final Method deviceCardBackground;
-    private final Method deviceCardRefresh;
+    private Method deviceCardRefresh;
     private final Class<?> tileBaseClass;
     private final Class<?> smallTileClass;
     private final Class<?> largeTileClass;
@@ -174,8 +169,6 @@ final class ControlCenterTheme {
         Class<?> themeConfiguration = GlassModule.load(loader, REPOSITORY + "QSThemeConfigRepository$Companion");
         qsThemeApplied = GlassModule.exact(themeConfiguration, "isGlobalThemeApplied", Context.class);
         qsGradientTheme = GlassModule.exact(themeConfiguration, "isGradientGlobalTheme", Context.class);
-        deviceThemeApplied = GlassModule.exact(GlassModule.load(loader, DEVICE_SDK + "utils.PlatformUtils"),
-                "isGlobalThemeApplied", Resources.class);
         Class<?> receiver = GlassModule.load(loader, RECEIVER + "AbstractReceiver");
         Class<?> listener = GlassModule.load(loader, RECEIVER + "IReceiverListener");
         themeReceiver = GlassModule.load(loader, RECEIVER + "ThemeReceiver");
@@ -188,16 +181,6 @@ final class ControlCenterTheme {
         getApkAssets = GlassModule.exact(AssetManager.class, "getApkAssets");
         addApkAssets = GlassModule.exact(builder, "addApkAssets", apkAssets);
         buildAssets = GlassModule.exact(builder, "build");
-        Class<?> devicePanel = GlassModule.load(loader, QS + "mydevice.MyDevicePanel");
-        devicePanelConstructor = devicePanel.getDeclaredConstructor(Context.class, AttributeSet.class);
-        Class<?> pluginHolder = GlassModule.load(loader,
-                QS_PLUGIN + "customize.view.viewholder.EditablePluginViewHolder");
-        attachDevicePlugin = GlassModule.exact(pluginHolder, "attachPluginViewIfNeeded");
-        devicePluginContainer = GlassModule.exact(pluginHolder, "getRealPluginContainer");
-        devicePluginAttached = GlassModule.field(pluginHolder, "isPluginViewAttached");
-        Class<?> deviceCardBase = GlassModule.load(loader, DEVICE_CARD + "d");
-        deviceCardBackground = GlassModule.exact(deviceCardBase, "a", String.class);
-        deviceCardRefresh = GlassModule.exact(deviceCardBase, "g");
         Class<?> state = GlassModule.load(loader, "com.android.systemui.plugins.qs.QSTile$State");
         tileStateValue = GlassModule.field(state, "state");
         String tiles = QS_PLUGIN + "customize.view.tile.";
@@ -242,7 +225,15 @@ final class ControlCenterTheme {
             }
         };
         GlassModule.addHook(hooks, qsThemeApplied, themeSelection);
-        GlassModule.addHook(hooks, deviceThemeApplied, themeSelection);
+        installDeviceHook("theme", () -> {
+            Method applied = GlassModule.exact(GlassModule.load(loader, DEVICE_SDK + "utils.PlatformUtils"),
+                    "isGlobalThemeApplied", Resources.class);
+            if (applied.getReturnType() != boolean.class) {
+                throw new NoSuchMethodException("Unexpected device theme result type");
+            }
+            GlassModule.addHook(hooks, applied, themeSelection);
+            deviceThemeApplied = applied;
+        });
         GlassModule.addHook(hooks, qsGradientTheme, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
@@ -320,19 +311,26 @@ final class ControlCenterTheme {
                         themeDrawableNames.get(param.args[1]));
             }
         });
-        GlassModule.addHook(hooks, deviceCardBackground, new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                Resources resources = systemUiResources;
-                boolean managed = useManagedTheme(resources);
-                if (resources != null && param.args[0] instanceof String name
-                        && DEVICE_BACKGROUNDS.contains(name) && (managed || useCornerReshape(resources))) {
-                    Drawable drawable = themeBackground(resources, name, managed);
-                    if (drawable != null) {
-                        param.setResult(drawable);
+        installDeviceHook("card background", () -> {
+            Method deviceCardBackground = GlassModule.exact(GlassModule.load(loader, DEVICE_CARD + "d"),
+                    "a", String.class);
+            if (!Drawable.class.isAssignableFrom(deviceCardBackground.getReturnType())) {
+                throw new NoSuchMethodException("Unexpected device card background type");
+            }
+            GlassModule.addHook(hooks, deviceCardBackground, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    Resources resources = systemUiResources;
+                    boolean managed = useManagedTheme(resources);
+                    if (resources != null && param.args[0] instanceof String name
+                            && DEVICE_BACKGROUNDS.contains(name) && (managed || useCornerReshape(resources))) {
+                        Drawable drawable = themeBackground(resources, name, managed);
+                        if (drawable != null) {
+                            param.setResult(drawable);
+                        }
                     }
                 }
-            }
+            });
         });
         GlassModule.addHook(hooks, configurationConstructor, new XC_MethodHook() {
             @Override
@@ -354,7 +352,7 @@ final class ControlCenterTheme {
         });
         GlassModule.addHook(hooks, addListener, listenerHook(true));
         GlassModule.addHook(hooks, removeListener, listenerHook(false));
-        installDeviceAndLabelHooks(hooks);
+        installDeviceAndLabelHooks(loader, hooks);
         installEditModeThemeHooks(loader, hooks);
         List<XC_MethodHook.Unhook> mediaHooks = new ArrayList<>();
         try {
@@ -432,33 +430,73 @@ final class ControlCenterTheme {
         return drawable;
     }
 
-    private void installDeviceAndLabelHooks(List<XC_MethodHook.Unhook> hooks) {
-        GlassModule.addHook(hooks, devicePanelConstructor, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                if (!param.hasThrowable()) {
-                    devicePanels.add((View) param.thisObject);
-                }
+    private interface DeviceHook {
+        void install() throws ReflectiveOperationException;
+    }
+
+    // Each installer adds a single hook. A missing SDK member must not roll back the QS hooks.
+    private static void installDeviceHook(String name, DeviceHook hook) {
+        try {
+            hook.install();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: optional QS device " + name + " unavailable: " + error);
+        }
+    }
+
+    record DevicePlugin(Method attach, Method container, Field attached) {
+        static DevicePlugin resolve(Class<?> holder) throws ReflectiveOperationException {
+            Method attach = GlassModule.exact(holder, "attachPluginViewIfNeeded");
+            Method container = GlassModule.exact(holder, "getRealPluginContainer");
+            Field attached = GlassModule.field(holder, "isPluginViewAttached");
+            if (attached.getType() != boolean.class || !View.class.isAssignableFrom(container.getReturnType())) {
+                throw new NoSuchMethodException("Unexpected device plugin container or attachment state");
             }
+            return new DevicePlugin(attach, container, attached);
+        }
+    }
+
+    private void installDeviceAndLabelHooks(ClassLoader loader, List<XC_MethodHook.Unhook> hooks) {
+        installDeviceHook("panel", () -> {
+            Class<?> devicePanel = GlassModule.load(loader, QS + "mydevice.MyDevicePanel");
+            Constructor<?> devicePanelConstructor = devicePanel.getDeclaredConstructor(Context.class, AttributeSet.class);
+            GlassModule.addHook(hooks, devicePanelConstructor, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!param.hasThrowable() && param.thisObject instanceof View panel) {
+                        devicePanels.add(panel);
+                    }
+                }
+            });
         });
-        GlassModule.addHook(hooks, attachDevicePlugin, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
-                if (!param.hasThrowable() && devicePluginAttached.getBoolean(param.thisObject)
-                        && devicePluginContainer.invoke(param.thisObject) instanceof View container) {
-                    devicePanels.add(container);
-                    syncDeviceCardGlow(container);
+        installDeviceHook("plugin", () -> {
+            DevicePlugin plugin = DevicePlugin.resolve(GlassModule.load(loader,
+                    QS_PLUGIN + "customize.view.viewholder.EditablePluginViewHolder"));
+            GlassModule.addHook(hooks, plugin.attach(), new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                    if (!param.hasThrowable() && plugin.attached().getBoolean(param.thisObject)
+                            && plugin.container().invoke(param.thisObject) instanceof View container) {
+                        devicePanels.add(container);
+                        syncDeviceCardGlow(container);
+                    }
                 }
-            }
+            });
         });
-        GlassModule.addHook(hooks, deviceCardRefresh, new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                if (!param.hasThrowable() && param.thisObject instanceof View card) {
-                    devicePanels.add(card);
-                    syncDeviceCardGlow(card);
-                }
+        installDeviceHook("card refresh", () -> {
+            Method refresh = GlassModule.exact(GlassModule.load(loader, DEVICE_CARD + "d"), "g");
+            if (refresh.getReturnType() != void.class || java.lang.reflect.Modifier.isStatic(refresh.getModifiers())) {
+                throw new NoSuchMethodException("Unexpected device card refresh signature");
             }
+            GlassModule.addHook(hooks, refresh, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    if (!param.hasThrowable() && param.thisObject instanceof View card) {
+                        devicePanels.add(card);
+                        syncDeviceCardGlow(card);
+                    }
+                }
+            });
+            deviceCardRefresh = refresh;
         });
         XC_MethodHook tileDrawableHook = new XC_MethodHook() {
             @Override
@@ -524,10 +562,10 @@ final class ControlCenterTheme {
                 }
                 Resources live = ((Context) param.args[0]).getResources();
                 if (useStock) {
-                    Resources stock = stockResources(live);
-                    param.setResult(labelPair.newInstance(
-                            stock.getColorStateList(ACTIVE_TITLE, null),
-                            stock.getColorStateList(ACTIVE_SUBTITLE, null)));
+                    ActiveLabels labels = stockLabels(live);
+                    if (labels != null) {
+                        param.setResult(labelPair.newInstance(labels.title(), labels.subtitle()));
+                    }
                 } else if (useManagedTheme(live)) {
                     param.setResult(labelPair.newInstance(WHITE, WHITE));
                 }
@@ -542,9 +580,11 @@ final class ControlCenterTheme {
                 View tile = (View) param.thisObject;
                 legacyTiles.add(tile);
                 if (useStock) {
-                    Resources stock = stockResources(tile.getResources());
-                    legacyActiveTitle.set(tile, stock.getColorStateList(ACTIVE_TITLE, null));
-                    legacyActiveSubtitle.set(tile, stock.getColorStateList(ACTIVE_SUBTITLE, null));
+                    ActiveLabels labels = stockLabels(tile.getResources());
+                    if (labels != null) {
+                        legacyActiveTitle.set(tile, labels.title());
+                        legacyActiveSubtitle.set(tile, labels.subtitle());
+                    }
                 } else if (useManagedTheme(tile.getResources())) {
                     legacyActiveTitle.set(tile, WHITE);
                     legacyActiveSubtitle.set(tile, WHITE);
@@ -792,7 +832,9 @@ final class ControlCenterTheme {
         deopt.invoke(null, refreshInnerLabels);
         deopt.invoke(null, refreshLegacyLabels);
         deopt.invoke(null, qsThemeApplied);
-        deopt.invoke(null, deviceThemeApplied);
+        if (deviceThemeApplied != null) {
+            GlassModule.deoptimizeIfAvailable(deviceThemeApplied);
+        }
         Class<?> configCollector = GlassModule.load(loader, REPOSITORY
                 + "QSThemeConfigRepository$special$$inlined$map$1$2");
         deopt.invoke(null, GlassModule.exact(configCollector, "emit", Object.class,
@@ -887,8 +929,12 @@ final class ControlCenterTheme {
 
     private void refreshBoundViews() throws ReflectiveOperationException {
         for (View panel : List.copyOf(devicePanels)) {
-            if (panel.isAttachedToWindow()) {
-                refreshDeviceCards(panel);
+            if (deviceCardRefresh != null && panel.isAttachedToWindow()) {
+                try {
+                    refreshDeviceCards(panel);
+                } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+                    XposedBridge.log("NotificationGlass: device panel refresh skipped: " + error);
+                }
             }
         }
         for (View tile : List.copyOf(resizableTiles)) {
@@ -1381,6 +1427,14 @@ final class ControlCenterTheme {
     }
 
     private void syncDeviceCardGlow(View view) {
+        try {
+            syncDeviceCardTree(view);
+        } catch (RuntimeException | LinkageError error) {
+            XposedBridge.log("NotificationGlass: device card decoration skipped: " + error);
+        }
+    }
+
+    private void syncDeviceCardTree(View view) {
         if (view.getClass().getName().startsWith(DEVICE_CARD)) {
             backgrounds.applyCornerOutline(view);
             float density = view.getResources().getDisplayMetrics().density;
@@ -1431,27 +1485,37 @@ final class ControlCenterTheme {
         }
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
-                syncDeviceCardGlow(group.getChildAt(i));
+                syncDeviceCardTree(group.getChildAt(i));
             }
         }
     }
 
     private void refreshDeviceCards(View view) throws ReflectiveOperationException {
-        if (view.getClass().getName().startsWith(DEVICE_CARD)) {
-            for (Class<?> type = view.getClass(); type != null; type = type.getSuperclass()) {
-                if (type.getName().equals(DEVICE_CARD + "d")) {
-                    // The SDK refreshes its theme flag, drawable and outline in this method.
-                    GlassModule.exact(type, "g").invoke(view);
-                    syncDeviceCardGlow(view);
-                    return;
-                }
-            }
+        if (deviceCardRefresh.getDeclaringClass().isInstance(view)) {
+            deviceCardRefresh.invoke(view);
+            return;
         }
         if (view instanceof ViewGroup group) {
             for (int i = 0; i < group.getChildCount(); i++) {
                 refreshDeviceCards(group.getChildAt(i));
             }
         }
+    }
+
+    private record ActiveLabels(ColorStateList title, ColorStateList subtitle) {}
+
+    private ActiveLabels stockLabels(Resources live) {
+        try {
+            Resources stock = stockResources(live);
+            int title = stock.getIdentifier(ACTIVE_TITLE, "color", ControlActivity.SYSTEM_UI);
+            int subtitle = stock.getIdentifier(ACTIVE_SUBTITLE, "color", ControlActivity.SYSTEM_UI);
+            if (title != 0 && subtitle != 0) {
+                return new ActiveLabels(stock.getColorStateList(title, null), stock.getColorStateList(subtitle, null));
+            }
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            // Preserve both original labels if this resource set cannot supply the pair.
+        }
+        return null;
     }
 
     private synchronized Resources stockResources(Resources live) throws ReflectiveOperationException {

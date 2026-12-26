@@ -30,7 +30,7 @@ final class SystemUiCrashGuard {
     private SystemUiCrashGuard() {
     }
 
-    static boolean shouldTrip(LoadPackageParam param, String appClassName) {
+    static boolean shouldTrip(LoadPackageParam param, Method onCreate) {
         File guardFile = resolveGuardFile(param.appInfo);
         if (guardFile == null) {
             return false;
@@ -56,7 +56,7 @@ final class SystemUiCrashGuard {
         }
         count++;
         writeText(guardFile, count + "," + firstStartMs);
-        scheduleStabilityReset(param.classLoader, appClassName, guardFile, param.appInfo);
+        scheduleStabilityReset(onCreate, guardFile, param.appInfo);
         long elapsedSec = Math.max(0L, (now - firstStartMs) / 1000L);
         if (count >= MAX_RAPID_STARTS) {
             String message = "SystemUI crash loop detected (" + count + " starts in "
@@ -160,14 +160,12 @@ final class SystemUiCrashGuard {
         return new File(parent, HOST_GUARD_PREFIX + safe + ".txt");
     }
 
-    private static void scheduleStabilityReset(ClassLoader loader, String appClassName,
-            File guardFile, ApplicationInfo appInfo) {
+    private static void scheduleStabilityReset(Method onCreate, File guardFile, ApplicationInfo appInfo) {
         try {
-            Method onCreate = GlassModule.exact(GlassModule.load(loader, appClassName), "onCreate");
             XposedBridge.hookMethod(onCreate, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.hasThrowable()) {
+                    if (param.hasThrowable() || SystemUiStartup.application(param.thisObject, param.args) == null) {
                         return;
                     }
                     new Handler(Looper.getMainLooper()).postDelayed(() -> {
@@ -180,7 +178,7 @@ final class SystemUiCrashGuard {
                     }, STABLE_MS);
                 }
             });
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+        } catch (RuntimeException | LinkageError error) {
             XposedBridge.log(error);
             RuntimeLogStore.logSystemUiError(appInfo, "CrashGuard",
                     "Failed to hook SystemUI onCreate for stability timer", error);

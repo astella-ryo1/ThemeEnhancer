@@ -1741,6 +1741,13 @@ final class GlobalIconStyle {
         }
     }
 
+    static void ensureSystemUiObservers(Application app) {
+        if (!OBSERVERS_REGISTERED.get()) {
+            lastProcessCacheSig = computeSignature(app);
+            registerProcessObservers(app, false);
+        }
+    }
+
     private static void registerProcessObservers(Application app, boolean isMainLauncher) {
         if (app == null || !OBSERVERS_REGISTERED.compareAndSet(false, true)) {
             return;

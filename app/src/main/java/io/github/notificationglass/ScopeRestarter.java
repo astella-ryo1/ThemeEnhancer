@@ -57,9 +57,8 @@ final class ScopeRestarter extends BroadcastReceiver {
         this.sendingUserId = sendingUserId;
     }
 
-    static void install(ClassLoader loader, String applicationClass) {
+    static void install(Method onCreate) {
         try {
-            Method onCreate = GlassModule.exact(GlassModule.load(loader, applicationClass), "onCreate");
             Method getService = GlassModule.exact(ActivityManager.class, "getService");
             Class<?> serviceClass = getService.getReturnType();
             Method stopApp = GlassModule.exact(serviceClass, "stopAppForUser", String.class, int.class);
@@ -68,10 +67,10 @@ final class ScopeRestarter extends BroadcastReceiver {
             XC_MethodHook.Unhook hook = XposedBridge.hookMethod(onCreate, new XC_MethodHook() {
                 @Override
                 protected void afterHookedMethod(MethodHookParam param) {
-                    if (param.hasThrowable()) {
+                    Context app = SystemUiStartup.application(param.thisObject, param.args);
+                    if (param.hasThrowable() || app == null) {
                         return;
                     }
-                    Context app = (Context) param.thisObject;
                     try {
                         app.registerReceiver(new ScopeRestarter(app, getService, stopApp, killApp, sendingUserId),
                                 new IntentFilter(ControlActivity.RESTART), ControlActivity.PERMISSION,

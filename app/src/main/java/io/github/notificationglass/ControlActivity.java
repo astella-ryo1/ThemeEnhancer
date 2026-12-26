@@ -106,6 +106,7 @@ public final class ControlActivity extends Activity {
     static final String MODULE_SCOPES = "module_scopes";
     static final String LOCK_SHORTCUTS = "lock_shortcuts";
     static final String QS_THEME = "qs_theme";
+    static final String QS_SWITCH_FAILED = "控制中心样式未能切换";
     static final String ONGOING_SNOWFLAKES = "ongoing_snowflakes";
     static final String NOTIFICATION_DARK_SOLID = "notification_dark_solid";
     static final String DARK_THEME = "dark_theme";
@@ -7701,7 +7702,8 @@ public final class ControlActivity extends Activity {
                         || pagePresetSaveFailed || pageCustomSaveFailed
                         || desktopBgModeSaveFailed || desktopBgPresetSaveFailed || desktopBgCustomSaveFailed;
                 boolean isBatchConfig = pendingConfigToast != null || pendingPresetToast != null;
-                if (!isBatchConfig && (isRestart || volumeSaveFailed || powerSaveFailed
+                boolean qsSwitchFailed = resultMessage.contains(QS_SWITCH_FAILED);
+                if (!isBatchConfig && (isRestart || qsSwitchFailed || volumeSaveFailed || powerSaveFailed
                         || fluidCloudSaveFailed || lockIslandSaveFailed || iconStyleSaveFailed
                         || thirdPartyRadiusSaveFailed || thirdPartyCropSaveFailed || thirdPartyScaleSaveFailed
                         || thirdPartyRemoveBgSaveFailed || thirdPartyTintSaveFailed
@@ -7796,7 +7798,7 @@ public final class ControlActivity extends Activity {
                             boolean needsRestart = text != null && text.contains("重新加载");
                             showResetDefaultsResultDialog(needsRestart);
                         } else {
-                            String message = batchOk ? batchToast
+                            String message = batchOk ? (qsSwitchFailed ? resultMessage : batchToast)
                                     : (batchErrorText ? text : "配置应用失败，请检查模块是否已激活");
                             Toast.makeText(ControlActivity.this, message,
                                     batchOk && !batchToast.contains("自动回退")
@@ -7825,7 +7827,8 @@ public final class ControlActivity extends Activity {
                             saveThemePresetMode(activeThemePreset);
                             saveThemePresetBase(baseThemePreset);
                             syncThemePresetUi(false);
-                            Toast.makeText(ControlActivity.this, presetToast, Toast.LENGTH_SHORT).show();
+                            Toast.makeText(ControlActivity.this, qsSwitchFailed ? resultMessage : presetToast,
+                                    Toast.LENGTH_SHORT).show();
                         } else {
                             activeThemePreset = presetRollback;
                             syncThemePresetUi(true);
