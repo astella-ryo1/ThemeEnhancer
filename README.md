@@ -1,6 +1,6 @@
 # ColorTE (ThemeEnhancer) - 1.0-preview
 
-面向 ColorOS 的 LSPosed 主题增强模块，使用 Xposed API 82，主模块包名为 `io.github.themeenhancer`（附带独立锁屏模块 `io.github.notificationglass.lockartwork`）。项目目前仍在持续迭代中，主要在 OPPO PYK110（`PYK110_17.0.1.201(CN01)`）上实测，其他机型与系统版本的视图及作用域可能存在差异。
+面向 ColorOS 的 LSPosed 主题增强模块，使用 Xposed API 102，主模块包名为 `io.github.themeenhancer`（附带独立锁屏模块 `io.github.notificationglass.lockartwork`）。项目目前仍在持续迭代中，主要在 OPPO PYK110（`PYK110_17.0.1.201(CN01)`）上实测，其他机型与系统版本的视图及作用域可能存在差异。
 
 > An open-source LSPosed module for ColorOS 17 UI and theme customization (theme presets, notification and banner glass/blur, control center, launcher icon materials, app surfaces, and lock screen artwork). Source code is licensed under GPL-3.0.
 
