@@ -15,6 +15,7 @@ import android.view.View;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
 
 import de.robv.android.xposed.XposedBridge;
 
@@ -33,6 +34,12 @@ final class DecorationArt {
 
     void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    synchronized void releaseArtwork() {
+        loaded = slidersLoaded = false;
+        banner = activeTile = inactiveTile = null;
+        sliderBlue = sliderPurple = sliderBlack = null;
     }
 
     synchronized void setPhoneArt(boolean enabled) {
@@ -88,7 +95,7 @@ final class DecorationArt {
         return fixed != null ? fixed : night ? tile(false) : darkBackdrop ? tile(true) : banner();
     }
 
-    Artwork slider(boolean brightness, boolean active) {
+    synchronized Artwork slider(boolean brightness, boolean active) {
         if (!enabled) {
             return null;
         }
@@ -176,7 +183,8 @@ final class DecorationArt {
     static final class Stamp extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         private final Rect position = new Rect();
-        private Artwork art;
+        // Attached overlays outlive the module toggle. DecorationArt owns the loaded bitmaps.
+        private WeakReference<Artwork> artwork = new WeakReference<>(null);
         private int height;
         private int right;
         private int bottom;
@@ -187,7 +195,7 @@ final class DecorationArt {
 
         void configure(Artwork art, float density, int heightDp, int rightDp, int bottomDp,
                 boolean centerVertically) {
-            this.art = art;
+            if (artwork.get() != art) artwork = new WeakReference<>(art);
             height = Math.round(heightDp * density);
             right = Math.round(rightDp * density);
             bottom = Math.round(bottomDp * density);
@@ -199,7 +207,7 @@ final class DecorationArt {
 
         void configurePanel(Artwork art, float heightFraction, float widthFraction, int rightPx,
                 boolean centered) {
-            this.art = art;
+            if (artwork.get() != art) artwork = new WeakReference<>(art);
             relativeHeight = heightFraction;
             maxWidth = widthFraction;
             right = rightPx;
@@ -210,6 +218,7 @@ final class DecorationArt {
 
         @Override
         public void draw(Canvas canvas) {
+            Artwork art = artwork.get();
             Rect bounds = getBounds();
             if (!isVisible() || art == null || bounds.isEmpty()) {
                 return;

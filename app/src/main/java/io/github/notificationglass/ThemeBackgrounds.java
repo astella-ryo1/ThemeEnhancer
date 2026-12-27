@@ -84,7 +84,8 @@ final class ThemeBackgrounds {
     private final WeakHashMap<View, ViewOutlineProvider> originalOutlines = new WeakHashMap<>();
     private final WeakHashMap<View, Boolean> originalClipToOutline = new WeakHashMap<>();
     private final WeakHashMap<View, TileGlowDrawable> tileGlows = new WeakHashMap<>();
-    private static final WeakHashMap<Bitmap, Float> bitmapCornerRatios = new WeakHashMap<>();
+    private record CornerSample(int generation, float ratio) {}
+    private static final WeakHashMap<Bitmap, CornerSample> bitmapCornerRatios = new WeakHashMap<>();
 
     synchronized void setCornerRadiusDp(int radiusDp) {
         int clamped = Math.max(0, Math.min(ThemePreferences.QS_CORNER_MAX, radiusDp));
@@ -321,6 +322,11 @@ final class ThemeBackgrounds {
         ongoingGradients[1] = null;
         ongoingSnowflakes[0] = null;
         ongoingSnowflakes[1] = null;
+    }
+
+    synchronized void releaseArtwork() {
+        images.clear();
+        invalidateMaterialCaches();
     }
 
     synchronized void invalidateMaterialCaches() {
@@ -2043,15 +2049,16 @@ final class ThemeBackgrounds {
         if (bitmap == null || bitmap.isRecycled()) {
             return 0f;
         }
+        int generation = bitmap.getGenerationId();
         synchronized (bitmapCornerRatios) {
-            Float cached = bitmapCornerRatios.get(bitmap);
-            if (cached != null) {
-                return cached;
+            CornerSample cached = bitmapCornerRatios.get(bitmap);
+            if (cached != null && cached.generation == generation) {
+                return cached.ratio;
             }
         }
         float ratio = measureBitmapCornerRatio(bitmap);
         synchronized (bitmapCornerRatios) {
-            bitmapCornerRatios.put(bitmap, ratio);
+            bitmapCornerRatios.put(bitmap, new CornerSample(generation, ratio));
         }
         return ratio;
     }
@@ -2094,78 +2101,149 @@ final class ThemeBackgrounds {
         return null;
     }
 
+    interface PixelRowReader {
+        void readRow(int x, int y, int width, int[] out);
+    }
+
+    static final class CornerMetrics {
+        private CornerMetrics() {}
+
+        static float measure(int w, int h, PixelRowReader reader) {
+            if (w < 8 || h < 8 || reader == null) {
+                return 0f;
+            }
+            int step = Math.max(1, Math.min(w, h) / 48);
+            int[] row = new int[w];
+            int maxAlpha = 0;
+            for (int y = 0; ; y += step) {
+                int sy = Math.min(y, h - 1);
+                reader.readRow(0, sy, w, row);
+                for (int x = 0; x < w; x++) {
+                    int a = row[x] >>> 24;
+                    if (a > maxAlpha) {
+                        maxAlpha = a;
+                    }
+                }
+                if (sy == h - 1) {
+                    break;
+                }
+            }
+            if (maxAlpha < 16) {
+                return 0f;
+            }
+            int thresh = Math.max(8, (maxAlpha + 1) / 2);
+            int minX = w;
+            int minY = h;
+            int maxX = -1;
+            int maxY = -1;
+            for (int y = 0; ; y += step) {
+                int sy = Math.min(y, h - 1);
+                reader.readRow(0, sy, w, row);
+                for (int x = 0; x < w; x++) {
+                    if ((row[x] >>> 24) >= thresh) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        if (sy < minY) minY = sy;
+                        if (sy > maxY) maxY = sy;
+                    }
+                }
+                if (sy == h - 1) {
+                    break;
+                }
+            }
+            if (maxX < minX || maxY < minY) {
+                return 0f;
+            }
+            int refineTop = Math.max(0, minY - step + 1);
+            for (int y = minY - 1; y >= refineTop; y--) {
+                reader.readRow(0, y, w, row);
+                boolean hit = false;
+                for (int x = 0; x < w; x++) {
+                    if ((row[x] >>> 24) >= thresh) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        hit = true;
+                    }
+                }
+                if (hit) {
+                    minY = y;
+                }
+            }
+            int refineBottom = Math.min(h - 1, maxY + step - 1);
+            for (int y = maxY + 1; y <= refineBottom; y++) {
+                reader.readRow(0, y, w, row);
+                boolean hit = false;
+                for (int x = 0; x < w; x++) {
+                    if ((row[x] >>> 24) >= thresh) {
+                        if (x < minX) minX = x;
+                        if (x > maxX) maxX = x;
+                        hit = true;
+                    }
+                }
+                if (hit) {
+                    maxY = y;
+                }
+            }
+            int cw = maxX - minX + 1;
+            int ch = maxY - minY + 1;
+            int minSide = Math.min(cw, ch);
+            if (minSide < 8) {
+                return 0f;
+            }
+            int limit = minSide / 2;
+            // Read both ends of each sampled row. A badge, notch or square corner
+            // should not stand in for the other three corners.
+            int stride = Math.max(1, limit / 64);
+            float[][] samples = new float[4][(limit + stride - 1) / stride];
+            int[] counts = new int[4];
+            for (int dy = 1; dy < limit; dy += stride) {
+                for (int side = 0; side < 2; side++) {
+                    reader.readRow(minX, side == 0 ? minY + dy : maxY - dy, cw, row);
+                    for (int end = 0; end < 2; end++) {
+                        int index = side * 2 + end;
+                        int dx = 0;
+                        while (dx <= limit && (row[end == 0 ? dx : cw - 1 - dx] >>> 24) < thresh) {
+                            dx++;
+                        }
+                        if (dx > 0 && dx <= limit) {
+                            float fy = dy + 0.5f;
+                            samples[index][counts[index]++] = dx + fy + (float) Math.sqrt(2f * dx * fy);
+                        }
+                    }
+                }
+            }
+            float[] radii = new float[4];
+            for (int i = 0; i < 4; i++) {
+                if (counts[i] > 0) {
+                    java.util.Arrays.sort(samples[i], 0, counts[i]);
+                    radii[i] = samples[i][counts[i] / 2];
+                }
+            }
+            java.util.Arrays.sort(radii);
+            float med = (radii[1] + radii[2]) * .5f;
+            if (med == 0f) return 0f;
+            float ratio = med / minSide;
+            if (ratio >= 0.46f) {
+                return 0.5f;
+            }
+            return Math.max(0.05f, Math.min(0.5f, ratio));
+        }
+    }
+
+    static float measureCornerRatio(int w, int h, PixelRowReader reader) {
+        return CornerMetrics.measure(w, h, reader);
+    }
+
     private static float measureBitmapCornerRatio(Bitmap bitmap) {
         int w = bitmap.getWidth();
         int h = bitmap.getHeight();
         if (w < 8 || h < 8) {
             return 0f;
         }
-        int[] pixels = new int[w * h];
         try {
-            bitmap.getPixels(pixels, 0, w, 0, 0, w, h);
+            return measureCornerRatio(w, h, (x, y, width, out) -> bitmap.getPixels(out, 0, width, x, y, width, 1));
         } catch (RuntimeException ignored) {
             return 0f;
         }
-        int maxAlpha = 0;
-        for (int p : pixels) {
-            int a = Color.alpha(p);
-            if (a > maxAlpha) {
-                maxAlpha = a;
-            }
-        }
-        if (maxAlpha < 16) {
-            return 0f;
-        }
-        int thresh = Math.max(32, maxAlpha / 2);
-        int minX = w;
-        int minY = h;
-        int maxX = -1;
-        int maxY = -1;
-        for (int y = 0; y < h; y++) {
-            int row = y * w;
-            for (int x = 0; x < w; x++) {
-                if (Color.alpha(pixels[row + x]) >= thresh) {
-                    if (x < minX) minX = x;
-                    if (x > maxX) maxX = x;
-                    if (y < minY) minY = y;
-                    if (y > maxY) maxY = y;
-                }
-            }
-        }
-        int cw = maxX - minX + 1;
-        int ch = maxY - minY + 1;
-        int minSide = Math.min(cw, ch);
-        if (minSide < 8) {
-            return 0f;
-        }
-        int limit = minSide / 2;
-        float[] samples = new float[limit];
-        int count = 0;
-        for (int y = minY + 1; y < minY + limit; y++) {
-            int row = y * w;
-            int endX = Math.min(w - 1, minX + limit);
-            int firstX = -1;
-            for (int x = minX; x <= endX; x++) {
-                if (Color.alpha(pixels[row + x]) >= thresh) {
-                    firstX = x;
-                    break;
-                }
-            }
-            if (firstX > minX) {
-                float fx = firstX - minX;
-                float fy = (y - minY) + 0.5f;
-                samples[count++] = fx + fy + (float) Math.sqrt(2.0 * fx * fy);
-            }
-        }
-        if (count == 0) {
-            return 0f;
-        }
-        java.util.Arrays.sort(samples, 0, count);
-        float med = samples[count / 2];
-        float ratio = med / minSide;
-        if (ratio >= 0.46f) {
-            return 0.5f;
-        }
-        return Math.max(0.05f, Math.min(0.5f, ratio));
     }
 }

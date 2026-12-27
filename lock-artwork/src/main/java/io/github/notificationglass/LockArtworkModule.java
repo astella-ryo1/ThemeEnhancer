@@ -1,7 +1,9 @@
 package io.github.notificationglass;
 
-import android.content.Context;
+import android.app.Application;
 import android.os.Build;
+
+import java.lang.reflect.Method;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
@@ -22,18 +24,25 @@ public final class LockArtworkModule implements IXposedHookLoadPackage {
         try {
             ClassLoader loader = param.classLoader;
             LockArtwork artwork = new LockArtwork(LockArtworkOwner.STANDALONE_PACKAGE, () -> true, () -> true, () -> {});
-            Class<?> app = Class.forName("com.android.systemui.application.impl.SystemUIApplicationImpl", false, loader);
-            XC_MethodHook.Unhook initialization = XposedBridge.hookMethod(LockArtwork.exact(app, "onCreate"),
-                    new XC_MethodHook() {
-                        @Override protected void beforeHookedMethod(MethodHookParam hook) {
-                            artwork.initialize((Context) hook.thisObject);
-                        }
-                    });
+            Method startup = SystemUiStartup.resolve(loader);
+            XC_MethodHook.Unhook initialization = XposedBridge.hookMethod(startup, new XC_MethodHook() {
+                private boolean initialized;
+
+                @Override protected void beforeHookedMethod(MethodHookParam hook) {
+                    if (initialized) return;
+                    Application app = SystemUiStartup.application(hook.thisObject, hook.args);
+                    if (app == null) return;
+                    artwork.initialize(app);
+                    initialized = true;
+                }
+            });
             if (initialization == null) {
                 throw new IllegalStateException("Could not initialize Lock Artwork");
             }
             try {
                 artwork.install(loader);
+                XposedBridge.log("Lock Artwork: startup via " + startup.getDeclaringClass().getName()
+                        + "." + startup.getName());
             } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
                 initialization.unhook();
                 throw error;

@@ -10,8 +10,8 @@ android {
         applicationId 'io.github.themeenhancer'
         minSdk 33
         targetSdk 34
-        versionCode 100
-        versionName '1.0-preview'
+        versionCode 101
+        versionName '1.0-preview.2'
     }
 
     signingConfigs {

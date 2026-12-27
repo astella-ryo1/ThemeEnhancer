@@ -16,19 +16,21 @@ final class SystemUiStartup {
             try {
                 Class<?> type = Class.forName(name, false, loader);
                 if (Application.class.isAssignableFrom(type)) {
-                    return GlassModule.exact(type, "onCreate");
+                    Method method = type.getDeclaredMethod("onCreate");
+                    method.setAccessible(true);
+                    return method;
                 }
-            } catch (ClassNotFoundException | NoSuchMethodException | LinkageError ignored) {
+            } catch (ClassNotFoundException | NoSuchMethodException | SecurityException | LinkageError ignored) {
                 // An inherited Application.onCreate may never be called as a separate method.
             }
         }
-        return GlassModule.exact(Instrumentation.class, "callApplicationOnCreate", Application.class);
+        return Instrumentation.class.getDeclaredMethod("callApplicationOnCreate", Application.class);
     }
 
     static Application application(Object receiver, Object[] args) {
         Object candidate = receiver instanceof Instrumentation && args != null && args.length == 1
                 ? args[0] : receiver;
-        return candidate instanceof Application app && ControlActivity.SYSTEM_UI.equals(app.getPackageName())
+        return candidate instanceof Application app && LockArtworkOwner.SYSTEM_UI.equals(app.getPackageName())
                 ? app : null;
     }
 }

@@ -606,6 +606,13 @@ public final class ControlActivity extends Activity {
     private int previewWallpaperBgMode = -1;
     private int previewWallpaperPreset = -1;
     private String previewWallpaperCustomId = "";
+    private boolean previewWallpaperImmersive;
+    private int previewWallpaperContrastDim = 255;
+    private int previewFilterBrightness = Integer.MIN_VALUE;
+    private int previewFilterContrast = Integer.MIN_VALUE;
+    private int previewFilterSaturation = Integer.MIN_VALUE;
+    private int previewFilterDim = Integer.MIN_VALUE;
+    private ColorMatrixColorFilter previewBackdropFilter;
     private Bitmap uiBgWallpaper;
     private int uiBgWallpaperDesktopMode = -1;
     private int uiBgWallpaperDesktopPreset = -1;
@@ -4436,6 +4443,7 @@ public final class ControlActivity extends Activity {
         if (materialGlassPreviewCanvas != null) materialGlassPreviewCanvas.invalidate();
         if (materialSolidPreviewCanvas != null) materialSolidPreviewCanvas.invalidate();
         if (materialGradientPreviewCanvas != null) materialGradientPreviewCanvas.invalidate();
+        if (themePresetPreview != null) themePresetPreview.invalidate();
     }
 
     private void updateMaterialDrawerSummaries() {
@@ -4540,7 +4548,8 @@ public final class ControlActivity extends Activity {
                 if (w <= 0 || h <= 0) {
                     return;
                 }
-                Bitmap wallpaper = loadPreviewWallpaper();
+                Bitmap wallpaper = surfaces != null && surfaces.background() == SurfaceOptions.COLOR
+                        ? null : loadPreviewWallpaper();
                 drawBackdrop(canvas, w, h, wallpaper);
 
                 MaterialParams mp = readMaterialSliders();
@@ -4659,9 +4668,7 @@ public final class ControlActivity extends Activity {
                 rectF.set(bounds);
                 cardPath.rewind();
                 cardPath.addRoundRect(rectF, radius, radius, Path.Direction.CW);
-                int sampleBase = appearance != null && appearance.colorEnabled()
-                        ? resolveThemeColor() : RenderOptions.DEFAULT_COLOR;
-                int solidColor = mp.applySolidArgb(sampleBase, 255);
+                int solidColor = previewSolidColor(mp, resolveThemeColor(), false);
                 paint.setShader(null);
                 paint.setStyle(Paint.Style.FILL);
                 paint.setColor(solidColor);
@@ -4808,24 +4815,9 @@ public final class ControlActivity extends Activity {
             }
 
             private void drawBackdrop(Canvas canvas, int w, int h, Bitmap wallpaper) {
-                if (wallpaper != null && !wallpaper.isRecycled()) {
-                    float scale = Math.max((float) w / wallpaper.getWidth(), (float) h / wallpaper.getHeight());
-                    float dw = wallpaper.getWidth() * scale;
-                    float dh = wallpaper.getHeight() * scale;
-                    float left = (w - dw) * 0.5f;
-                    float top = (h - dh) * 0.5f;
-                    rectF.set(left, top, left + dw, top + dh);
-                    paint.setShader(null);
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(Color.WHITE);
-                    canvas.drawBitmap(wallpaper, null, rectF, paint);
-                } else {
-                    paint.setStyle(Paint.Style.FILL);
-                    paint.setShader(new android.graphics.LinearGradient(0, 0, w, h,
-                            new int[]{0xff1e3a8a, 0xff6d28d9, 0xffbe185d}, null, Shader.TileMode.CLAMP));
-                    canvas.drawRect(0, 0, w, h, paint);
-                    paint.setShader(null);
-                }
+                boolean solid = surfaces != null && surfaces.background() == SurfaceOptions.COLOR;
+                int color = solid ? LockWallpaper.resolvePageColor(resolveThemeColor(), true, ui.dark) : 0;
+                drawPreviewBackdrop(canvas, w, h, wallpaper, paint, rectF, solid, color, false);
             }
         };
         if (previewMode == MATERIAL_PREVIEW_ALL) {
@@ -5495,14 +5487,9 @@ public final class ControlActivity extends Activity {
             return;
         }
         int layerBlur = layerBlurSlider.getProgress();
-        int brightness = brightnessSlider.getProgress();
-        int contrast = contrastSlider.getProgress();
-        int saturation = saturationSlider.getProgress();
         int transparency = transparencySlider.getProgress();
         int backdropBlur = backdropBlurSlider.getProgress();
 
-        ColorMatrixColorFilter filter = new ColorMatrixColorFilter(
-                LockWallpaper.buildColorMatrix(brightness, contrast, saturation, 255));
         float layerRadius = ui.dpF(LockWallpaper.MAX_LAYER_BLUR_DP * layerBlur / 100f);
         RenderEffect layerEffect = layerRadius > 0.5f
                 ? RenderEffect.createBlurEffect(layerRadius, layerRadius, Shader.TileMode.CLAMP) : null;
@@ -5511,7 +5498,8 @@ public final class ControlActivity extends Activity {
         boolean defaultMode = surfaces != null && surfaces.background() == SurfaceOptions.DEFAULT;
         if (colorMode) {
             int base = resolveThemeColor();
-            int solid = LockWallpaper.resolvePageColor(base, ui.dark);
+            int solid = LockWallpaper.resolvePageColor(base, true, ui.dark);
+            ColorMatrixColorFilter filter = previewBackgroundFilter(true, false);
             applyColorPreview(generalPreviewLayer, solid, filter);
             applyColorPreview(shadePreviewLayer, solid, filter);
         } else if (defaultMode) {
@@ -5520,8 +5508,9 @@ public final class ControlActivity extends Activity {
             applyColorPreview(shadePreviewLayer, solid, null);
         } else {
             Bitmap wallpaper = loadPreviewWallpaper();
-            applyBitmapPreview(generalPreviewLayer, wallpaper, filter, layerEffect);
-            applyBitmapPreview(shadePreviewLayer, wallpaper, filter, layerEffect);
+            ColorMatrixColorFilter wallpaperFilter = previewBackgroundFilter(false, false);
+            applyBitmapPreview(generalPreviewLayer, wallpaper, wallpaperFilter, layerEffect);
+            applyBitmapPreview(shadePreviewLayer, wallpaper, wallpaperFilter, layerEffect);
         }
 
         shadePreviewLayer.setAlpha((100 - transparency) / 100f);
@@ -5529,14 +5518,67 @@ public final class ControlActivity extends Activity {
         shadePreviewUnderlying.setRenderEffect(backdropRadius > 0.5f
                 ? RenderEffect.createBlurEffect(backdropRadius, backdropRadius, Shader.TileMode.CLAMP) : null);
         updateBackgroundDrawerSummaries();
+        invalidateMaterialPreviews();
+    }
+
+    private int previewSolidColor(MaterialParams params, int accent, boolean preset) {
+        boolean dark = !preset && notificationDarkSolid != null && notificationDarkSolid.isChecked();
+        int base = dark ? ThemeColors.apply(ui.dark ? 0xff1e2a3d : 0xff2b4368, accent) : accent;
+        return params.applySolidArgb(base, dark ? 0xea : 255);
+    }
+
+    private void drawPreviewBackdrop(Canvas canvas, int w, int h, Bitmap wallpaper, Paint paint,
+            RectF dest, boolean solid, int color, boolean preset) {
+        paint.setShader(null);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(solid ? color : Color.WHITE);
+        paint.setColorFilter(previewBackgroundFilter(solid, preset));
+        try {
+            if (solid) {
+                canvas.drawRect(0, 0, w, h, paint);
+            } else if (wallpaper != null && !wallpaper.isRecycled()) {
+                float scale = Math.max((float) w / wallpaper.getWidth(), (float) h / wallpaper.getHeight());
+                float dw = wallpaper.getWidth() * scale;
+                float dh = wallpaper.getHeight() * scale;
+                dest.set((w - dw) * .5f, (h - dh) * .5f, (w + dw) * .5f, (h + dh) * .5f);
+                canvas.drawBitmap(wallpaper, null, dest, paint);
+            } else {
+                paint.setShader(new LinearGradient(0, 0, w, h,
+                        new int[]{0xff1e3a8a, 0xff6d28d9, 0xffbe185d}, null, Shader.TileMode.CLAMP));
+                canvas.drawRect(0, 0, w, h, paint);
+            }
+        } finally {
+            paint.setShader(null);
+            paint.setColorFilter(null);
+        }
+    }
+
+    private ColorMatrixColorFilter previewBackgroundFilter(boolean solid, boolean preset) {
+        SurfaceOptions.BackgroundParams params = !preset && surfaces != null
+                ? surfaces.params() : SurfaceOptions.BackgroundParams.STANDARD;
+        int brightness = !preset && brightnessSlider != null ? brightnessSlider.getProgress() : params.brightness();
+        int contrast = !preset && contrastSlider != null ? contrastSlider.getProgress() : params.contrast();
+        int saturation = !preset && saturationSlider != null ? saturationSlider.getProgress() : params.saturation();
+        int dim = WallpaperDim.filterDim(solid, previewWallpaperContrastDim, ui.dark);
+        if (previewBackdropFilter == null
+                || previewFilterBrightness != brightness
+                || previewFilterContrast != contrast
+                || previewFilterSaturation != saturation
+                || previewFilterDim != dim) {
+            previewFilterBrightness = brightness;
+            previewFilterContrast = contrast;
+            previewFilterSaturation = saturation;
+            previewFilterDim = dim;
+            previewBackdropFilter = new ColorMatrixColorFilter(
+                    LockWallpaper.buildColorMatrix(brightness, contrast, saturation, dim));
+        }
+        return previewBackdropFilter;
     }
 
     private static void applyColorPreview(ImageView target, int solid, ColorMatrixColorFilter filter) {
-        ColorDrawable drawable = new ColorDrawable(solid);
-        drawable.setColorFilter(filter);
-        target.clearColorFilter();
         target.setRenderEffect(null);
-        target.setImageDrawable(drawable);
+        target.setImageDrawable(new ColorDrawable(solid));
+        target.setColorFilter(filter);
     }
 
     private static void applyBitmapPreview(ImageView target, Bitmap bitmap, ColorMatrixColorFilter filter,
@@ -6152,8 +6194,12 @@ public final class ControlActivity extends Activity {
     }
 
     private Bitmap loadPreviewWallpaper() {
-        int bgMode = surfaces != null ? surfaces.background() : SurfaceOptions.LOCK;
-        boolean showPhone = ThemePreferences.readPhoneArt(this);
+        return loadPreviewWallpaper(surfaces != null ? surfaces.background() : SurfaceOptions.LOCK, false);
+    }
+
+    private Bitmap loadPreviewWallpaper(int bgMode, boolean presetMode) {
+        boolean showPhone = presetMode || ThemePreferences.readPhoneArt(this);
+        boolean immersive = !presetMode && appearance != null && appearance.fills(-1);
         String id = bgMode == SurfaceOptions.CUSTOM ? ThemePreferences.readPageCustomWallpaperId(this) : "";
         int preset = -1;
         if (bgMode == SurfaceOptions.PRESET) {
@@ -6167,12 +6213,20 @@ public final class ControlActivity extends Activity {
         }
         if (previewWallpaper != null && !previewWallpaper.isRecycled() && previewWallpaperBgMode == bgMode
                 && previewWallpaperPreset == preset && previewWallpaperPhoneArt == showPhone
+                && previewWallpaperImmersive == immersive
                 && id.equals(previewWallpaperCustomId)) {
             return previewWallpaper;
         }
-        previewWallpaper = bgMode == SurfaceOptions.CUSTOM
+        // Match the host's white-text sampling before fitting the landscape artwork.
+        Bitmap portrait = bgMode == SurfaceOptions.CUSTOM
                 ? CustomWallpaperStore.decodeBitmap(this, id)
+                : CustomWallpaperStore.decodePreset(this, preset, false, showPhone);
+        previewWallpaperContrastDim = WallpaperDim.brightnessForWhiteText(portrait);
+        previewWallpaper = bgMode == SurfaceOptions.CUSTOM || immersive ? portrait
                 : CustomWallpaperStore.decodePreset(this, preset, true, showPhone);
+        if (previewWallpaper == null) previewWallpaper = portrait;
+        if (portrait != null && portrait != previewWallpaper) portrait.recycle();
+        previewWallpaperImmersive = immersive;
         previewWallpaperBgMode = bgMode;
         previewWallpaperPreset = preset;
         previewWallpaperPhoneArt = showPhone;
@@ -10667,47 +10721,14 @@ public final class ControlActivity extends Activity {
             super.onMeasure(widthMeasureSpec, heightMeasureSpec);
         }
 
-        private void drawStageWallpaper(Canvas canvas, int w, int h, Bitmap wallpaper) {
-            paint.setStyle(Paint.Style.FILL);
-            if (wallpaper != null && !wallpaper.isRecycled()) {
-                float scale = Math.max((float) w / wallpaper.getWidth(), (float) h / wallpaper.getHeight());
-                float dw = wallpaper.getWidth() * scale;
-                float dh = wallpaper.getHeight() * scale;
-                float left = (w - dw) * 0.5f;
-                float top = (h - dh) * 0.5f;
-                tmpRect.set(left, top, left + dw, top + dh);
-                paint.setShader(null);
-                paint.setColor(Color.WHITE);
-                canvas.drawBitmap(wallpaper, null, tmpRect, paint);
-            } else {
-                paint.setShader(new LinearGradient(0, 0, w, h,
-                        new int[]{0xff1e3a8a, 0xff6d28d9, 0xffbe185d}, null, Shader.TileMode.CLAMP));
-                canvas.drawRect(0, 0, w, h, paint);
-                paint.setShader(null);
-            }
-        }
-
         private void drawEffectiveBackdrop(Canvas canvas, int w, int h, Bitmap wallpaper,
-                int bgMode, int solidBg, boolean dark, Style cardStyle) {
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            if (bgMode == SurfaceOptions.COLOR) {
-                paint.setColor(solidBg);
-                canvas.drawRect(bounds, paint);
-                return;
-            }
-            drawStageWallpaper(canvas, w, h, wallpaper);
-            paint.setShader(null);
-            paint.setStyle(Paint.Style.FILL);
-            if (bgMode == SurfaceOptions.LOCK || bgMode == SurfaceOptions.PRESET
-                    || bgMode == SurfaceOptions.CUSTOM) {
-                paint.setColor(cardStyle == Style.LIQUID_GLASS
-                        ? (dark ? 0x1a0c1220 : 0x0c0c1220)
-                        : (dark ? 0x38101524 : 0x22101828));
-            } else {
+                int bgMode, int solidBg, boolean dark) {
+            drawPreviewBackdrop(canvas, w, h, wallpaper, paint, tmpRect, bgMode == SurfaceOptions.COLOR,
+                    solidBg, ThemePreset.isPresetMode(previewPreset));
+            if (bgMode == SurfaceOptions.DEFAULT) {
                 paint.setColor(dark ? 0xc2181c2a : 0xd0eef1f7);
+                canvas.drawRect(bounds, paint);
             }
-            canvas.drawRect(bounds, paint);
         }
 
         private void drawCardIcon(Canvas canvas, RectF card, int iconStyleMode, boolean glossyGlass,
@@ -10756,11 +10777,23 @@ public final class ControlActivity extends Activity {
             int save = canvas.save();
             canvas.clipPath(clipPath);
 
-            MaterialParams mp = materialParams != null ? materialParams : MaterialParams.STANDARD;
+            boolean presetMode = ThemePreset.isPresetMode(previewPreset);
+            MaterialParams mp = !presetMode && materialParams != null ? materialParams : MaterialParams.STANDARD;
+            MaterialParams previous = MaterialParams.current();
             MaterialParams.setActive(mp);
-            Bitmap wallpaper = loadPreviewWallpaper();
+            try {
+                drawPreset(canvas, w, h, presetMode, mp);
+            } finally {
+                MaterialParams.setActive(previous);
+                canvas.restoreToCount(save);
+            }
+        }
 
-            int themeRgb = 0xff000000 | (resolveThemeColor() & 0x00ffffff);
+        private void drawPreset(Canvas canvas, int w, int h, boolean presetMode, MaterialParams mp) {
+
+            int accent = presetMode ? LockWallpaper.clothesColor(currentWallpaperVariant(), ui.dark)
+                    : resolveThemeColor();
+            int themeRgb = 0xff000000 | (accent & 0x00ffffff);
             int previewAccent = themeRgb;
             if (!ui.dark && Color.luminance(previewAccent) > 0.68f) {
                 float[] hsv = new float[3];
@@ -10771,7 +10804,7 @@ public final class ControlActivity extends Activity {
             }
             int themeMid = SettingsUi.blend(0xffffffff, previewAccent, 0.72f);
             boolean dark = ui.dark;
-            int solidBg = LockWallpaper.resolvePageColor(themeRgb, dark);
+            int solidBg = LockWallpaper.resolvePageColor(themeRgb, true, dark);
 
             final Style cardStyle;
             final int bgMode;
@@ -10814,6 +10847,7 @@ public final class ControlActivity extends Activity {
                 iconStyleMode = ThemePreferences.readIconStyle(ControlActivity.this);
             }
 
+            Bitmap wallpaper = bgMode == SurfaceOptions.COLOR ? null : loadPreviewWallpaper(bgMode, presetMode);
             float padX = w * 0.042f;
             float padY = h * 0.16f;
             float gap = w * 0.035f;
@@ -10840,16 +10874,10 @@ public final class ControlActivity extends Activity {
             sliderRect.set(rightX, sliderTop, rightX + rightW, h - padY);
 
             // Layer 1: effective stage backdrop
-            drawEffectiveBackdrop(canvas, w, h, wallpaper, bgMode, solidBg, dark, cardStyle);
+            drawEffectiveBackdrop(canvas, w, h, wallpaper, bgMode, solidBg, dark);
 
             // Shared solid colors for COLOR card and/or themed tiles
-            int solidCardBase = dark
-                    ? SettingsUi.blend(solidBg, previewAccent, 0.26f)
-                    : SettingsUi.blend(0xffffffff, previewAccent, 0.34f);
-            int solidFill = mp.applySolidArgb(solidCardBase, 255);
-            if (Color.alpha(solidFill) < 0xe8) {
-                solidFill = (solidFill & 0x00ffffff) | 0xe8000000;
-            }
+            int solidFill = previewSolidColor(mp, accent, presetMode);
             int solidBorderAlpha = Math.max(0x28, mp.scaleBorderAlpha(0x3a));
             int solidStrokeCol = dark
                     ? (solidBorderAlpha << 24) | 0x00ffffff
@@ -10864,7 +10892,7 @@ public final class ControlActivity extends Activity {
                 boolean refracted = LiquidGlass.drawRefractedBackdrop(canvas, this, leftCardRect,
                         leftCorners, leftCardPath, 6f, 16f, 20f, 0.42f, 255,
                         (recording, padded) -> {
-                            drawEffectiveBackdrop(recording, w, h, wallpaper, bgMode, solidBg, dark, cardStyle);
+                            drawEffectiveBackdrop(recording, w, h, wallpaper, bgMode, solidBg, dark);
                             return true;
                         });
                 LiquidGlass.drawSpecularOverlay(canvas, this, leftCardRect, leftCorners, leftCardPath,
@@ -10878,7 +10906,7 @@ public final class ControlActivity extends Activity {
             } else if (cardStyle == Style.FLAT_GLASS) {
                 LiquidGlass.drawFlatGlassBackdrop(canvas, this, leftCardRect, leftCardPath, 255,
                         (recording, padded) -> {
-                            drawEffectiveBackdrop(recording, w, h, wallpaper, bgMode, solidBg, dark, cardStyle);
+                            drawEffectiveBackdrop(recording, w, h, wallpaper, bgMode, solidBg, dark);
                             return true;
                         });
                 LiquidGlass.drawFlatGlassOverlay(canvas, this, leftCardRect, leftCardPath, 255, false);
@@ -10950,8 +10978,8 @@ public final class ControlActivity extends Activity {
             strokePaint.setShader(null);
             strokePaint.setColor(dark ? 0x26ffffff : 0x14000000);
             strokePaint.setStrokeWidth(Math.max(1f, ui.dpF(0.75f)));
+            float corner = ui.dpF(15);
             canvas.drawRoundRect(bounds, corner, corner, strokePaint);
-            canvas.restoreToCount(save);
         }
 
         private void drawStageCard(Canvas canvas, RectF card, int fill, int stroke, float strokeW,

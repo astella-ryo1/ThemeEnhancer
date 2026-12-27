@@ -804,6 +804,15 @@ final class FingerprintTheme {
         return null;
     }
 
+    synchronized void releaseArtwork() {
+        modified = size = -1L;
+        checkThemeAfter = 0L;
+        rawIcon = null;
+        fadeIn = fadeOut = null;
+        archiveHasThemeFp = false;
+        frameCache.clear();
+    }
+
     private void refreshAssetMetadata() {
         long now = SystemClock.uptimeMillis();
         if (now < checkThemeAfter) {

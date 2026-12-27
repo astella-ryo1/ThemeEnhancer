@@ -98,7 +98,7 @@ final class IconPackDetector {
         long themeFlags = readThemeFlags(ctx);
         long uxIconConfig = readUxIconConfig(ctx);
         String rawIconPackName = readIconPackName(ctx);
-        boolean builtinCustom = ThemePreferences.isIconPackFromCustomTheme();
+        boolean builtinCustom = ThemePreferences.isIconPackFromCustomTheme(ctx);
         String quickFp = IconPackPolicy.buildQuickFingerprint(
                 themeFlags, uxIconConfig, rawIconPackName, builtinCustom,
                 ICONS_ZIP, LAUNCHER_ZIP, THEME_CONFIG);

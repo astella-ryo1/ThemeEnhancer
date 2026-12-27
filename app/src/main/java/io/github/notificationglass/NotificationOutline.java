@@ -15,10 +15,12 @@ import android.graphics.Shader;
 import android.graphics.drawable.Drawable;
 import android.service.notification.StatusBarNotification;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.ViewParent;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
@@ -26,12 +28,14 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XposedBridge;
 
 final class NotificationOutline {
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
     private final LiveScreenBackdrop liveScreen = new LiveScreenBackdrop();
     private final BannerLiquidRim bannerRim = new BannerLiquidRim();
     private static final String ROW = "com.android.systemui.statusbar.notification.row.";
+    private static final String GROUP_TINT = "notificationglass.groupTint";
     private static final String LOCK_GLASS = "notificationglass.lockGlass";
     private static final String IMMERSIVE_STACK =
             "com.oplus.systemui.notification.lockscreen.immersive.OplusImmersiveBgContainer";
@@ -88,6 +92,11 @@ final class NotificationOutline {
     private final Paint ongoingBitmapPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
     private final ThemeBackgrounds backgrounds;
     private final IntSupplier accent;
+    private final WeakHashMap<Drawable, Boolean> groupDrawn = new WeakHashMap<>();
+    private boolean loggedGroupDraw;
+    private Class<?> childrenClass;
+    private Class<?> groupOverlayClass;
+    private Method groupClipBottom;
     private final WeakHashMap<View, BubbleDrawable> cards = new WeakHashMap<>();
     private final WeakHashMap<View, DecorationArt.Stamp> bannerStamps = new WeakHashMap<>();
     private Supplier<Style> bannerStyle = () -> Style.OFF;
@@ -286,6 +295,192 @@ final class NotificationOutline {
                 }
             }
         });
+        installGroupOverlay(hooks);
+    }
+
+    private void installGroupOverlay(List<XC_MethodHook.Unhook> hooks) {
+        List<XC_MethodHook.Unhook> pending = new ArrayList<>();
+        try {
+            ClassLoader loader = onDraw.getDeclaringClass().getClassLoader();
+            Class<?> group = GlassModule.load(loader,
+                    "com.oplus.systemui.statusbar.notification.view.GroupOverlayContainerView");
+            Class<?> autoBlur = GlassModule.load(loader,
+                    "com.oplusos.systemui.common.blurability.drawable.AutoBlurDrawable");
+            Class<?> clip = group.getSuperclass();
+            Method path = GlassModule.exact(clip, "getRoundClipPath");
+            Method topRadius = GlassModule.exact(clip, "getTopCornerRadius");
+            Method bottomRadius = GlassModule.exact(clip, "getBottomCornerRadius");
+            Field tint = GlassModule.field(group, "overlayMaskDrawer");
+            Method draw = GlassModule.exact(autoBlur, "draw", Canvas.class);
+            Method drawMasks = GlassModule.exact(group, "onDraw", Canvas.class);
+            // flushBackground replaces this drawable repeatedly. Leave it installed so the
+            // system can continue updating its proxy, clipping, visibility and animation.
+            GlassModule.addHook(pending, draw, new XC_MethodHook(XC_MethodHook.PRIORITY_HIGHEST) {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                    Drawable background = (Drawable) param.thisObject;
+                    if (!(background.getCallback() instanceof View view) || !group.isInstance(view)
+                            || view.getBackground() != background) {
+                        return;
+                    }
+                    groupDrawn.put(background, false);
+                    cards.putIfAbsent(view, null);
+                    Style current = style.get();
+                    boolean locked = lockGlass.isLockedIncludingDoze();
+                    if (!Style.isProgrammatic(current) || locked && (!lockGlass.hasLockStyle() || lockGlass.isDozing())) {
+                        return;
+                    }
+                    Path mask = (Path) path.invoke(view);
+                    if (mask == null || mask.isEmpty()) {
+                        return;
+                    }
+                    float top = (float) topRadius.invoke(view);
+                    float bottom = (float) bottomRadius.invoke(view);
+                    if (drawGroupBackground(view, (Canvas) param.args[0], mask, top, bottom, locked, current)) {
+                        groupDrawn.put(background, true);
+                        if (!loggedGroupDraw) {
+                            loggedGroupDraw = true;
+                            XposedBridge.log("NotificationGlass: group overlay material=" + current + " locked=" + locked);
+                        }
+                        param.setResult(null);
+                    }
+                }
+            });
+            GlassModule.addHook(pending, drawMasks, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) throws IllegalAccessException {
+                    View view = (View) param.thisObject;
+                    if (!Boolean.TRUE.equals(groupDrawn.replace(view.getBackground(), false))) {
+                        return;
+                    }
+                    // Low-Gaussian ROMs redraw a tinted copy of the original base here.
+                    // Keep onDraw itself, the stack mask and the AOD mask intact.
+                    Object drawer = tint.get(view);
+                    if (drawer != null) {
+                        param.setObjectExtra(GROUP_TINT, drawer);
+                        tint.set(view, null);
+                    }
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws IllegalAccessException {
+                    Object drawer = param.getObjectExtra(GROUP_TINT);
+                    if (drawer != null && tint.get(param.thisObject) == null) {
+                        tint.set(param.thisObject, drawer);
+                    }
+                }
+            });
+            installSolidGroupClipping(loader, group, pending);
+            hooks.addAll(pending);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            pending.forEach(XC_MethodHook.Unhook::unhook);
+            XposedBridge.log("NotificationGlass: group overlay unavailable: " + unavailable);
+        }
+    }
+
+    private void installSolidGroupClipping(ClassLoader loader, Class<?> group, List<XC_MethodHook.Unhook> hooks) {
+        try {
+            Class<?> extension = GlassModule.load(loader,
+                    "com.oplus.systemui.statusbar.notification.stack.OplusNotificationChildrenContainerOverlayExImpl");
+            Field overlay = GlassModule.field(extension, "overlayContainer");
+            Method progress = GlassModule.exact(extension, "onGroupExpansionProgressChange", float.class);
+            Method bottom = GlassModule.exact(group.getSuperclass(), "getClipBottomAmount");
+            Class<?> children = GlassModule.load(loader,
+                    "com.android.systemui.statusbar.notification.stack.NotificationChildrenContainer");
+            GlassModule.addHook(hooks, progress, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws IllegalAccessException {
+                    if (style.get() != Style.COLOR || lockGlass.isLockedIncludingDoze()
+                            || !(overlay.get(param.thisObject) instanceof View layer)
+                            || !(layer.getParent() instanceof ViewGroup parent) || !children.isInstance(parent)) {
+                        return;
+                    }
+                    // Translation and alpha can change without re-recording the background display lists.
+                    layer.invalidate();
+                    for (int i = 0; i < parent.getChildCount(); i++) {
+                        View row = parent.getChildAt(i);
+                        if (rowClass.isInstance(row) && rowBackground.get(row) instanceof View bg) {
+                            bg.invalidate();
+                        }
+                    }
+                }
+            });
+            groupClipBottom = bottom;
+            groupOverlayClass = group;
+            childrenClass = children;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            XposedBridge.log("NotificationGlass: solid group clipping unavailable: " + unavailable);
+        }
+    }
+
+    private int solidGroupTop(View bg, int top) throws ReflectiveOperationException {
+        if (childrenClass == null || !(bg.getParent() instanceof View row) || !rowClass.isInstance(row)
+                || !(row.getParent() instanceof ViewGroup parent) || !childrenClass.isInstance(parent)) {
+            return top;
+        }
+        View layer = null;
+        for (int i = parent.getChildCount() - 1; i >= 0; i--) {
+            View child = parent.getChildAt(i);
+            if (groupOverlayClass.isInstance(child) && child.getVisibility() == View.VISIBLE) {
+                layer = child;
+                break;
+            }
+        }
+        if (layer == null) {
+            return top;
+        }
+        // The overlay shrinks to the first row before fading. Hand the fill to that row
+        // during the fade, and only paint the exposed part of each subsequent row.
+        float y = row.getY() + bg.getY();
+        if (layer.getAlpha() >= 1f) {
+            int height = layer.getMeasuredHeight() - (int) groupClipBottom.invoke(layer);
+            top = Math.max(top, Math.round(layer.getY() + height - y));
+        }
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            View previous = parent.getChildAt(i);
+            if (previous == row) {
+                break;
+            }
+            if (rowClass.isInstance(previous) && previous.getVisibility() == View.VISIBLE
+                    && previous.getAlpha() > 0f && rowBackground.get(previous) instanceof View other
+                    && other.getVisibility() == View.VISIBLE && other.getAlpha() > 0f) {
+                int bottom = Math.max(0, Math.max(clipBottom.getInt(other), bottomOverlap.getInt(other)));
+                float edge = previous.getY() + other.getY() + (int) actualHeight.invoke(other) - bottom;
+                top = Math.max(top, Math.round(edge - y));
+            }
+        }
+        return top;
+    }
+
+    private boolean drawGroupBackground(View view, Canvas canvas, Path mask, float top, float bottom,
+            boolean locked, Style current) {
+        mask.computeBounds(shadeGlassArea, true);
+        shadeGlassArea.roundOut(shadeGlassBounds);
+        if (shadeGlassBounds.isEmpty() || !Float.isFinite(top) || !Float.isFinite(bottom)) {
+            return false;
+        }
+        if (!locked && current == Style.COLOR && childrenClass != null
+                && childrenClass.isInstance(view.getParent()) && view.getAlpha() < 1f) {
+            return true;
+        }
+        int save = canvas.save();
+        try {
+            canvas.clipPath(mask);
+            if (locked) {
+                LockScreenGlass.Surface surface = lockGlass.surface(view, Math.max(top, bottom), 255,
+                        lockGlass.lockStyle());
+                surface.setBounds(shadeGlassBounds);
+                surface.draw(canvas, mask);
+            } else {
+                shadeGlassPath.set(mask);
+                glassCorners[0] = glassCorners[1] = top;
+                glassCorners[2] = glassCorners[3] = bottom;
+                drawProgrammaticSurface(view, canvas, current, false, false, 255, 0, 0, false);
+            }
+            return true;
+        } finally {
+            canvas.restoreToCount(save);
+        }
     }
 
     void installLockBackground(ClassLoader loader, List<XC_MethodHook.Unhook> hooks)
@@ -478,6 +673,9 @@ final class NotificationOutline {
         int height = (Integer) actualHeight.invoke(view);
         int top = Math.max(0, Math.max(clipTop.getInt(view), topOverlap.getInt(view)));
         int bottom = Math.max(0, Math.max(clipBottom.getInt(view), bottomOverlap.getInt(view)));
+        if (!banner && current == Style.COLOR) {
+            top = solidGroupTop(view, top);
+        }
         int alpha = backgroundAlpha(view, banner ? null : shadeTempDrawable(view));
         if (width <= 0 || top >= height - bottom || alpha <= 0) {
             releaseBannerLiveBackdrop(view);
