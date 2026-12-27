@@ -32,7 +32,7 @@ final class DefaultShadeDetails {
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
     private static final String NOTIFY = "com.oplus.systemui.notification.";
     private static final String BLUR = "com.oplusos.systemui.common.blurability.";
-    private static final int CLEAR_ALL_SIZE = 0x7f0715c0;
+    private static final String CLEAR_ALL_SIZE_NAME = "notification_panel_clear_all_icon_height";
     private static final ColorStateList WHITE_ICON = ColorStateList.valueOf(Color.WHITE);
     private final PanelTint panel;
     private final BooleanSupplier glassEnabled;
@@ -418,9 +418,7 @@ final class DefaultShadeDetails {
                 ? wallpaperBackend : staticBackend;
         setBlurType.invoke(proxy, backend);
         Object config = getConfig.invoke(proxy);
-        int dim = Math.min(button.getWidth(), button.getHeight());
-        float radius = dim > 0 ? dim / 2f
-                : button.getResources().getDimensionPixelSize(CLEAR_ALL_SIZE) / 2f;
+        float radius = clearAllRadius(button, true);
         setRadius.invoke(config, radius);
         setCorner.invoke(config, createCorner.invoke(smoothRound, radius));
         applyConfig.invoke(proxy);
@@ -448,7 +446,7 @@ final class DefaultShadeDetails {
                 ? wallpaperBackend : staticBackend;
         setBlurType.invoke(proxy, backend);
         Object config = getConfig.invoke(proxy);
-        float radius = button.getResources().getDimensionPixelSize(CLEAR_ALL_SIZE) / 2f;
+        float radius = clearAllRadius(button, false);
         setRadius.invoke(config, radius);
         setCorner.invoke(config, createCorner.invoke(smoothRound, radius));
         applyConfig.invoke(proxy);
@@ -456,6 +454,17 @@ final class DefaultShadeDetails {
         rowBlur.trackClearAllProxy(proxy);
         // ClearAllController mutates an existing MaskBlurDrawable's fallback and mask in place.
         return new InsetDrawable(shadeGlassBackground(drawable, button, Style.GLASS), 0);
+    }
+
+    private static float clearAllRadius(ImageView button, boolean preferMeasured) {
+        int dim = Math.min(button.getWidth(), button.getHeight());
+        if (preferMeasured && dim > 0) {
+            return dim / 2f;
+        }
+        int fallbackPx = dim > 0 ? dim
+                : Math.round(48f * button.getResources().getDisplayMetrics().density);
+        return ResourceIds.dimensionPixelSize(button.getResources(),
+                ControlActivity.SYSTEM_UI, CLEAR_ALL_SIZE_NAME, fallbackPx) / 2f;
     }
 
     private Drawable shadeGlassBackground(Drawable drawable, ImageView button, Style style) {

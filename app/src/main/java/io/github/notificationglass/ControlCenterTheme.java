@@ -20,6 +20,8 @@ import android.util.Xml;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
+import android.widget.TextSwitcher;
+import android.widget.TextView;
 
 import org.xmlpull.v1.XmlPullParser;
 import org.xmlpull.v1.XmlPullParserException;
@@ -111,6 +113,7 @@ final class ControlCenterTheme {
     private final Field tileStateValue;
     private final Method initLegacyLabels;
     private final Method refreshLegacyLabels;
+    private final LegacyTileLabels legacyLabelFallback;
     private final Field legacyActiveTitle;
     private final Field legacyActiveSubtitle;
     private final DecorationArt decoration;
@@ -208,7 +211,8 @@ final class ControlCenterTheme {
         labelPair = highlightLabelColors.getReturnType().getConstructor(Object.class, Object.class);
         Class<?> legacyTile = GlassModule.load(loader, QS + "base.tile.OplusQSHighlightTileView");
         initLegacyLabels = GlassModule.exact(legacyTile, "initLabelColor");
-        refreshLegacyLabels = GlassModule.exact(legacyTile, "updateLabelColor");
+        refreshLegacyLabels = LegacyTileLabels.resolveRefresh(legacyTile);
+        legacyLabelFallback = refreshLegacyLabels == null ? LegacyTileLabels.resolveFallback(legacyTile) : null;
         legacyActiveTitle = GlassModule.field(legacyTile, "mColorLabelActive");
         legacyActiveSubtitle = GlassModule.field(legacyTile, "mColorSecondLabelActive");
     }
@@ -830,7 +834,9 @@ final class ControlCenterTheme {
         deopt.invoke(null, GlassModule.exact(resources, "getExValue",
                 int.class, TypedValue.class, boolean.class));
         deopt.invoke(null, refreshInnerLabels);
-        deopt.invoke(null, refreshLegacyLabels);
+        if (refreshLegacyLabels != null) {
+            deopt.invoke(null, refreshLegacyLabels);
+        }
         deopt.invoke(null, qsThemeApplied);
         if (deviceThemeApplied != null) {
             GlassModule.deoptimizeIfAvailable(deviceThemeApplied);
@@ -958,7 +964,11 @@ final class ControlCenterTheme {
         for (View tile : List.copyOf(legacyTiles)) {
             if (tile.isAttachedToWindow()) {
                 initLegacyLabels.invoke(tile);
-                refreshLegacyLabels.invoke(tile);
+                if (refreshLegacyLabels != null) {
+                    refreshLegacyLabels.invoke(tile);
+                } else if (legacyLabelFallback != null) {
+                    legacyLabelFallback.apply(tile, legacyActiveTitle);
+                }
             }
         }
         refreshDecorations();
@@ -1085,6 +1095,54 @@ final class ControlCenterTheme {
         int w = box.getWidth();
         int h = box.getHeight();
         return (w > 0 && h > 0) ? Math.min(px, Math.min(w, h) * 0.5f) : px;
+    }
+
+    record LegacyTileLabels(Field state, Field label) {
+        static LegacyTileLabels resolveFallback(Class<?> tile) {
+            try {
+                Field state = GlassModule.field(tile, "mState");
+                Field label = GlassModule.field(tile, "mLabel");
+                if (state.getType() == int.class && (TextSwitcher.class.isAssignableFrom(label.getType())
+                        || TextView.class.isAssignableFrom(label.getType()))) {
+                    return new LegacyTileLabels(state, label);
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            }
+            return null;
+        }
+
+        boolean active(Object tile) throws IllegalAccessException {
+            return state.getInt(tile) == 2;
+        }
+
+        void apply(View tile, Field title) {
+            try {
+                if (!active(tile) || !(title.get(tile) instanceof ColorStateList colors)) return;
+                Object target = label.get(tile);
+                if (target instanceof TextSwitcher switcher) {
+                    for (int i = 0; i < switcher.getChildCount(); i++) {
+                        if (switcher.getChildAt(i) instanceof TextView text) text.setTextColor(colors);
+                    }
+                } else if (target instanceof TextView text) {
+                    text.setTextColor(colors);
+                }
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // A vendor label must not interrupt refresh of the other bound tiles.
+            }
+        }
+
+        static Method resolveRefresh(Class<?> legacyTile) {
+            for (Class<?> cur = legacyTile; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+                try {
+                    Method m = cur.getDeclaredMethod("updateLabelColor");
+                    m.setAccessible(true);
+                    return m;
+                } catch (NoSuchMethodException ignored) {
+                    // continue
+                }
+            }
+            return null;
+        }
     }
 
     private static Method findNoArgMethod(Class<?> type, String name) {

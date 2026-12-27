@@ -1794,6 +1794,7 @@ final class GlobalIconStyle {
         observe(resolver, ThemePreferences.uxIconConfigUri(), observer);
         observe(resolver, ThemePreferences.iconPackNameUri(), observer);
         observe(resolver, ThemePreferences.themeUuidUri(), observer);
+        observe(resolver, ThemePreferences.secureThemeUuidUri(), observer);
         observe(resolver, ThemePreferences.launcherThemeFlagUri(), observer);
         observe(resolver, ThemePreferences.uxIconConfigVersionUri(), observer);
         XposedBridge.log("NotificationGlass: GlobalIconStyle observers registered for "

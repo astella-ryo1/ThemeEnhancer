@@ -8,10 +8,12 @@ import android.content.res.Resources;
 import android.database.ContentObserver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Rect;
 import android.graphics.RenderEffect;
@@ -32,7 +34,6 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.util.Arrays;
 import java.util.WeakHashMap;
 import java.util.function.BooleanSupplier;
 import java.util.zip.ZipEntry;
@@ -134,6 +135,13 @@ final class LockWallpaper {
     private final PageLayer cardLayer = new PageLayer();
     private final PageLayer opaqueShadeCardLayer = new PageLayer();
     private final PageLayer navigationLayer = new PageLayer();
+    private LensBlur lensBlur;
+    private LensBlur alternateLensBlur;
+    private Bitmap lensSharpBitmap;
+    private BitmapShader lensSharpShader;
+    private final Matrix lensShaderMatrix = new Matrix();
+    private final Paint lensShaderPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+    private final float[] lensShaderTransform = new float[4];
     private SurfaceOptions.BackgroundParams lastFilterParams;
     private int lastFilterDim;
     private ColorMatrixColorFilter pageFilter;
@@ -306,6 +314,7 @@ final class LockWallpaper {
         modificationsEnabled = ThemePreferences.isModuleEffective(context)
                 && ThemePreferences.packageEnabled(context, options, context.getPackageName());
         boolean moduleChanged = modificationsEnabled != moduleWasEnabled;
+        if (moduleChanged && !modificationsEnabled) releaseArtwork();
         int follow = ThemePreferences.readLockFollow(context);
         boolean nextGlobalAdaptation = ThemePreferences.readGlobalAdaptation(context);
         boolean globalAdaptationChanged = nextGlobalAdaptation != globalAdaptation;
@@ -372,7 +381,8 @@ final class LockWallpaper {
         boolean nextPhoneArt = ThemePreferences.readPhoneArt(context);
         boolean phoneArtChanged = nextPhoneArt != phoneArt;
         phoneArt = nextPhoneArt;
-        if (phoneArtChanged || chibiFollowChanged || presetOrCustomChanged || previousBackgroundMode != backgroundMode) {
+        if (phoneArtChanged || chibiFollowChanged || presetOrCustomChanged || previousBackgroundMode != backgroundMode
+                || selected != next || previousVariant != variant && backgroundMode == SurfaceOptions.LOCK) {
             invalidateArtworkCache();
         }
         boolean artworkChanged = selected != next || (publish || enabled) && previousVariant != variant
@@ -399,6 +409,11 @@ final class LockWallpaper {
         }
     }
 
+    synchronized void releaseArtwork() {
+        invalidateArtworkCache();
+        bitmap = null;
+    }
+
     private synchronized void invalidateArtworkCache() {
         decoded = -1;
         fittedVariant = -1;
@@ -412,6 +427,12 @@ final class LockWallpaper {
         opaqueShadeCardLayer.node = null;
         navigationLayer.key = null;
         navigationLayer.node = null;
+        cachedWebWallpaperKey = null;
+        cachedWebWallpaperUri = null;
+        lensBlur = null;
+        alternateLensBlur = null;
+        lensSharpBitmap = null;
+        lensSharpShader = null;
     }
 
     private int currentVariant() {
@@ -739,8 +760,11 @@ final class LockWallpaper {
             image = ChibiWallpaperFollow.build(context, target, false, false);
         }
         if (image == null) image = readNoPhonePortrait(variant, archive());
-        if (image != null && !image.isRecycled() && variant == lockVariant && target == clockTarget(variant)) {
-            clockFrame = new ClockFrame(variant, target, image);
+        synchronized (this) {
+            if (image != null && !image.isRecycled() && isThemedLockScreenActive()
+                    && variant == lockVariant && target == clockTarget(variant)) {
+                clockFrame = new ClockFrame(variant, target, image);
+            }
         }
     }
 
@@ -806,12 +830,12 @@ final class LockWallpaper {
 
     synchronized boolean drawPanelLensBackdrop(Canvas canvas, Rect bounds, View view, View panel,
             boolean dim, int alpha) {
-        return draw(canvas, bounds, view, true, dim, alpha, false, null, 0f, pageLayer, false, panel);
+        return draw(canvas, bounds, view, true, dim, alpha, false, null, 0f, pageLayer, false, panel, false, true);
     }
 
     synchronized boolean drawPageLensBackdrop(Canvas canvas, Rect bounds, View view, boolean dim,
             int alpha, boolean includeScroll) {
-        return draw(canvas, bounds, view, includeScroll, dim, alpha, false, null, 0f, pageLayer, false, null, true);
+        return draw(canvas, bounds, view, includeScroll, dim, alpha, false, null, 0f, pageLayer, false, null, true, true);
     }
 
     synchronized boolean drawSharpLensBackdrop(Canvas canvas, Rect bounds, View view, boolean dim,
@@ -943,7 +967,7 @@ final class LockWallpaper {
         int clampedBlur = Math.max(0, Math.min(200, blurPct));
         String key = selected + ":" + backgroundMode + ":" + (dim ? 1 : 0) + ":" + clampedBlur
                 + ":" + rootW + "x" + rootH + ":" + surfaceColor() + ":"
-                + System.identityHashCode(bitmap) + ":" + params().hashCode();
+                + System.identityHashCode(bitmap) + ":" + params().hashCode() + ":" + renderOptions.fills(scopeIndex);
         if (key.equals(cachedWebWallpaperKey) && cachedWebWallpaperUri != null) {
             return cachedWebWallpaperUri;
         }
@@ -1096,6 +1120,14 @@ final class LockWallpaper {
     private boolean draw(Canvas canvas, Rect bounds, View view, boolean includeScroll,
             boolean dim, int alpha, boolean defaultWallpaper, Drawable original, float glassDp,
             PageLayer layer, boolean applyShadeTransparency, View panel, boolean trackHorizontalTranslation) {
+        return draw(canvas, bounds, view, includeScroll, dim, alpha, defaultWallpaper, original, glassDp,
+                layer, applyShadeTransparency, panel, trackHorizontalTranslation, false);
+    }
+
+    private boolean draw(Canvas canvas, Rect bounds, View view, boolean includeScroll,
+            boolean dim, int alpha, boolean defaultWallpaper, Drawable original, float glassDp,
+            PageLayer layer, boolean applyShadeTransparency, View panel, boolean trackHorizontalTranslation,
+            boolean preferBitmapBlur) {
         if (bounds.isEmpty() || alpha <= 0 || !enabled && !defaultWallpaper) {
             return false;
         }
@@ -1140,8 +1172,7 @@ final class LockWallpaper {
         boolean panelOnly = defaultWallpaper && glassDp == 0f;
         boolean color = !panelOnly && backgroundMode == SurfaceOptions.COLOR;
         int variant = selected >= 0 ? selected : defaultWallpaper ? DEFAULT : -1;
-        boolean hasWallpaper = prepareBitmap(color ? lockVariant : variant);
-        if (!color && !hasWallpaper) {
+        if (!color && !prepareBitmap(variant)) {
             return false;
         }
         SurfaceOptions.BackgroundParams params = panelOnly ? SurfaceOptions.BackgroundParams.STANDARD : params();
@@ -1154,17 +1185,20 @@ final class LockWallpaper {
             if (opacity > 0) {
                 float radius = glassDp < 0f ? 0f
                         : density * Math.max(glassDp, MAX_LAYER_BLUR_DP * params.layerBlur() / 100f);
-                drawPageLayer(canvas, destination, color, color ? pageColor(dim) : 0, opacity, radius,
-                        color ? 255 : wallpaperDim(dim), params, layer);
+                int filterDim = WallpaperDim.filterDim(color, contrastBrightness, dim);
+                if (color || !preferBitmapBlur) {
+                    drawPageLayer(canvas, color ? bounds : destination, color, color ? pageColor(dim) : 0,
+                            opacity, radius, filterDim, params, layer);
+                } else if (radius > 0f) {
+                    drawLensBlurredBitmap(canvas, destination, bounds, opacity, radius, filterDim, params, panel);
+                } else {
+                    drawLensSharpBitmap(canvas, destination, bounds, opacity, filterDim, params);
+                }
             }
         } finally {
             canvas.restoreToCount(saved);
         }
         return true;
-    }
-
-    private int wallpaperDim(boolean dim) {
-        return dim ? Math.min(contrastBrightness, ThemeBackgrounds.NIGHT_BRIGHTNESS) : contrastBrightness;
     }
 
     private void drawPageLayer(Canvas canvas, Rect destination, boolean color, int solid, int opacity,
@@ -1275,6 +1309,141 @@ final class LockWallpaper {
         return pageFilter;
     }
 
+    static float lensBlurScale(float radiusPx) {
+        return radiusPx < 8f ? 0.5f : 0.25f;
+    }
+
+    static int lensBoxBlurRadius(float radiusPx, float scale) {
+        return Math.max(1, Math.round(radiusPx * scale - 0.5f));
+    }
+
+    static int[] lensBlurDimensions(int destW, int destH, float radiusPx) {
+        int maxSide = Math.max(destW, destH);
+        float maxLong = radiusPx < 8f ? 960f : 792f;
+        float scale = lensBlurScale(radiusPx);
+        float effectiveScale = maxSide > 0 ? Math.min(scale, maxLong / maxSide) : scale;
+        return new int[]{
+                Math.max(32, Math.round(destW * effectiveScale)),
+                Math.max(32, Math.round(destH * effectiveScale))
+        };
+    }
+
+    static void computeShaderTransform(int srcLeft, int srcTop, int srcW, int srcH,
+            int destLeft, int destTop, int destW, int destH, float[] outScaleTranslate) {
+        float sx = (float) destW / srcW;
+        float sy = (float) destH / srcH;
+        outScaleTranslate[0] = sx;
+        outScaleTranslate[1] = sy;
+        outScaleTranslate[2] = destLeft - srcLeft * sx;
+        outScaleTranslate[3] = destTop - srcTop * sy;
+    }
+
+    private void drawLensShaderRect(Canvas canvas, Rect bounds, BitmapShader shader,
+            int srcLeft, int srcTop, int srcW, int srcH, Rect destination,
+            int opacity, int dim, SurfaceOptions.BackgroundParams params) {
+        computeShaderTransform(srcLeft, srcTop, srcW, srcH,
+                destination.left, destination.top, destination.width(), destination.height(),
+                lensShaderTransform);
+        lensShaderMatrix.setScale(lensShaderTransform[0], lensShaderTransform[1]);
+        lensShaderMatrix.postTranslate(lensShaderTransform[2], lensShaderTransform[3]);
+        shader.setLocalMatrix(lensShaderMatrix);
+        lensShaderPaint.setShader(shader);
+        lensShaderPaint.setColorFilter(colorFilter(params, dim));
+        lensShaderPaint.setAlpha(opacity);
+        try {
+            canvas.drawRect(bounds, lensShaderPaint);
+        } finally {
+            lensShaderPaint.setShader(null);
+        }
+    }
+
+    private void drawLensSharpBitmap(Canvas canvas, Rect destination, Rect bounds, int opacity,
+            int dim, SurfaceOptions.BackgroundParams params) {
+        int destW = destination.width();
+        int destH = destination.height();
+        if (destW <= 0 || destH <= 0 || bounds.isEmpty() || bitmap == null || bitmap.isRecycled()) {
+            return;
+        }
+        Bitmap image = bitmap;
+        boolean horizontal = destW > destH;
+        if (horizontal && displayedVariant != CUSTOM_WALLPAPER_VARIANT) {
+            boolean immersive = renderOptions.fills(scopeIndex);
+            Bitmap fitted = immersive ? null : fittedWallpaper();
+            if (fitted == null) {
+                paint.setColorFilter(colorFilter(params, dim));
+                drawLayer(canvas, destination, false, 0, opacity);
+                return;
+            }
+            image = fitted;
+        }
+        if (image.isRecycled()) {
+            return;
+        }
+        if (lensSharpBitmap != image || lensSharpShader == null) {
+            lensSharpBitmap = image;
+            lensSharpShader = new BitmapShader(image, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+        }
+        int width = image.getWidth();
+        int height = image.getHeight();
+        float scale = Math.max((float) destW / width, (float) destH / height);
+        int insetX = Math.max(0, (width - Math.round(destW / scale)) / 2);
+        int insetY = Math.max(0, (height - Math.round(destH / scale)) / 2);
+        int srcW = Math.max(1, width - insetX * 2);
+        int srcH = Math.max(1, height - insetY * 2);
+        drawLensShaderRect(canvas, bounds, lensSharpShader, insetX, insetY, srcW, srcH,
+                destination, opacity, dim, params);
+    }
+
+    private void drawLensBlurredBitmap(Canvas canvas, Rect destination, Rect bounds, int opacity,
+            float radius, int dim, SurfaceOptions.BackgroundParams params, View panel) {
+        int w = destination.width();
+        int h = destination.height();
+        if (w <= 0 || h <= 0 || bounds.isEmpty() || bitmap == null || bitmap.isRecycled()) {
+            return;
+        }
+        // Animate the sampling matrix, not the source texture. The panel's measured size
+        // stays fixed even when the tile's inverse scale changes the local viewport.
+        int sourceW = panel != null && panel.getWidth() > 0 ? panel.getWidth() : w;
+        int sourceH = panel != null && panel.getHeight() > 0 ? panel.getHeight() : h;
+        boolean fill = renderOptions.fills(scopeIndex);
+        int generation = bitmap.getGenerationId();
+        if (lensBlur != null && (lensBlur.source != bitmap || lensBlur.generation != generation
+                || lensBlur.fill != fill)) {
+            lensBlur = null;
+            alternateLensBlur = null;
+        }
+        if (lensBlur == null || !lensBlur.matches(sourceW, sourceH, radius)) {
+            LensBlur next = alternateLensBlur;
+            if (next == null || !next.matches(sourceW, sourceH, radius)) {
+                try {
+                    int[] dims = lensBlurDimensions(sourceW, sourceH, radius);
+                    int boxRadius = lensBoxBlurRadius(radius, (float) dims[0] / sourceW);
+                    Bitmap snap = Bitmap.createBitmap(dims[0], dims[1], Bitmap.Config.ARGB_8888);
+                    paint.setColorFilter(null);
+                    drawLayer(new Canvas(snap), new Rect(0, 0, dims[0], dims[1]), false, 0, 255);
+                    boxBlurBitmap(snap, boxRadius);
+                    next = new LensBlur(bitmap, generation, sourceW, sourceH, radius, fill, snap,
+                            new BitmapShader(snap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+                } catch (OutOfMemoryError | RuntimeException unavailable) {
+                    drawLensSharpBitmap(canvas, destination, bounds, opacity, dim, params);
+                    return;
+                }
+            }
+            // Keep only the two most recent sizes. Recorded display lists may still own evicted textures.
+            alternateLensBlur = lensBlur;
+            lensBlur = next;
+        }
+        drawLensShaderRect(canvas, bounds, lensBlur.shader, 0, 0, lensBlur.snap.getWidth(),
+                lensBlur.snap.getHeight(), destination, opacity, dim, params);
+    }
+
+    private record LensBlur(Bitmap source, int generation, int width, int height, float radius,
+            boolean fill, Bitmap snap, BitmapShader shader) {
+        boolean matches(int w, int h, float blur) {
+            return width == w && height == h && radius == blur && !snap.isRecycled();
+        }
+    }
+
     private record PageLayerKey(Bitmap bitmap, int color, int width, int height, float radius, int opacity,
             int dim, SurfaceOptions.BackgroundParams params, boolean fill, boolean phoneArt) {}
 
@@ -1370,7 +1539,7 @@ final class LockWallpaper {
             if (loaded != null) {
                 bitmap = loaded;
                 displayedVariant = CUSTOM_WALLPAPER_VARIANT;
-                contrastBrightness = protectWhiteText ? brightnessForWhiteText(loaded) : 255;
+                contrastBrightness = protectWhiteText ? WallpaperDim.brightnessForWhiteText(loaded) : 255;
                 decoded = variant;
                 decodedCustomWallpaperId = customId;
                 customLoadRetryCount = 0;
@@ -1403,7 +1572,7 @@ final class LockWallpaper {
             nextArchiveCheck = now + 1000;
             bitmap = CustomWallpaperStore.decodePreset(context, preset, false, showPhone);
             displayedVariant = CHIBI;
-            contrastBrightness = bitmap != null && protectWhiteText ? brightnessForWhiteText(bitmap) : 255;
+            contrastBrightness = bitmap != null && protectWhiteText ? WallpaperDim.brightnessForWhiteText(bitmap) : 255;
             decoded = variant;
             decodedPhoneArt = showPhone;
             decodedPresetWallpaper = preset;
@@ -1451,7 +1620,7 @@ final class LockWallpaper {
             }
             displayedVariant = alternate ? variant : DEFAULT;
             contrastBrightness = bitmap != null && protectWhiteText && alternate
-                    ? brightnessForWhiteText(bitmap) : 255;
+                    ? WallpaperDim.brightnessForWhiteText(bitmap) : 255;
             decoded = variant;
             decodedPhoneArt = showPhone;
             decodedChibiFollow = followChibi;
@@ -1485,20 +1654,6 @@ final class LockWallpaper {
             }
         }
         return read(archive, IMAGES[variant]);
-    }
-
-    private static int brightnessForWhiteText(Bitmap image) {
-        int[] samples = new int[100];
-        for (int row = 0; row < 10; row++) {
-            for (int col = 0; col < 10; col++) {
-                int pixel = image.getPixel(image.getWidth() * (2 * col + 1) / 20,
-                        image.getHeight() * (2 * row + 1) / 20);
-                samples[row * 10 + col] = (54 * Color.red(pixel) + 183 * Color.green(pixel)
-                        + 19 * Color.blue(pixel)) >> 8;
-            }
-        }
-        Arrays.sort(samples);
-        return samples[85] > 114 ? 255 * 114 / samples[85] : 255;
     }
 
     private synchronized boolean matchesTheme() {

@@ -260,8 +260,8 @@ final class LockPageBackgroundSync {
     private final java.util.concurrent.ExecutorService pageWorker =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, "NG lock page"));
     private record Background(int variant, int width, int height) {}
-    private static final java.util.concurrent.atomic.AtomicReferenceArray<Bitmap> syncedRaw =
-            new java.util.concurrent.atomic.AtomicReferenceArray<>(SYNC_ASSETS.length);
+    private static volatile java.util.concurrent.atomic.AtomicReferenceArray<Bitmap> syncedRaw;
+    private volatile boolean needNoPhone;
     private final Map<String, Bitmap> cardNoPhoneRaw = new HashMap<>();
     private final Map<String, Bitmap> cardNoPhoneScaled = new HashMap<>();
     private final Map<String, String> cardNoPhoneRequested = new HashMap<>();
@@ -401,25 +401,64 @@ final class LockPageBackgroundSync {
                 // Best-effort screen state sync for lockscreen watchdog.
             }
             installUnlockPkgGuard(app);
-            pageWorker.execute(() -> preloadSyncedAssets(app));
+            updateAssetState(effectEnabled.getAsBoolean());
         }
         syncCustomPageViews();
     }
 
-    private void preloadSyncedAssets(Context app) {
-        if (app == null) return;
-        for (int i = 0; i < SYNC_ASSETS.length; i++) {
-            if (prepareAsset(app, i) != null) main.post(this::refreshViews);
-        }
-        for (Map.Entry<String, String> entry : CARD_NO_PHONE_ASSETS.entrySet()) {
-            Bitmap loaded = loadModuleBitmap(app, entry.getValue());
-            if (loaded != null) {
-                synchronized (this) {
-                    cardNoPhoneRaw.put(entry.getKey(), loaded);
-                }
-                main.post(this::refreshViews);
+    synchronized void updateAssetState(boolean active) {
+        Context app = context;
+        if (!active) {
+            needNoPhone = false;
+            // In-flight workers can only publish into the retired array.
+            syncedRaw = null;
+            requested = cached = null;
+            cachedBitmap = null;
+            capturedCardWallpaper = fallbackCardWallpaper = null;
+            fallbackCardWallpaperTried = false;
+            lastCardWallpaperRef.clear();
+            clearStyledWidgetCache();
+            synchronized (musicDiscMasks) {
+                musicDiscMasks.clear();
             }
+            clearCardAssets();
+            return;
         }
+        if (app == null) return;
+        boolean warmBackgrounds = syncedRaw == null;
+        if (warmBackgrounds) {
+            syncedRaw = new java.util.concurrent.atomic.AtomicReferenceArray<>(SYNC_ASSETS.length);
+        }
+        boolean hadNoPhone = needNoPhone;
+        needNoPhone = !phoneArtEnabled.getAsBoolean();
+        if (!needNoPhone && hadNoPhone) clearCardAssets();
+        if (!warmBackgrounds && (!needNoPhone || hadNoPhone)) return;
+        var batch = syncedRaw;
+        pageWorker.execute(() -> {
+            if (warmBackgrounds) {
+                for (int i = 0; i < SYNC_ASSETS.length; i++) {
+                    if (batch != syncedRaw) return;
+                    if (prepareAsset(app, i) != null) main.post(this::refreshViews);
+                }
+            }
+            for (Map.Entry<String, String> entry : CARD_NO_PHONE_ASSETS.entrySet()) {
+                if (batch != syncedRaw || !needNoPhone) return;
+                Bitmap loaded = loadModuleBitmap(app, entry.getValue());
+                if (loaded != null) {
+                    synchronized (this) {
+                        if (batch != syncedRaw || !needNoPhone) return;
+                        cardNoPhoneRaw.put(entry.getKey(), loaded);
+                    }
+                    main.post(this::refreshViews);
+                }
+            }
+        });
+    }
+
+    private void clearCardAssets() {
+        cardNoPhoneRaw.clear();
+        cardNoPhoneScaled.clear();
+        cardNoPhoneRequested.clear();
     }
 
     private static Bitmap loadModuleBitmap(Context app, String assetPath) {
@@ -434,18 +473,21 @@ final class LockPageBackgroundSync {
 
     static Bitmap cachedAsset(int variant) {
         if (variant < 0 || variant >= SYNC_ASSETS.length) return null;
-        Bitmap image = syncedRaw.get(variant);
+        var batch = syncedRaw;
+        Bitmap image = batch == null ? null : batch.get(variant);
         return image == null || image.isRecycled() ? null : image;
     }
 
     // Only called by pageWorker and styleWorker. Readers never wait for a decode.
     static synchronized Bitmap prepareAsset(Context app, int variant) {
-        Bitmap image = cachedAsset(variant);
-        if (image == null) {
+        var batch = syncedRaw;
+        if (batch == null || variant < 0 || variant >= batch.length()) return null;
+        Bitmap image = batch.get(variant);
+        if (image == null || image.isRecycled()) {
             image = loadAsset(app, variant);
-            if (image != null) syncedRaw.set(variant, image);
+            if (image != null) batch.set(variant, image);
         }
-        return image;
+        return batch == syncedRaw ? image : null;
     }
 
     private void installUnlockPkgGuard(Context app) {
@@ -645,6 +687,7 @@ final class LockPageBackgroundSync {
     }
 
     Bitmap currentThemeBouncerWallpaper(int fallbackPortraitVariant) {
+        if (syncedRaw == null) return null;
         if (!isCustomPageActive() && isCardPageActive() && !enabled.getAsBoolean()) {
             Bitmap card = readCardOriginalWallpaper();
             if (card != null && !card.isRecycled()) {
@@ -2623,7 +2666,7 @@ final class LockPageBackgroundSync {
         }
         synchronized (this) { views.put(view, Boolean.TRUE); }
         trackEngineViewAncestor(view);
-        capturedCardWallpaper = original;
+        if (syncedRaw != null) capturedCardWallpaper = original;
         boolean screenChanged = lastRenderedScreenId != 1;
         if (lastRenderedScreenId == 0 && pageFade == null && !isCustomPageActive()
                 && wallpaperCrossfade == null) {
@@ -2817,14 +2860,19 @@ final class LockPageBackgroundSync {
             final int targetFollow = pVar;
             final boolean targetChibiFollow = chibiFollow;
             final boolean targetShowPhone = showPhone;
+            var batch = syncedRaw;
             final int density = original.getDensity();
             pageWorker.execute(() -> {
                 try {
+                    if (batch == null || batch != syncedRaw) return;
                     Bitmap built = composeMusicDiscBitmap(
                             app, targetVariant, targetFollow, targetChibiFollow, targetShowPhone, mask, density);
                     if (built != null && !built.isRecycled()) {
-                        musicDiscCache.put(key, built);
-                        lastMusicDiscBitmap = built;
+                        synchronized (LockPageBackgroundSync.this) {
+                            if (batch != syncedRaw) return;
+                            musicDiscCache.put(key, built);
+                            lastMusicDiscBitmap = built;
+                        }
                         main.post(this::refreshViews);
                     }
                 } catch (Throwable error) {
@@ -2885,14 +2933,19 @@ final class LockPageBackgroundSync {
             final int targetFollow = pVar;
             final boolean targetChibiFollow = chibiFollow && targetVariant == 3;
             final boolean targetShowPhone = showPhone;
+            var batch = syncedRaw;
             final int density = original.getDensity();
             pageWorker.execute(() -> {
                 try {
+                    if (batch == null || batch != syncedRaw) return;
                     Bitmap built = composeMusicDiscBitmap(
                             app, targetVariant, targetFollow, targetChibiFollow, targetShowPhone, mask, density);
                     if (built != null && !built.isRecycled()) {
-                        cardMusicDiscCache.put(key, built);
-                        lastCardMusicDiscBitmap = built;
+                        synchronized (LockPageBackgroundSync.this) {
+                            if (batch != syncedRaw) return;
+                            cardMusicDiscCache.put(key, built);
+                            lastCardMusicDiscBitmap = built;
+                        }
                         main.post(this::refreshViews);
                     }
                 } catch (Throwable error) {
@@ -3083,6 +3136,9 @@ final class LockPageBackgroundSync {
             requested = key;
             final Bitmap source = raw;
             pageWorker.execute(() -> {
+                synchronized (LockPageBackgroundSync.this) {
+                    if (requested != key) return;
+                }
                 Bitmap scaled = null;
                 try {
                     if (!source.isRecycled()) {
@@ -3107,6 +3163,7 @@ final class LockPageBackgroundSync {
     }
 
     private synchronized Bitmap loadCardNoPhoneSprite(String name, int targetWidth, int targetHeight) {
+        if (!needNoPhone) return null;
         String key = name + ":" + targetWidth + "x" + targetHeight;
         Bitmap scaled = cardNoPhoneScaled.get(key);
         if (scaled != null && !scaled.isRecycled()) {
@@ -3119,6 +3176,9 @@ final class LockPageBackgroundSync {
             if (app != null && assetPath != null && !key.equals(cardNoPhoneRequested.get(name))) {
                 cardNoPhoneRequested.put(name, key);
                 pageWorker.execute(() -> {
+                    synchronized (LockPageBackgroundSync.this) {
+                        if (cardNoPhoneRequested.get(name) != key) return;
+                    }
                     Bitmap decoded = loadModuleBitmap(app, assetPath);
                     if (decoded == null) return;
                     Bitmap prepared = (decoded.getWidth() == targetWidth && decoded.getHeight() == targetHeight)
@@ -3126,6 +3186,7 @@ final class LockPageBackgroundSync {
                             : Bitmap.createScaledBitmap(decoded, targetWidth, targetHeight, true);
                     main.post(() -> {
                         synchronized (LockPageBackgroundSync.this) {
+                            if (cardNoPhoneRequested.get(name) != key) return;
                             cardNoPhoneRaw.put(name, decoded);
                             if (prepared != null && !prepared.isRecycled()) {
                                 cardNoPhoneScaled.put(key, prepared);
@@ -3145,6 +3206,9 @@ final class LockPageBackgroundSync {
             cardNoPhoneRequested.put(name, key);
             final Bitmap source = raw;
             pageWorker.execute(() -> {
+                synchronized (LockPageBackgroundSync.this) {
+                    if (cardNoPhoneRequested.get(name) != key) return;
+                }
                 Bitmap resized = null;
                 try {
                     if (!source.isRecycled()) {
@@ -3156,7 +3220,7 @@ final class LockPageBackgroundSync {
                 Bitmap result = resized;
                 main.post(() -> {
                     synchronized (LockPageBackgroundSync.this) {
-                        if (result == null || result.isRecycled()) return;
+                        if (cardNoPhoneRequested.get(name) != key || result == null || result.isRecycled()) return;
                         cardNoPhoneScaled.put(key, result);
                     }
                     refreshViews();

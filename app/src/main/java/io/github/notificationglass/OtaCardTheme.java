@@ -1,6 +1,7 @@
 package io.github.notificationglass;
 
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.pm.PackageManager;
@@ -27,6 +28,8 @@ import android.widget.TextView;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
 import java.util.Random;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -42,37 +45,23 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
     private static Bitmap cachedNoPhoneArtwork;
 
     static void install(ClassLoader loader) throws ReflectiveOperationException {
-        XposedBridge.hookMethod(GlassModule.exact(Activity.class, "onResume"), new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                Activity activity = (Activity) param.thisObject;
-                if (param.hasThrowable() || !ACTIVITY.equals(activity.getClass().getName())) {
-                    return;
-                }
-                View decor = activity.getWindow().getDecorView();
-                if (XposedHelpers.getAdditionalInstanceField(decor, BINDING) instanceof OtaCardTheme binding) {
-                    if (decor.isAttachedToWindow()) {
-                        binding.refreshSettings();
-                    }
-                } else {
-                    OtaCardTheme binding = new OtaCardTheme(decor);
-                    XposedHelpers.setAdditionalInstanceField(decor, BINDING, binding);
-                    decor.addOnAttachStateChangeListener(binding);
-                    if (decor.isAttachedToWindow()) {
-                        binding.onViewAttachedToWindow(decor);
-                    }
-                }
-            }
-        });
+        try {
+            GlassModule.addHook(new ArrayList<>(),
+                    GlassModule.exact(Instrumentation.class, "callActivityOnResume", Activity.class),
+                    resumeHook(true));
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            XposedBridge.log(unavailable);
+            GlassModule.addHook(new ArrayList<>(), GlassModule.exact(Activity.class, "onResume"), resumeHook(false));
+        }
         try {
             Class<?> recycler = GlassModule.load(loader, "androidx.recyclerview.widget.RecyclerView");
             XposedBridge.hookMethod(GlassModule.exact(recycler, "onChildAttachedToWindow", View.class),
                     new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
-                            if (!param.hasThrowable() && param.args[0] instanceof View child
-                                    && XposedHelpers.getAdditionalInstanceField(child.getRootView(), BINDING)
-                                            instanceof OtaCardTheme binding && binding.enabled) {
+                            if (param.hasThrowable() || !(param.args[0] instanceof View child)) return;
+                            OtaCardTheme binding = bindingFor(child.getRootView());
+                            if (binding != null && binding.enabled) {
                                 binding.decor.removeCallbacks(binding.refreshCard);
                                 binding.decor.post(binding.refreshCard);
                             }
@@ -81,6 +70,40 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
             XposedBridge.log(unavailable);
         }
+    }
+
+    private static XC_MethodHook resumeHook(boolean instrumentation) {
+        return new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                if (param.hasThrowable()) return;
+                Object target = param.thisObject;
+                if (instrumentation) {
+                    if (param.args == null || param.args.length == 0) return;
+                    target = param.args[0];
+                }
+                if (!(target instanceof Activity activity) || !ACTIVITY.equals(activity.getClass().getName())
+                        || activity.isFinishing() || activity.isDestroyed() || activity.getWindow() == null) {
+                    return;
+                }
+                View decor = activity.getWindow().getDecorView();
+                OtaCardTheme binding = bindingFor(decor);
+                if (binding == null) {
+                    binding = new OtaCardTheme(decor);
+                    // The attach listener owns the binding. Do not retain its decor via the Xposed field table.
+                    XposedHelpers.setAdditionalInstanceField(decor, BINDING, new WeakReference<>(binding));
+                    decor.addOnAttachStateChangeListener(binding);
+                }
+                if (decor.isAttachedToWindow()) {
+                    binding.onViewAttachedToWindow(decor);
+                }
+            }
+        };
+    }
+
+    private static OtaCardTheme bindingFor(View decor) {
+        Object value = XposedHelpers.getAdditionalInstanceField(decor, BINDING);
+        return value instanceof WeakReference<?> ref && ref.get() instanceof OtaCardTheme binding ? binding : null;
     }
 
     private final View decor;
@@ -93,11 +116,13 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
         }
     };
 
+    private boolean attached;
     private boolean enabled;
     private boolean phoneArt = true;
     private boolean renderedPhoneArt = true;
     private boolean artworkUnavailable;
     private TextureView video;
+    private int originalVideoVisibility;
     private View topBackground;
     private int originalTopBackgroundVisibility;
     private FrameLayout artworkClip;
@@ -115,6 +140,11 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
 
     @Override
     public void onViewAttachedToWindow(View v) {
+        if (attached) {
+            refreshSettings();
+            return;
+        }
+        attached = true;
         ContentResolver resolver = decor.getContext().getContentResolver();
         try {
             resolver.registerContentObserver(ThemePreferences.otaCardUri(), false, observer);
@@ -125,25 +155,39 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
         } catch (RuntimeException unavailable) {
             XposedBridge.log(unavailable);
         }
-        decor.getViewTreeObserver().addOnGlobalLayoutListener(layoutListener);
         refreshSettings();
     }
 
     @Override
     public void onViewDetachedFromWindow(View v) {
-        decor.getContext().getContentResolver().unregisterContentObserver(observer);
-        decor.getViewTreeObserver().removeOnGlobalLayoutListener(layoutListener);
-        decor.removeCallbacks(refreshCard);
-        enabled = false;
-        restoreCard();
+        if (!attached) return;
+        attached = false;
+        try {
+            decor.getContext().getContentResolver().unregisterContentObserver(observer);
+        } catch (RuntimeException unavailable) {
+            XposedBridge.log(unavailable);
+        }
+        setEnabled(false);
+    }
+
+    private void setEnabled(boolean active) {
+        if (enabled == active) return;
+        enabled = active;
+        ViewTreeObserver tree = decor.getViewTreeObserver();
+        if (active) {
+            tree.addOnGlobalLayoutListener(layoutListener);
+        } else {
+            if (tree.isAlive()) tree.removeOnGlobalLayoutListener(layoutListener);
+            decor.removeCallbacks(refreshCard);
+            restoreCard();
+        }
     }
 
     private void refreshSettings() {
-        if (!decor.isAttachedToWindow()) {
-            return;
-        }
+        if (!attached || !decor.isAttachedToWindow()) return;
         Context context = decor.getContext();
-        enabled = ThemePreferences.modificationsEnabled(context) && ThemePreferences.readOtaCard(context);
+        setEnabled(ThemePreferences.modificationsEnabled(context) && ThemePreferences.readOtaCard(context));
+        if (!enabled) return;
         phoneArt = ThemePreferences.readPhoneArt(context);
         artworkUnavailable = false;
         updateCard();
@@ -181,6 +225,7 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
             clip.addView(illustration,
                     new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
             video = nativeVideo;
+            originalVideoVisibility = nativeVideo.getVisibility();
         }
         View nativeTopBackground = findView(card, "about_device_top_bg");
         if (topBackground != nativeTopBackground) {
@@ -193,7 +238,7 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
         if (topBackground != null && topBackground.getVisibility() == View.VISIBLE) {
             topBackground.setVisibility(View.INVISIBLE);
         }
-        if (video.getVisibility() != View.INVISIBLE) {
+        if (video.getVisibility() == View.VISIBLE) {
             video.setVisibility(View.INVISIBLE);
         }
         View labelArea = findView(cardContainer, "lin_center");
@@ -238,7 +283,7 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
             artworkClip = null;
         }
         if (video != null) {
-            video.setVisibility(View.VISIBLE);
+            video.setVisibility(originalVideoVisibility);
             video = null;
         }
         restoreTopBackground();
@@ -247,9 +292,7 @@ final class OtaCardTheme implements View.OnAttachStateChangeListener {
 
     private void restoreTopBackground() {
         if (topBackground != null) {
-            if (originalTopBackgroundVisibility != View.GONE) {
-                topBackground.setVisibility(View.VISIBLE);
-            }
+            topBackground.setVisibility(originalTopBackgroundVisibility);
             topBackground = null;
         }
     }

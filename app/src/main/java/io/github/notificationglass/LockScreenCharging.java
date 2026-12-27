@@ -73,7 +73,9 @@ final class LockScreenCharging {
     private final BooleanSupplier nativeSuppressionAllowed;
     private final BooleanSupplier suppressedForSleep;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final WeakHashMap<Class<?>, Boolean> installed = new WeakHashMap<>();
+    private final WeakHashMap<Class<?>, VioletLayer> installed = new WeakHashMap<>();
+    private volatile boolean artworkEnabled;
+    private Bitmap effectsMask;
     private final Sprite[] sprites = new Sprite[ART.length];
     private final boolean[] attempted = new boolean[ART.length];
     private final Sprite[] noPhoneSprites = new Sprite[ART.length];
@@ -103,6 +105,23 @@ final class LockScreenCharging {
 
     private boolean isSuppressedForSleep() {
         return suppressedForSleep.getAsBoolean();
+    }
+
+    synchronized void setArtworkEnabled(boolean enabled) {
+        artworkEnabled = enabled;
+        if (enabled) return;
+        for (VioletLayer layer : installed.values()) {
+            layer.sprite = null;
+            layer.root.clear();
+        }
+        effectsMask = null;
+        java.util.Arrays.fill(sprites, null);
+        java.util.Arrays.fill(noPhoneSprites, null);
+        java.util.Arrays.fill(attempted, false);
+        java.util.Arrays.fill(noPhoneAttempted, false);
+        synchronized (stockNoPhoneCache) {
+            stockNoPhoneCache.clear();
+        }
     }
 
     private boolean isThemeChargingSuppressed() {
@@ -396,11 +415,10 @@ final class LockScreenCharging {
         Method drawBitmap = GlassModule.exact(image, "p", Canvas.class, Bitmap.class, Rect.class, Paint.class);
         GlassModule.deoptimizeIfAvailable(GlassModule.exact(image, "draw", Canvas.class));
         GlassModule.deoptimizeIfAvailable(GlassModule.exact(image, "q", Canvas.class));
+        VioletLayer violet = new VioletLayer();
         XposedBridge.hookMethod(drawBitmap, new XC_MethodHook() {
             private final RectF character = new RectF();
             private final Paint clipping = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-            private final VioletLayer violet = new VioletLayer();
-            private Bitmap effectsMask;
 
             @Override
             protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
@@ -426,10 +444,10 @@ final class LockScreenCharging {
                     return;
                 }
                 if (path.endsWith(VIOLET_LOCK_PATH)) {
-                    violet.update(view, frame, bounds);
+                    if (artworkEnabled) violet.update(view, frame, bounds);
                     return;
                 }
-                if (!isChargingImage) {
+                if (!isChargingImage || !artworkEnabled) {
                     return;
                 }
                 boolean showPhone = phoneArtEnabled.getAsBoolean();
@@ -461,14 +479,15 @@ final class LockScreenCharging {
                     param.setResult(null);
                     return;
                 }
-                if (effectsMask == null) {
-                    effectsMask = makeEffectsMask();
+                Bitmap mask = effectsMask;
+                if (mask == null) effectsMask = mask = makeEffectsMask();
+                if (clipping.getXfermode() == null) {
                     clipping.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.DST_IN));
                 }
                 int layer = canvas.saveLayer(bounds.left, bounds.top, bounds.right, bounds.bottom, null);
                 try {
                     canvas.drawBitmap(frame, null, bounds, paint);
-                    canvas.drawBitmap(effectsMask, null, bounds, clipping);
+                    canvas.drawBitmap(mask, null, bounds, clipping);
                 } finally {
                     canvas.restoreToCount(layer);
                 }
@@ -496,7 +515,7 @@ final class LockScreenCharging {
                 param.setResult(null);
             }
         });
-        installed.put(image, true);
+        installed.put(image, violet);
     }
 
     private Bitmap stockNoPhoneFrame(Bitmap source) {

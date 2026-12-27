@@ -23,6 +23,7 @@ import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.webkit.WebView;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 
 import java.io.File;
 import java.io.IOException;
@@ -46,25 +47,25 @@ final class AppThemeBackgrounds {
     private static final String INCALL = "com.android.incallui";
     private static final String SETTINGS = "com.android.settings";
     private static final String CONTACTS = "com.android.contacts";
-    private static final int MMS_COORDINATOR = 0x7f0a01f1;
-    private static final int MMS_APP_BAR = 0x7f0a00b7;
-    private static final int MMS_TOOLBAR = 0x7f0a06f8;
-    private static final int MMS_PREFERENCE_LIST = 0x7f0a0581;
-    private static final int MMS_COMPOSER_BOTTOM = 0x7f0a01dc;
-    private static final int MMS_COMPOSER = 0x7f0a0436;
-    private static final int MMS_EDITOR = 0x7f0a01ad;
-    private static final int CONTACTS_APP_BAR = 0x7f0b009c;
-    private static final int CONTACTS_TOOLBAR = 0x7f0b0749;
-    private static final int CONTACT_CALL = 0x7f0b03c1;
-    private static final int CONTACT_SMS = 0x7f0b03c4;
-    private static final int CONTACT_VIDEO = 0x7f0b03c6;
-    private static final int BUSINESS_HALL_TOOLBAR = 0x7f0b0746;
+    private static final String MMS_COORDINATOR = "coordinator";
+    private static final String MMS_APP_BAR = "appBarLayout";
+    private static final String MMS_TOOLBAR = "toolbar";
+    private static final String MMS_PREFERENCE_LIST = "recycler_view";
+    private static final String MMS_COMPOSER_BOTTOM = "conversation_fragment_bottom_container";
+    private static final String MMS_COMPOSER = "message_compose_view_container";
+    private static final String MMS_EDITOR = "compose_message_edit_layout";
+    private static final String CONTACTS_APP_BAR = "appBarLayout";
+    private static final String CONTACTS_TOOLBAR = "toolbar";
+    private static final String CONTACT_CALL = "layout_call";
+    private static final String CONTACT_SMS = "layout_sms";
+    private static final String CONTACT_VIDEO = "layout_video";
+    private static final String BUSINESS_HALL_TOOLBAR = "tool_bar";
     private static final String CALL_DETAIL = "com.android.contacts.activities.CallDetailActivity";
     private static final String CONTACT_ACTION_CARD = "com.android.contacts.detail.DetailHeaderActionCardView";
     private static final String BUSINESS_HALL_WEB = "com.finshell.businesshall.view.activity.BusinessWebViewActivity";
     private static final String MMS_PREFERENCES = "com.oplus.mms.ui.MessagingPreferenceBasicActivity";
     private static final String MMS_CONVERSATION = "com.android.mms.ui.conversation.ConversationActivity";
-    private static final int CALL_LOG_APP_BAR = 0x7f0b009d;
+    private static final String CALL_LOG_APP_BAR = "appbar";
     private static final Set<String> SCOPES = Set.of(
             SETTINGS, CONTACTS, MMS, INCALL, BROWSER);
     private static final Set<String> SURFACE_COLORS = Set.of(
@@ -79,11 +80,8 @@ final class AppThemeBackgrounds {
             "coui_list_toolbar_bg", "coui_list_statusbar_bg", "oplus_toolbar_bg", "toolbar_bg",
             "coui_list_preference_bg", "pb_bg_dialer", "mms_bg_main_page_card",
             "mms_bg_push_message_normal", "mms_bg_card_receive_normal");
-    private static final int MMS_NOTICE_CARD = 0x7f0804f1;
-    private static final int MMS_PUSH_CARD = 0x7f080506;
-    private static final int MMS_WINDOW_BACKGROUND = 0x7f080406;
-    private static final int CONTACTS_WINDOW_BACKGROUND = 0x7f0804ef;
-    private static final int INCALL_WINDOW_BACKGROUND = 0x7f080365;
+    private static final String MMS_NOTICE_CARD = "mms_bg_main_page_card";
+    private static final String MMS_PUSH_CARD = "mms_bg_push_message_normal";
     private static final Set<String> WINDOWS = Set.of("coui_window_background",
             "coui_window_background_selector", "coui_window_background_with_card",
             "coui_window_background_with_card_selector");
@@ -420,12 +418,26 @@ final class AppThemeBackgrounds {
         GlassModule.deoptimizeIfAvailable(draw);
     }
 
+    private static boolean isMessageEditor(View view) {
+        if (view.getId() != View.NO_ID) {
+            return ResourceIds.matchesId(view, MMS, MMS_EDITOR);
+        }
+        if (!(view instanceof LinearLayout) || !(view.getParent() instanceof LinearLayout row)
+                || !(row.getParent() instanceof View compose)
+                || !ResourceIds.matchesId(compose, MMS, "message_compose_view_container")
+                || ResourceIds.resolve(view.getResources(), MMS, "id", MMS_EDITOR) != 0) {
+            return false;
+        }
+        View input = ResourceIds.findByName(view, MMS, "compose_message_text");
+        return input != null && input.getParent() instanceof View group && group.getParent() == view;
+    }
+
     private String immersiveControl(View view) {
         int id = view.getId();
         if (CONTACTS.equals(packageName) && isContactAction(view)) {
             return "contact detail action " + Integer.toHexString(id);
         }
-        if (MMS.equals(packageName) && id == MMS_EDITOR
+        if (MMS.equals(packageName) && isMessageEditor(view)
                 && MMS_CONVERSATION.equals(activityName(view.getContext()))) {
             return "SMS editor";
         }
@@ -444,10 +456,12 @@ final class AppThemeBackgrounds {
         if (CONTACT_ACTION_CARD.equals(view.getClass().getName())) {
             return true;
         }
-        int id = view.getId();
-        if (id == CONTACT_CALL || id == CONTACT_SMS || id == CONTACT_VIDEO) {
+        if (ResourceIds.matchesId(view, CONTACTS, CONTACT_CALL)
+                || ResourceIds.matchesId(view, CONTACTS, CONTACT_SMS)
+                || ResourceIds.matchesId(view, CONTACTS, CONTACT_VIDEO)) {
             return true;
         }
+        int id = view.getId();
         if (id != View.NO_ID) {
             try {
                 String entry = view.getResources().getResourceEntryName(id);
@@ -479,23 +493,30 @@ final class AppThemeBackgrounds {
     }
 
     private String secondaryPage(View view) {
-        int id = view.getId();
-        if (CONTACTS.equals(packageName)
-                && (id == CONTACTS_APP_BAR || id == CONTACTS_TOOLBAR || id == BUSINESS_HALL_TOOLBAR)) {
-            String page = activityName(view.getContext());
-            return (CALL_DETAIL.equals(page) && id != BUSINESS_HALL_TOOLBAR)
-                    || (BUSINESS_HALL_WEB.equals(page) && id != CONTACTS_TOOLBAR) ? page : null;
+        if (CONTACTS.equals(packageName)) {
+            boolean appBar = ResourceIds.matchesId(view, CONTACTS, CONTACTS_APP_BAR);
+            boolean toolbar = ResourceIds.matchesId(view, CONTACTS, CONTACTS_TOOLBAR);
+            boolean businessHallToolbar = ResourceIds.matchesId(view, CONTACTS, BUSINESS_HALL_TOOLBAR);
+            if (appBar || toolbar || businessHallToolbar) {
+                String page = activityName(view.getContext());
+                return (CALL_DETAIL.equals(page) && !businessHallToolbar)
+                        || (BUSINESS_HALL_WEB.equals(page) && !toolbar) ? page : null;
+            }
         }
-        if (MMS.equals(packageName)
-                && (id == MMS_APP_BAR || id == MMS_TOOLBAR || id == MMS_PREFERENCE_LIST)) {
-            String page = activityName(view.getContext());
-            return MMS_PREFERENCES.equals(page) || (id != MMS_PREFERENCE_LIST && MMS_CONVERSATION.equals(page))
-                    ? page : null;
+        if (MMS.equals(packageName)) {
+            boolean appBar = ResourceIds.matchesId(view, MMS, MMS_APP_BAR);
+            boolean toolbar = ResourceIds.matchesId(view, MMS, MMS_TOOLBAR);
+            boolean preferenceList = ResourceIds.matchesId(view, MMS, MMS_PREFERENCE_LIST);
+            if (appBar || toolbar || preferenceList) {
+                String page = activityName(view.getContext());
+                return MMS_PREFERENCES.equals(page) || (!preferenceList && MMS_CONVERSATION.equals(page))
+                        ? page : null;
+            }
         }
-        if (MMS.equals(packageName) && (id == MMS_COMPOSER_BOTTOM
-                || id == View.NO_ID && view instanceof FrameLayout
-                && view.getParent() instanceof View parent && parent.getId() == MMS_COMPOSER_BOTTOM
-                && view.findViewById(MMS_COMPOSER) != null)) {
+        if (MMS.equals(packageName) && (ResourceIds.matchesId(view, MMS, MMS_COMPOSER_BOTTOM)
+                || view.getId() == View.NO_ID && view instanceof FrameLayout
+                && view.getParent() instanceof View parent && ResourceIds.matchesId(parent, MMS, MMS_COMPOSER_BOTTOM)
+                && ResourceIds.findByName(view, MMS, MMS_COMPOSER) != null)) {
             return MMS_CONVERSATION.equals(activityName(view.getContext())) ? MMS_CONVERSATION : null;
         }
         return null;
@@ -556,18 +577,19 @@ final class AppThemeBackgrounds {
     }
 
     private boolean isHomeAppBar(View view) {
-        int id = view.getId();
         if (MMS.equals(packageName)) {
-            return id == MMS_APP_BAR && view.getParent() instanceof View parent
-                    && parent.getId() == MMS_COORDINATOR;
+            return ResourceIds.matchesId(view, MMS, MMS_APP_BAR) && view.getParent() instanceof View parent
+                    && ResourceIds.matchesId(parent, MMS, MMS_COORDINATOR);
         }
-        return switch (id) {
-            case CALL_LOG_APP_BAR -> "com.android.contacts.framework.baseui.widget.AppBarLayoutView"
+        if (ResourceIds.matchesId(view, CONTACTS, CALL_LOG_APP_BAR)) {
+            return "com.android.contacts.framework.baseui.widget.AppBarLayoutView"
                     .equals(view.getClass().getName());
-            case CONTACTS_APP_BAR -> "com.oplus.contacts.list.widget.ContactsMainListCollapsableAppBarLayout"
+        }
+        if (ResourceIds.matchesId(view, CONTACTS, CONTACTS_APP_BAR)) {
+            return "com.oplus.contacts.list.widget.ContactsMainListCollapsableAppBarLayout"
                     .equals(view.getClass().getName());
-            default -> false;
-        };
+        }
+        return false;
     }
 
     private void installFrameworkHooks() throws ReflectiveOperationException {
@@ -725,8 +747,7 @@ final class AppThemeBackgrounds {
                 boolean surface = name != null && dark(resources) && SURFACE_DRAWABLES.contains(name);
                 boolean dialpadBg = CONTACTS.equals(packageName) && name != null && name.startsWith("pb_bg_dialer");
                 if (surface || dialpadBg || parent != null) {
-                    boolean noticeCard = MMS.equals(packageName) && id == MMS_NOTICE_CARD
-                            && "mms_bg_main_page_card".equals(name);
+                    boolean noticeCard = MMS.equals(packageName) && MMS_NOTICE_CARD.equals(name);
                     Overlay overlay = new Overlay(parent, surface, noticeCard, dialpadBg);
                     param.setObjectExtra(OVERLAY, overlay);
                     loadingOverlay.set(overlay);
@@ -771,7 +792,8 @@ final class AppThemeBackgrounds {
                 } else if (drawable == null && current.noticeCard) {
                     Resources resources = (Resources) param.args[0];
                     // The light card XML delegates to this drawable. The dark XML uses a fill.
-                    Drawable card = themedSurface(resources, MMS_PUSH_CARD, "mms_bg_push_message_normal");
+                    int pushCardId = ResourceIds.resolve(resources, MMS, "drawable", MMS_PUSH_CARD);
+                    Drawable card = pushCardId == 0 ? null : themedSurface(resources, pushCardId, MMS_PUSH_CARD);
                     if (card != null) {
                         param.setResult(card);
                     }
@@ -911,9 +933,7 @@ final class AppThemeBackgrounds {
         String name = browser ? "coui_window_background_selector"
                 : "coui_window_background_with_card_selector";
         int id = switch (packageName) {
-            case INCALL -> INCALL_WINDOW_BACKGROUND;
-            case CONTACTS -> CONTACTS_WINDOW_BACKGROUND;
-            case MMS -> MMS_WINDOW_BACKGROUND;
+            case INCALL, CONTACTS, MMS -> ResourceIds.resolve(resources, packageName, "drawable", name);
             default -> 0;
         };
         // These pages set their background in code and may never request a themed window resource.

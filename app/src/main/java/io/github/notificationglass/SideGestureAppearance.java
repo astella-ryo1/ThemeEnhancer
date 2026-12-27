@@ -51,6 +51,13 @@ final class SideGestureAppearance {
     private final RectF pathBounds = new RectF();
     private final RectF drawRect = new RectF();
 
+    void releaseArtwork() {
+        synchronized (artCache) {
+            artCache.clear();
+            artRetryAfter.clear();
+        }
+    }
+
     SideGestureAppearance(BooleanSupplier enabled, BooleanSupplier characterArt,
             BooleanSupplier phoneArt, Supplier<LockWallpaper> wallpaper) {
         this.enabled = enabled;
@@ -247,6 +254,7 @@ final class SideGestureAppearance {
             loaded = loadArtwork(context, baseName);
         }
         synchronized (artCache) {
+            if (!enabled.getAsBoolean()) return null;
             if (loaded != null) {
                 artCache.put(key, loaded);
                 artRetryAfter.remove(key);

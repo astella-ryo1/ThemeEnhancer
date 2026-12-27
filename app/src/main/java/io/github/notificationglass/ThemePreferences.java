@@ -4,12 +4,6 @@ import android.content.Context;
 import android.net.Uri;
 import android.provider.Settings;
 
-import org.json.JSONArray;
-import org.json.JSONObject;
-
-import java.io.File;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -18,13 +12,6 @@ final class ThemePreferences {
     static final String CUSTOM_THEME_ID = "AD210034B4CB404E912E424B3329CBBA";
     static final String LOCAL_THEME_ID = "local_" + CUSTOM_THEME_ID;
     static final Set<String> CUSTOM_THEME_WHITELIST = Set.of(CUSTOM_THEME_ID, LOCAL_THEME_ID);
-    private static final File THEME_CONFIG = new File("/data/theme/config");
-    private record ThemeState(long modified, long length, boolean applied, String wallpaperId, String systemUuid) {}
-    private static volatile ThemeState cachedTheme = new ThemeState(Long.MIN_VALUE, -1, false, "", "");
-    private static volatile long cachedIconConfigModified = Long.MIN_VALUE;
-    private static volatile long cachedIconConfigLength = -1L;
-    private static volatile String cachedIconSystemUuid = "";
-    private static volatile boolean cachedIconPackFromCustomTheme;
     static final String KEY_UX_ICON_CONFIG = "key_ux_icon_config";
     static final String KEY_ICON_PACK_NAME = "icon_pack_name";
     static final String KEY_THEME_UUID = "persist.sys.oppo.theme_uuid";
@@ -378,128 +365,47 @@ final class ThemePreferences {
     }
 
     static boolean isCustomThemeApplied() {
-        return themeState().applied();
+        return isCustomThemeApplied(null);
+    }
+
+    static boolean isCustomThemeApplied(Context context) {
+        return themeState(context).applied();
     }
 
     static String wallpaperThemeId() {
-        return themeState().wallpaperId();
+        return themeState(null).wallpaperId();
     }
 
-    static String readSystemThemeUuid() {
+    static boolean isIconPackFromCustomTheme(Context context) {
+        return themeState(context).customIcons();
+    }
+
+    private static ThemeIdentity themeState(Context context) {
+        if (context == null) {
+            try {
+                Object app = Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null);
+                if (app instanceof Context current) context = current;
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+                // The application may not exist during early startup.
+            }
+        }
+        return ThemeIdentity.current(readSystemThemeUuid(context));
+    }
+
+    private static String readSystemThemeUuid(Context context) {
+        if (context == null) return "";
         try {
-            Class<?> at = Class.forName("android.app.ActivityThread");
-            Object appObj = at.getMethod("currentApplication").invoke(null);
-            if (!(appObj instanceof Context app)) {
-                return "";
-            }
-            android.content.ContentResolver cr = app.getContentResolver();
-            if (cr == null) {
-                return "";
-            }
-            String uuid = Settings.System.getString(cr, KEY_THEME_UUID);
-            if (uuid == null || uuid.isEmpty()) {
-                uuid = Settings.Secure.getString(cr, KEY_THEME_UUID);
-            }
-            return uuid == null ? "" : uuid.trim();
-        } catch (Throwable ignored) {
+            String value = Settings.System.getString(context.getContentResolver(), KEY_THEME_UUID);
+            if (value != null && !value.trim().isEmpty()) return value.trim();
+        } catch (RuntimeException ignored) {
+            // Access to System and Secure can differ between host processes.
+        }
+        try {
+            String value = Settings.Secure.getString(context.getContentResolver(), KEY_THEME_UUID);
+            return value == null ? "" : value.trim();
+        } catch (RuntimeException ignored) {
             return "";
         }
-    }
-
-    private static ThemeState themeState() {
-        long modified = THEME_CONFIG.lastModified();
-        long length = THEME_CONFIG.length();
-        String systemUuid = readSystemThemeUuid();
-        ThemeState state = cachedTheme;
-        if (modified == state.modified() && length == state.length() && systemUuid.equals(state.systemUuid())) {
-            return state;
-        }
-        if (length > 0) {
-            try {
-                JSONObject data = new JSONObject(new String(
-                        Files.readAllBytes(THEME_CONFIG.toPath()), StandardCharsets.UTF_8));
-                JSONArray lockArray = data.optJSONArray("lock");
-                JSONArray otherArray = data.optJSONArray("other");
-                String lock = customThemeId(lockArray);
-                String other = customThemeId(otherArray);
-                String wallpaper = customThemeId(data.optJSONArray("wallpaper"));
-                if (wallpaper.isEmpty()) wallpaper = lock.isEmpty() ? other : lock;
-                boolean applied = !lock.isEmpty() || !other.isEmpty();
-                // ColorOS ThemeApplyService writes empty lock/other arrays on whole-theme apply (applyType=3)
-                // while updating persist.sys.oppo.theme_uuid to the applied theme's UUID.
-                boolean configArraysEmpty = (lockArray == null || lockArray.length() == 0)
-                        && (otherArray == null || otherArray.length() == 0);
-                if (!applied && configArraysEmpty && CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
-                    applied = true;
-                    wallpaper = systemUuid;
-                }
-                state = new ThemeState(modified, length, applied, wallpaper, systemUuid);
-                cachedTheme = state;
-                return state;
-            } catch (Exception unavailable) {
-                // ColorOS may still be replacing config. Retry on the next read.
-                return new ThemeState(modified, length, false, "", systemUuid);
-            }
-        }
-        if (CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
-            return cachedTheme = new ThemeState(modified, length, true, systemUuid, systemUuid);
-        }
-        return cachedTheme = new ThemeState(modified, length, false, "", systemUuid);
-    }
-
-    private static String customThemeId(JSONArray entries) {
-        for (int i = 0; entries != null && i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null) continue;
-            String id = item.optString("fromPkg");
-            if (CUSTOM_THEME_WHITELIST.contains(id)) return id;
-        }
-        return "";
-    }
-
-    static boolean isIconPackFromCustomTheme() {
-        long modified = THEME_CONFIG.lastModified();
-        long length = THEME_CONFIG.length();
-        String systemUuid = readSystemThemeUuid();
-        if (modified == cachedIconConfigModified && length == cachedIconConfigLength
-                && systemUuid.equals(cachedIconSystemUuid)) {
-            return cachedIconPackFromCustomTheme;
-        }
-        boolean matched = false;
-        try {
-            if (THEME_CONFIG.isFile() && length > 0) {
-                String raw = new String(Files.readAllBytes(THEME_CONFIG.toPath()), StandardCharsets.UTF_8);
-                JSONObject data = new JSONObject(raw);
-                JSONArray icons = data.optJSONArray("icons");
-                if (icons != null && icons.length() > 0) {
-                    int validCount = 0;
-                    boolean allCustom = true;
-                    for (int i = 0; i < icons.length(); i++) {
-                        JSONObject item = icons.optJSONObject(i);
-                        if (item == null) {
-                            continue;
-                        }
-                        validCount++;
-                        if (!CUSTOM_THEME_WHITELIST.contains(item.optString("fromPkg"))) {
-                            allCustom = false;
-                            break;
-                        }
-                    }
-                    matched = validCount > 0 && allCustom;
-                } else if (CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
-                    matched = true;
-                }
-            } else if (CUSTOM_THEME_WHITELIST.contains(systemUuid)) {
-                matched = true;
-            }
-        } catch (Exception unavailable) {
-            return false;
-        }
-        cachedIconConfigModified = modified;
-        cachedIconConfigLength = length;
-        cachedIconSystemUuid = systemUuid;
-        cachedIconPackFromCustomTheme = matched;
-        return matched;
     }
 
     static String readCurrentThemeName(Context context) {
@@ -519,7 +425,7 @@ final class ThemePreferences {
             } catch (RuntimeException ignored) {
             }
         }
-        if (isCustomThemeApplied()) {
+        if (isCustomThemeApplied(context)) {
             return "定制主题";
         }
         if (context != null) {
@@ -537,7 +443,7 @@ final class ThemePreferences {
     }
 
     static boolean isModuleEffective(Context context) {
-        return isCustomThemeApplied() && readModule(context).enabled();
+        return isCustomThemeApplied(context) && readModule(context).enabled();
     }
 
     static boolean modificationsEnabled(Context context) {
@@ -688,6 +594,10 @@ final class ThemePreferences {
 
     static Uri themeUuidUri() {
         return Settings.System.getUriFor(KEY_THEME_UUID);
+    }
+
+    static Uri secureThemeUuidUri() {
+        return Settings.Secure.getUriFor(KEY_THEME_UUID);
     }
 
     static Uri launcherThemeFlagUri() {

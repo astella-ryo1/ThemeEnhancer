@@ -35,13 +35,14 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 final class BusinessHallAppearance {
-    private static final int DETAIL_WEB_CONTAINER = 0x7f0b082e;
-    private static final int MAIN_WEB_CONTAINER = 0x7f0b00f3;
-    private static final int BUSINESS_HALL_SHELL = 0x7f0b00f5;
-    private static final int BUSINESS_SIM_INFO = 0x7f0b00f6;
-    private static final int ROOT_VIEW = 0x7f0b05ea;
-    private static final int APP_BAR = 0x7f0b009e;
-    private static final int APP_BAR_BLUR = 0x7f0b00cb;
+    private static final String CONTACTS = "com.android.contacts";
+    private static final String DETAIL_WEB_CONTAINER = "wv_container";
+    private static final String MAIN_WEB_CONTAINER = "business_hall_main_web_container";
+    private static final String BUSINESS_HALL_SHELL = "business_hall_shell_fragment_container";
+    private static final String BUSINESS_SIM_INFO = "business_sim_info";
+    private static final String ROOT_VIEW = "root_view";
+    private static final String APP_BAR = "appbar_layout";
+    private static final String APP_BAR_BLUR = "blur_overlay";
     private static final String SIM_PILL_LAYER = "ngBhSimPillLayer";
 
     static void install(Supplier<LockWallpaper> wallpaper) throws ReflectiveOperationException {
@@ -211,7 +212,8 @@ final class BusinessHallAppearance {
                         }
                         if (script.isEmpty()) return;
 
-                        if (useNativeBackground && host.getId() != DETAIL_WEB_CONTAINER) {
+                        boolean detailWeb = ResourceIds.matchesId(host, CONTACTS, DETAIL_WEB_CONTAINER);
+                        if (useNativeBackground && !detailWeb) {
                             Drawable original = host.getBackground();
                             Drawable wrapped = follow.wrap(original, false, () -> ThemeBackgrounds.systemNight(host.getResources()));
                             if (original != wrapped) host.setBackground(wrapped);
@@ -220,13 +222,13 @@ final class BusinessHallAppearance {
                                 glassTint, glassGrain, transparency, wpHash, wpOffXInt, wpOffYInt, wpWInt, wpHInt,
                                 useNativeBackground, supportsGlass, now);
                         states.put(web, request);
-                        if (useNativeBackground && host.getId() == DETAIL_WEB_CONTAINER) revealBackground(web);
+                        if (useNativeBackground && detailWeb) revealBackground(web);
                         int pageBackground = useNativeBackground ? background : SurfaceOptions.DEFAULT;
                         String command = script + "(" + cards + "," + pageBackground + "," + accent + ","
                                 + glassBlur + "," + glassSpecular + "," + glassTint + "," + glassGrain + ","
                                 + transparency + "," + org.json.JSONObject.quote(wpUri) + ","
                                 + wpOffXInt + "," + wpOffYInt + ","
-                                + wpWInt + "," + wpHInt + "," + (host != null && host.getId() == DETAIL_WEB_CONTAINER)
+                                + wpWInt + "," + wpHInt + "," + detailWeb
                                 + "," + paletteJson + "," + supportsGlass + ")";
                         web.post(() -> {
                             if (!web.isShown() || !web.isAttachedToWindow() || states.get(web) != request
@@ -570,8 +572,8 @@ final class BusinessHallAppearance {
         if (view == null || view instanceof WebView) {
             return false;
         }
-        int id = view.getId();
-        if (id == BUSINESS_SIM_INFO || "business_sim_info".equals(cachedEntryName(view))) {
+        if (ResourceIds.matchesId(view, CONTACTS, BUSINESS_SIM_INFO)
+                || BUSINESS_SIM_INFO.equals(cachedEntryName(view))) {
             return true;
         }
         if (isInsideSimInfo(view)) {
@@ -594,10 +596,11 @@ final class BusinessHallAppearance {
 
     private static boolean isInsideSimInfo(View view) {
         for (ViewParent parent = view.getParent(); parent instanceof View p; parent = p.getParent()) {
-            if (p.getId() == BUSINESS_SIM_INFO || "business_sim_info".equals(cachedEntryName(p))) {
+            if (ResourceIds.matchesId(p, CONTACTS, BUSINESS_SIM_INFO)
+                    || BUSINESS_SIM_INFO.equals(cachedEntryName(p))) {
                 return true;
             }
-            if (p.getId() == ROOT_VIEW) {
+            if (ResourceIds.matchesId(p, CONTACTS, ROOT_VIEW)) {
                 return false;
             }
         }
@@ -606,8 +609,9 @@ final class BusinessHallAppearance {
 
     private static boolean isInBusinessHall(View view) {
         for (ViewParent parent = view.getParent(); parent instanceof View p; parent = p.getParent()) {
-            int id = p.getId();
-            if (id == MAIN_WEB_CONTAINER || id == BUSINESS_HALL_SHELL || id == BUSINESS_SIM_INFO) {
+            if (ResourceIds.matchesId(p, CONTACTS, MAIN_WEB_CONTAINER)
+                    || ResourceIds.matchesId(p, CONTACTS, BUSINESS_HALL_SHELL)
+                    || ResourceIds.matchesId(p, CONTACTS, BUSINESS_SIM_INFO)) {
                 return true;
             }
             String entry = cachedEntryName(p);
@@ -633,7 +637,7 @@ final class BusinessHallAppearance {
     }
 
     static boolean drawHomeAppBar(Canvas canvas, View bar, LockWallpaper wallpaper) {
-        if (bar.getId() != APP_BAR || !(pageHost(bar) instanceof ViewGroup host)
+        if (!ResourceIds.matchesId(bar, CONTACTS, APP_BAR) || !(pageHost(bar) instanceof ViewGroup host)
                 || bar.getParent() != host) return false;
         wallpaper.observeView(bar);
         HeaderBackdrop cover = host.findViewWithTag(HeaderBackdrop.class);
@@ -660,20 +664,26 @@ final class BusinessHallAppearance {
     }
 
     private static View pageHost(View child) {
-        boolean inHall = false;
+        View hall = null;
         View coordinator = null;
         for (ViewParent parent = child.getParent(); parent instanceof View view; parent = view.getParent()) {
-            int id = view.getId();
-            if (id == DETAIL_WEB_CONTAINER && child instanceof WebView && AppThemeBackgrounds.isBusinessWebPage(child)) {
+            if (ResourceIds.matchesId(view, CONTACTS, DETAIL_WEB_CONTAINER)
+                    && child instanceof WebView && AppThemeBackgrounds.isBusinessWebPage(child)) {
                 return view;
             }
-            if (id == MAIN_WEB_CONTAINER || id == BUSINESS_HALL_SHELL) inHall = true;
-            if (coordinator == null && id == ROOT_VIEW && "CoordinatorLayout".equals(view.getClass().getSimpleName())) {
+            if (hall == null && (ResourceIds.matchesId(view, CONTACTS, MAIN_WEB_CONTAINER)
+                    || ResourceIds.matchesId(view, CONTACTS, BUSINESS_HALL_SHELL))) {
+                hall = view;
+            }
+            if (coordinator == null && "CoordinatorLayout".equals(view.getClass().getSimpleName())
+                    && ResourceIds.matchesId(view, CONTACTS, ROOT_VIEW)) {
                 coordinator = view;
             }
-            if (inHall && coordinator != null) return coordinator;
+            if (hall != null && coordinator != null) return coordinator;
         }
-        return null;
+        // Older web-only halls have neither a native header nor a blur overlay.
+        return hall != null && child instanceof WebView
+                && ResourceIds.resolve(hall.getResources(), CONTACTS, "id", ROOT_VIEW) == 0 ? hall : null;
     }
 
     private static String buildPaletteJson(SurfacePalette palette) {
@@ -730,7 +740,7 @@ final class BusinessHallAppearance {
         protected void onAttachedToWindow() {
             super.onAttachedToWindow();
             getViewTreeObserver().addOnPreDrawListener(this);
-            overlay = host.findViewById(APP_BAR_BLUR);
+            overlay = ResourceIds.findByName(host, CONTACTS, APP_BAR_BLUR);
             if (overlay != null) overlayAlpha = overlay.getAlpha();
             invalidate();
         }

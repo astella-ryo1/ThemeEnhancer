@@ -177,6 +177,13 @@ final class LockBouncerWallpaper {
         }
     }
 
+    void releaseCachedFrame() {
+        synchronized (lockImageLock) {
+            lockImageSource = null;
+            lockImageFrame = null;
+        }
+    }
+
     void clearPanoramicAodSnapshot() {
         boolean changed;
         synchronized (lockImageLock) {
@@ -386,7 +393,7 @@ final class LockBouncerWallpaper {
                 BLUR_MANAGER + "$refreshCurrentWallpaperBlurDrawable$1$blurBitmap$1");
         Class<?> wallpaperManager = GlassModule.load(loader, "android.app.OplusWallpaperManager");
         Class<?> gaussian = GlassModule.load(loader, "com.oplus.launcher.graphic.GaussianBlur");
-        refreshManager = GlassModule.exact(managerClass, "refreshCurrentWallpaperBlurDrawable", String.class);
+        refreshManager = BlurRefreshCompat.resolveRefreshMethod(managerClass);
         Method suspend = GlassModule.exact(worker, "invokeSuspend", Object.class);
         Method read = GlassModule.exact(wallpaperManager, "getBlurWallpaperBitmap", Context.class, int.class);
         getGaussian = GlassModule.exact(gaussian, "getInstance");
@@ -1270,6 +1277,7 @@ final class LockBouncerWallpaper {
                 centerCrop(source, width, height, crop);
                 canvas.drawBitmap(source, crop, new Rect(0, 0, width, height), paint);
             }
+            if (!bgSyncEnabled.getAsBoolean()) return frame;
             lockImageSource = source;
             lockImageWidth = width;
             lockImageHeight = height;
@@ -1837,14 +1845,53 @@ final class LockBouncerWallpaper {
         }
     }
 
+    static final class BlurRefreshCompat {
+        private BlurRefreshCompat() {
+        }
+
+        static Method resolveRefreshMethod(Class<?> managerClass) throws NoSuchMethodException {
+            if (managerClass == null) {
+                throw new NoSuchMethodException("refreshCurrentWallpaperBlurDrawable");
+            }
+            for (Class<?> current = managerClass; current != null; current = current.getSuperclass()) {
+                try {
+                    Method method = current.getDeclaredMethod("refreshCurrentWallpaperBlurDrawable", String.class);
+                    method.setAccessible(true);
+                    return method;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            for (Class<?> current = managerClass; current != null; current = current.getSuperclass()) {
+                try {
+                    Method method = current.getDeclaredMethod("refreshCurrentWallpaperBlurDrawable");
+                    method.setAccessible(true);
+                    return method;
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            throw new NoSuchMethodException(managerClass.getName() + ".refreshCurrentWallpaperBlurDrawable");
+        }
+
+        static void invokeRefresh(Method method, Object target, String reason) throws ReflectiveOperationException {
+            if (method == null || target == null) {
+                return;
+            }
+            if (method.getParameterCount() == 0) {
+                method.invoke(target);
+            } else {
+                method.invoke(target, reason);
+            }
+        }
+    }
+
     private void refreshManager() {
         Object active = manager.get();
-        if (active == null) {
+        if (active == null || refreshManager == null) {
             return;
         }
         try {
             // The native manager cancels an earlier request and updates its own blur drawables.
-            refreshManager.invoke(active, "lockWallpaperChanged");
+            BlurRefreshCompat.invokeRefresh(refreshManager, active, "lockWallpaperChanged");
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             XposedBridge.log(error);
         }

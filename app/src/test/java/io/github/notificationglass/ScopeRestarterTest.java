@@ -24,7 +24,11 @@ public final class ScopeRestarterTest {
         testScrimCompatFallbacks();
         testLoadDrawableFallback();
         testUnactivatedGuideAndRootRestarter();
-        System.out.println("ScopeRestarterTest PASS (all 8 test groups)");
+        testQsLagOptimizations();
+        testMaterialBackdrop();
+        testLensSampling();
+        testTransparentCorners();
+        System.out.println("ScopeRestarterTest PASS (all 12 test groups)");
     }
 
     private static void testRestartableScopes() {
@@ -388,5 +392,130 @@ public final class ScopeRestarterTest {
                         && mixedOk.message().contains("系统界面")
                         && mixedOk.message().contains("电话服务"),
                 "mixedOk result must report stopped count, systemui restart, and phone notice");
+    }
+
+    private static boolean insideRoundedRect(int x, int y, int w, int h, float r) {
+        float cx = x + 0.5f - w * 0.5f;
+        float cy = y + 0.5f - h * 0.5f;
+        float hx = w * 0.5f - r;
+        float hy = h * 0.5f - r;
+        float dx = Math.max(Math.abs(cx) - hx, 0f);
+        float dy = Math.max(Math.abs(cy) - hy, 0f);
+        return dx * dx + dy * dy <= r * r;
+    }
+
+    private static ThemeBackgrounds.PixelRowReader syntheticRoundedRect(int w, int h, float r, boolean hollow) {
+        return (x0, y, width, out) -> {
+            for (int i = 0; i < width; i++) {
+                int x = x0 + i;
+                boolean inside = insideRoundedRect(x, y, w, h, r);
+                if (hollow && inside) {
+                    inside = !insideRoundedRect(x - 4, y - 4, w - 8, h - 8, Math.max(0f, r - 4f));
+                }
+                out[i] = inside ? 0xff000000 : 0x00000000;
+            }
+        };
+    }
+
+    private static void testQsLagOptimizations() {
+        check(LockWallpaper.lensBlurScale(4f) == 0.5f, "small blur radius must use 0.5x scale");
+        check(LockWallpaper.lensBlurScale(7.9f) == 0.5f, "radius < 8px must use 0.5x scale");
+        check(LockWallpaper.lensBlurScale(8f) == 0.25f, "radius >= 8px must use 0.25x scale");
+        check(LockWallpaper.lensBlurScale(20f) == 0.25f, "large blur radius must use 0.25x scale");
+
+        int[] d16 = LockWallpaper.lensBlurDimensions(1440, 3168, 16f);
+        check(d16[0] == 360 && d16[1] == 792, "1440x3168 @ 16px must scale to 360x792");
+        int[] d4 = LockWallpaper.lensBlurDimensions(1440, 3168, 4f);
+        check(Math.max(d4[0], d4[1]) <= 960 && Math.min(d4[0], d4[1]) >= 32,
+                "1440x3168 @ 4px must cap long side at 960");
+        check(LockWallpaper.lensBoxBlurRadius(16f, 0.25f) == 4, "boxBlurRadius(16, 0.25) must be 4");
+        check(LockWallpaper.lensBoxBlurRadius(1f, 0.5f) >= 1, "boxBlurRadius must be at least 1");
+
+        float circleRatio = ThemeBackgrounds.CornerMetrics.measure(200, 200, syntheticRoundedRect(200, 200, 100f, false));
+        check(Math.abs(circleRatio - 0.5f) < 0.001f, "circle corner ratio must be 0.5, got " + circleRatio);
+
+        float rectRatio = ThemeBackgrounds.CornerMetrics.measure(240, 120, syntheticRoundedRect(240, 120, 24f, false));
+        check(rectRatio >= 0.18f && rectRatio <= 0.22f,
+                "240x120 r=24 rounded rect ratio must be ~0.20, got " + rectRatio);
+
+        float hollowRatio = ThemeBackgrounds.CornerMetrics.measure(200, 200, syntheticRoundedRect(200, 200, 40f, true));
+        check(hollowRatio >= 0.18f && hollowRatio <= 0.22f,
+                "200x200 r=40 hollow border ratio must be ~0.20, got " + hollowRatio);
+
+        check(ThemeBackgrounds.CornerMetrics.measure(6, 6, syntheticRoundedRect(6, 6, 3f, false)) == 0f,
+                "tiny image must return 0");
+        check(ThemeBackgrounds.CornerMetrics.measure(64, 64, (x, y, w, out) -> java.util.Arrays.fill(out, 0)) == 0f,
+                "transparent image must return 0");
+
+        float[] tx = new float[4];
+        LockWallpaper.computeShaderTransform(10, 20, 360, 792, -320, -1800, 1440, 3168, tx);
+        float mapLeft = 10 * tx[0] + tx[2];
+        float mapTop = 20 * tx[1] + tx[3];
+        float mapRight = (10 + 360) * tx[0] + tx[2];
+        float mapBottom = (20 + 792) * tx[1] + tx[3];
+        check(Math.abs(mapLeft - (-320f)) < 0.01f && Math.abs(mapTop - (-1800f)) < 0.01f
+                        && Math.abs(mapRight - 1120f) < 0.01f && Math.abs(mapBottom - 1368f) < 0.01f,
+                "shader transform must map source rect corners exactly to destination rect corners");
+    }
+
+    private static void testMaterialBackdrop() {
+        int bright = WallpaperDim.brightnessForWhiteText(1, 1, (x, y) -> 0xffc8c8c8);
+        check(bright == 145, "bright source should trigger white-text protection");
+        check(WallpaperDim.filterDim(false, bright, true) == 145, "night cap must not compound protection");
+        check(WallpaperDim.filterDim(false, 255, true) == 146, "night wallpaper cap");
+        check(WallpaperDim.filterDim(false, 255, false) == 255, "dark wallpaper in daylight");
+        for (boolean night : new boolean[]{false, true}) {
+            check(WallpaperDim.filterDim(true, bright, night) == 255
+                    && WallpaperDim.filterDim(true, 255, night) == 255, "solid ignores wallpaper and night cap");
+            int rgb = LockWallpaper.resolvePageColor(0xffc8c8c8, true, night);
+            check((rgb & 255) == (night ? 88 : 112), "solid page applies protection once");
+        }
+        check(WallpaperDim.brightnessForWhiteText(10, 10,
+                (x, y) -> y * 10 + x < 86 ? 0xff202020 : 0xffffffff) == 255,
+                "small highlights must not darken the entire backdrop");
+    }
+
+    private static void testLensSampling() {
+        float amount = 84f; // 42% of the short side, with refraction at its cap
+        check(LiquidGlass.computeLensPad(33.25f, amount, .96f, 0f, 0f) == 46,
+                "untilted blur keeps tight clipping");
+        check(LiquidGlass.computeLensPad(0f, amount, .96f, 0f, 0f) == 4,
+                "inward refraction needs no extra border");
+        for (float tilt : new float[]{0f, .2f, .68f, -.68f}) {
+            for (float spread : new float[]{0f, .96f}) {
+                int pad = LiquidGlass.computeLensPad(0f, amount, spread, tilt, -.68f);
+                // Sweep outward normals across a quadrant and test both spectral endpoints.
+                for (int angle = 0; angle <= 90; angle++) {
+                    double x = Math.cos(Math.toRadians(angle)) + tilt;
+                    double y = Math.sin(Math.toRadians(angle)) - .68;
+                    double outward = Math.max(0, -Math.min(x, y)) / Math.hypot(x, y);
+                    check(pad >= 4 + amount * outward * (1 + spread), "tilted edge sampled outside texture");
+                }
+            }
+        }
+        float[] tx = new float[4];
+        for (int i = 0; i < 90; i++) {
+            int width = Math.round(1440f / (1f + i / 100f));
+            LockWallpaper.computeShaderTransform(0, 0, 360, 792, -12, 18, width, 3168, tx);
+            check(Math.abs(360 * tx[0] + tx[2] - (width - 12)) < .001f, "scaled panel misalignment");
+        }
+    }
+
+    private static void testTransparentCorners() {
+        for (int alpha : new int[]{24, 96, 255}) {
+            float ratio = ThemeBackgrounds.CornerMetrics.measure(329, 177, (x, y, count, out) -> {
+                for (int i = 0; i < count; i++) {
+                    int dx = x + i - 11, dy = y - 7;
+                    boolean inside = insideRoundedRect(dx, dy, 300, 160, 32f)
+                            || dx >= 0 && dy >= 0 && dx < 32 && dy < 32;
+                    out[i] = (inside ? alpha : 3) << 24;
+                }
+            });
+            check(Math.abs(ratio - .2f) < .02f, "transparent inset or damaged corner: " + ratio);
+        }
+        float pill = ThemeBackgrounds.CornerMetrics.measure(480, 96, syntheticRoundedRect(480, 96, 48f, true));
+        check(pill == .5f, "hollow pill");
+        check(ThemeBackgrounds.CornerMetrics.measure(128, 128, syntheticRoundedRect(128, 128, 0, false)) == 0f,
+                "square must not gain a radius");
     }
 }

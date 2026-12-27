@@ -106,6 +106,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
     }
 
+    static boolean isProgrammaticStyle(Style style) {
+        return Style.isProgrammatic(style);
+    }
+
     @Override
     public void handleLoadPackage(LoadPackageParam param) {
         if (ControlActivity.SYSTEM_UI.equals(param.packageName)
@@ -237,6 +241,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private volatile Style activeStyle = Style.OFF;
         private volatile ThemePreferences.ModuleOptions moduleOptions = new ThemePreferences.ModuleOptions(false, Style.GLASS);
         private volatile boolean systemUiScopeEnabled = true;
+        private boolean artworkEnabled;
         private volatile boolean awaitingShade;
         private final AtomicBoolean shadeApplyPosted = new AtomicBoolean();
         private volatile LockWallpaper lockWallpaper;
@@ -306,6 +311,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private volatile boolean bannerSync = true;
         private volatile int lockFollow = ThemePreferences.FOLLOW_ALL;
         private boolean nightRefreshPosted;
+        private volatile boolean materialHooksInstalled;
         private volatile MaterialInputs latestInputs;
         private Style pendingRestore = Style.OFF;
 
@@ -407,6 +413,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         void install() {
+            runIsolated("SnowLockWindow", () -> SnowLockWindow.observe(loader, this::systemUiModificationsEnabled));
             List<XC_MethodHook.Unhook> installed = new ArrayList<>();
             addHook(installed, applicationCreate, new XC_MethodHook() {
                 @Override
@@ -427,7 +434,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 }
             });
             if (support != null && blurUpdate != null && colorUpdate != null) {
-                installOptional(installed, (l, hooks) -> {
+                materialHooksInstalled = installOptional(installed, (l, hooks) -> {
                     addHook(hooks, support, new XC_MethodHook() {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
@@ -443,6 +450,10 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     addHook(hooks, blurUpdate, updateHook(true));
                     addHook(hooks, colorUpdate, updateHook(false));
                 });
+            }
+            if (!materialHooksInstalled) {
+                latestInputs = null;
+                XposedBridge.log("NotificationGlass: material hooks unavailable, using self-drawn presets only");
             }
             runIsolated("ThemeColors (SystemUI)",
                     () -> ThemeColors.install(ControlActivity.SYSTEM_UI, () -> lockWallpaper));
@@ -691,7 +702,9 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 moduleOptions = ThemePreferences.readModule(app);
                 systemUiScopeEnabled = ThemePreferences.packageEnabled(app, RenderOptions.read(app),
                         ControlActivity.SYSTEM_UI);
-                backgrounds.setModuleEnabled(systemUiModificationsEnabled());
+                artworkEnabled = systemUiModificationsEnabled();
+                backgrounds.setModuleEnabled(artworkEnabled);
+                lockCharging.setArtworkEnabled(artworkEnabled);
                 awaitingShade = systemUiModificationsEnabled();
                 themeInGlass = !Boolean.FALSE.equals(ThemePreferences.readNotificationOption(app, ControlActivity.QS_THEME));
                 ongoingGradient = Boolean.TRUE.equals(ThemePreferences.readNotificationOption(
@@ -932,7 +945,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                     selections.putInt(ControlActivity.INVALID_SCOPES, invalidScopeMask(app));
                     selections.putBoolean(ControlActivity.CUSTOM_THEME_ACTIVE,
-                            ThemePreferences.isCustomThemeApplied());
+                            ThemePreferences.isCustomThemeApplied(app));
                     pending.setResult(Activity.RESULT_OK,
                             accepted ? (change ? "已保存。从锁屏按钮向屏幕内侧滑动即可启动。" : status())
                                     : "未能保存锁屏快捷入口。",
@@ -949,7 +962,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                     response.putInt(ControlActivity.INVALID_SCOPES, invalidScopeMask(app));
                     response.putBoolean(ControlActivity.CUSTOM_THEME_ACTIVE,
-                            ThemePreferences.isCustomThemeApplied());
+                            ThemePreferences.isCustomThemeApplied(app));
                     pending.setResult(Activity.RESULT_CANCELED, "当前系统无法读取锁屏快捷入口。", response);
                 } finally {
                     finishPendingOnce(pending, finished);
@@ -1063,7 +1076,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                     }
                     response.putBoolean(ControlActivity.BUILTIN_THEME_DIRECT_STARTED, directStarted);
                     response.putBoolean(ControlActivity.CUSTOM_THEME_ACTIVE,
-                            ThemePreferences.isCustomThemeApplied());
+                            ThemePreferences.isCustomThemeApplied(app));
                     pending.setResult(Activity.RESULT_OK,
                             directStarted ? "已调用系统主题应用服务" : "系统主题应用服务未响应，转由主题商店打开",
                             response);
@@ -2156,7 +2169,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         private void refreshSystemUiScope() {
             boolean allowed = ThemePreferences.packageEnabled(context, RenderOptions.read(context),
                     ControlActivity.SYSTEM_UI);
-            if (allowed != systemUiScopeEnabled) {
+            if (allowed != systemUiScopeEnabled || artworkEnabled != systemUiModificationsEnabled()) {
                 systemUiScopeEnabled = allowed;
                 applyModuleState();
             }
@@ -2167,9 +2180,15 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private String applyModuleState() {
+            if (!systemUiModificationsEnabled()) {
+                SnowLockWindow.releaseWindows();
+            }
             awaitingShade = false;
             boolean enabled = systemUiModificationsEnabled();
             GlassDynamicLight.setModulePaused(!enabled);
+            artworkEnabled = enabled;
+            lockPageBgSync.updateAssetState(enabled);
+            lockCharging.setArtworkEnabled(enabled);
             backgrounds.setModuleEnabled(enabled);
             syncControlCenterModifiers();
             lockStyles.refreshWidgets();
@@ -2192,6 +2211,12 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             shutdownAppearance.refresh();
             if (!enabled) {
                 boolean restored = restoreShadeAndSurfaces();
+                lockBouncer.releaseCachedFrame();
+                if (lockWallpaper != null) lockWallpaper.releaseArtwork();
+                backgrounds.releaseArtwork();
+                decoration.releaseArtwork();
+                sideGestureAppearance.releaseArtwork();
+                fingerprintTheme.releaseArtwork();
                 return restored ? status() : "模块修改已关闭，部分系统材质需重新加载。";
             }
             Style requested = moduleOptions.style();
@@ -2298,16 +2323,21 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
 
         private void applyWhenShadeReady() {
             Context app = context;
+            ThemePreferences.ModuleOptions options = moduleOptions;
             MaterialInputs inputs = latestInputs;
-            if (!awaitingShade || app == null || inputs == null || !shadeApplyPosted.compareAndSet(false, true)) {
+            if (!awaitingShade || app == null
+                    || !Style.canAutoApplyShade(options.style(), materialHooksInstalled, inputs != null, true)
+                    || !shadeApplyPosted.compareAndSet(false, true)) {
                 return;
             }
             app.getMainExecutor().execute(() -> {
                 shadeApplyPosted.set(false);
                 MaterialInputs current = latestInputs;
                 ThemePreferences.ModuleOptions requested = moduleOptions;
-                if (awaitingShade && systemUiModificationsEnabled() && current != null
-                        && isSupportedShade(current.blur(), requested.style()) && canApplyStyle(requested.style(), app)) {
+                boolean shadeReady = Style.canAutoApplyShade(requested.style(), materialHooksInstalled,
+                        current != null, current != null && isSupportedShade(current.blur(), requested.style()));
+                if (awaitingShade && systemUiModificationsEnabled() && shadeReady
+                        && canApplyStyle(requested.style(), app)) {
                     awaitingShade = false;
                     selectStyle(requested.style());
                 }
@@ -2352,6 +2382,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
                 return false;
             }
             phoneArtEnabled = enabled;
+            lockPageBgSync.updateAssetState(systemUiModificationsEnabled());
             decoration.setPhoneArt(enabled);
             lockCharging.onPhoneArtChanged();
             lockPageBgSync.clearMusicDiscCache();
@@ -2730,14 +2761,21 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
             boolean install = currentVolumeStyle() != ThemePreferences.VOLUME_STYLE_DEFAULT;
             if (install != volumeHooksInstalled) {
                 if (install) {
-                    installOptional(volumeHooks, volume::installSliders);
-                    installOptional(volumeHooks, volume::installButtons);
-                    installOptional(volumeHooks, volume::installDialog);
+                    boolean sliders = installOptional(volumeHooks, volume::installSliders);
+                    boolean buttons = installOptional(volumeHooks, volume::installButtons);
+                    boolean dialog = installOptional(volumeHooks, volume::installDialog);
+                    volumeHooksInstalled = sliders || buttons || dialog;
+                    if (volumeHooksInstalled) {
+                        installOptional(volumeHooks, volume::installBackground);
+                    }
+                    XposedBridge.log("NotificationGlass: volume hooks dialog=" + dialog
+                            + ", sliders=" + sliders + ", buttons=" + buttons);
                 } else {
                     volumeHooks.forEach(XC_MethodHook.Unhook::unhook);
                     volumeHooks.clear();
+                    volumeHooksInstalled = false;
+                    volume.clearRegistrations();
                 }
-                volumeHooksInstalled = install;
             }
             volume.refresh();
         }
@@ -2759,11 +2797,7 @@ public final class GlassModule implements IXposedHookLoadPackage, IXposedHookZyg
         }
 
         private boolean systemUiModificationsEnabled() {
-            return moduleOptions.enabled() && systemUiScopeEnabled && ThemePreferences.isCustomThemeApplied();
-        }
-
-        private static boolean isProgrammaticStyle(Style style) {
-            return style == Style.COLOR || style == Style.LIQUID_GLASS || style == Style.FLAT_GLASS;
+            return moduleOptions.enabled() && systemUiScopeEnabled && ThemePreferences.isCustomThemeApplied(context);
         }
 
         private static int invalidScopeMask(Context app) {

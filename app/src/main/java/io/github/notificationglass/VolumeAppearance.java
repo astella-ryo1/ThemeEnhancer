@@ -79,7 +79,6 @@ final class VolumeAppearance {
     private volatile Class<?> sliderClass;
     private volatile Class<?> accessoryClass;
     private volatile Class<?> settingsClass;
-    private XC_MethodHook.Unhook drawBackgroundHook;
     private final HardwareBackdrop liveBlur = new HardwareBackdrop();
     private final HardwareBackdrop panelBackdropBlur = new HardwareBackdrop();
     private final ThreadLocal<Boolean> suppressPanelNativeBlur = new ThreadLocal<>();
@@ -204,15 +203,10 @@ final class VolumeAppearance {
             }
         });
         sliderClass = slider;
-        ensureDrawBackgroundHook(hooks);
     }
 
-    private void ensureDrawBackgroundHook(List<XC_MethodHook.Unhook> hooks)
+    void installBackground(ClassLoader loader, List<XC_MethodHook.Unhook> hooks)
             throws ReflectiveOperationException {
-        if (drawBackgroundHook != null && hooks.contains(drawBackgroundHook)) {
-            return;
-        }
-        int beforeSize = hooks.size();
         GlassModule.addHook(hooks,
                 GlassModule.exact(View.class, "drawBackground", Canvas.class), new XC_MethodHook() {
                     @Override
@@ -267,9 +261,6 @@ final class VolumeAppearance {
                         }
                     }
                 });
-        if (hooks.size() > beforeSize) {
-            drawBackgroundHook = hooks.get(hooks.size() - 1);
-        }
         GlassModule.deoptimizeIfAvailable(GlassModule.exact(View.class, "draw", Canvas.class));
     }
 
@@ -475,10 +466,7 @@ final class VolumeAppearance {
             throws ReflectiveOperationException {
         Class<?> accessory = GlassModule.load(loader, VOLUME + "view.OplusVolumeSideAccessoryButton");
         Class<?> settings = GlassModule.load(loader, VOLUME + "view.OplusVolumeSettingsButton");
-        accessoryClass = accessory;
-        settingsClass = settings;
         GlassModule.addHook(hooks, GlassModule.exact(accessory, "dispatchDraw", Canvas.class), accessoryBackdrop());
-        ensureDrawBackgroundHook(hooks);
         GlassModule.addHook(hooks, GlassModule.exact(settings, "onDraw", Canvas.class), new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
@@ -497,6 +485,8 @@ final class VolumeAppearance {
                 }
             }
         });
+        accessoryClass = accessory;
+        settingsClass = settings;
     }
 
     private boolean stylesSettingsButton(View view, int mode) {
@@ -757,6 +747,26 @@ final class VolumeAppearance {
                 Math.round(Color.blue(color) * strength));
     }
 
+    static final class DialogCompat {
+        private DialogCompat() {
+        }
+
+        static Method resolveShow(Class<?> interactor) throws NoSuchMethodException {
+            return GlassModule.exact(interactor, "showH", int.class, boolean.class);
+        }
+
+        static Object existingDialog(Field field, Object interactor, Class<?> dialog) throws IllegalAccessException {
+            Object owner = field.get(interactor);
+            return dialog.isInstance(owner) ? owner : null;
+        }
+
+        static float resolvePanelAmount(float trackedAmount, boolean expanded) {
+            return !Float.isFinite(trackedAmount)
+                    ? (expanded ? 1f : 0f)
+                    : Math.max(0f, Math.min(1f, trackedAmount));
+        }
+    }
+
     void installDialog(ClassLoader loader, List<XC_MethodHook.Unhook> hooks)
             throws ReflectiveOperationException {
         Class<?> dialog = GlassModule.load(loader, DIALOG);
@@ -767,41 +777,52 @@ final class VolumeAppearance {
         panelExpanded = expanded;
         Method initialize = GlassModule.exact(dialog, "initDialog");
         Method dispatch = GlassModule.exact(rootClass, "dispatchDraw", Canvas.class);
-        Class<?> runtime = GlassModule.load(loader, VOLUME + "utils.material.VolumeBgBlurRuntime");
-        Class<?> hostType = GlassModule.load(loader, DIALOG + "$initODICaptionsH$1");
-        Field runtimeHost = GlassModule.field(runtime, "host");
-        Field hostDialog = GlassModule.field(hostType, "this$0");
-        Method panelAmount = GlassModule.exact(runtime, "setPanelAmount", float.class, boolean.class);
-        Method prepare = GlassModule.exact(dialog, "prepareForDialogShow");
-
-        XC_MethodHook register = new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
-                if (param.hasThrowable()) {
+        class Registration extends XC_MethodHook {
+            void bind(Object owner, boolean showing) throws ReflectiveOperationException {
+                if (owner == null || !(dialogRoot.get(owner) instanceof View view)) {
                     return;
                 }
-                Object owner = param.thisObject;
-                if (owner != null && dialogRoot.get(owner) instanceof View view) {
-                    activePanelView = new WeakReference<>(view);
-                    Panel panel = panels.computeIfAbsent(view, ignored -> new Panel());
-                    if (panel.owner.get() == null) {
-                        Object volumeInteractor = interactor.invoke(owner);
-                        if (volumeInteractor != null) {
-                            panel.owner = new WeakReference<>(volumeInteractor);
-                        }
-                    }
-                    if (prepare.equals(param.method)) {
-                        panel.amount = Float.NaN;
-                        panelBackdropBlur.removeBlur(view);
-                        if (isGlassMode(volumeStyle.getAsInt())) {
-                            liveScreen.prepareForShow(view);
-                        }
+                activePanelView = new WeakReference<>(view);
+                Panel panel = panels.computeIfAbsent(view, ignored -> new Panel());
+                if (panel.owner.get() == null) {
+                    panel.owner = new WeakReference<>(interactor.invoke(owner));
+                }
+                if (showing) {
+                    panel.amount = Float.NaN;
+                    panelBackdropBlur.removeBlur(view);
+                    if (isGlassMode(volumeStyle.getAsInt())) {
+                        liveScreen.prepareForShow(view);
                     }
                 }
             }
-        };
+
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                if (!param.hasThrowable()) {
+                    bind(param.thisObject, !initialize.equals(param.method));
+                }
+            }
+        }
+        Registration register = new Registration();
         GlassModule.addHook(hooks, initialize, register);
-        GlassModule.addHook(hooks, prepare, register);
+        try {
+            GlassModule.addHook(hooks, GlassModule.exact(dialog, "prepareForDialogShow"), register);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError missingPrepare) {
+            // showH reuses an existing dialog when configuration has not changed.
+            try {
+                Class<?> type = interactor.getReturnType();
+                Field existing = GlassModule.field(type, "mOplusVolumeDialogView");
+                GlassModule.addHook(hooks, DialogCompat.resolveShow(type), new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                        register.bind(DialogCompat.existingDialog(existing, param.thisObject, dialog), true);
+                    }
+                });
+                XposedBridge.log("NotificationGlass: volume panel registration via showH");
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError missingShow) {
+                XposedBridge.log("NotificationGlass: volume registration limited to initDialog: " + missingShow);
+            }
+        }
         try {
             Class<?> animHelper = GlassModule.load(loader, VOLUME + "utils.material.OplusVolumeAutoBlurAnimHelper");
             Class<?> autoBlurClass = GlassModule.load(loader,
@@ -817,54 +838,63 @@ final class VolumeAppearance {
             });
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
         }
-        GlassModule.addHook(hooks, panelAmount, new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                if (ownsPanelBackdrop(wallpaper.get())) {
-                    suppressPanelNativeBlur.set(Boolean.TRUE);
-                    param.setObjectExtra("suppressVolumePanelBlur", Boolean.TRUE);
+        try {
+            Class<?> runtime = GlassModule.load(loader, VOLUME + "utils.material.VolumeBgBlurRuntime");
+            Class<?> hostType = GlassModule.load(loader, DIALOG + "$initODICaptionsH$1");
+            Field runtimeHost = GlassModule.field(runtime, "host");
+            Field hostDialog = GlassModule.field(hostType, "this$0");
+            Method panelAmount = GlassModule.exact(runtime, "setPanelAmount", float.class, boolean.class);
+            GlassModule.addHook(hooks, panelAmount, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (ownsPanelBackdrop(wallpaper.get())) {
+                        suppressPanelNativeBlur.set(Boolean.TRUE);
+                        param.setObjectExtra("suppressVolumePanelBlur", Boolean.TRUE);
+                    }
                 }
-            }
 
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
-                if (Boolean.TRUE.equals(param.getObjectExtra("suppressVolumePanelBlur"))) {
-                    suppressPanelNativeBlur.remove();
-                }
-                if (param.hasThrowable()) {
-                    return;
-                }
-                Object host = runtimeHost.get(param.thisObject);
-                if (!hostType.isInstance(host)) {
-                    return;
-                }
-                Object dialogOwner = hostDialog.get(host);
-                if (dialogOwner == null || !(dialogRoot.get(dialogOwner) instanceof View view)) {
-                    return;
-                }
-                Panel panel = panels.get(view);
-                if (panel == null) {
-                    return;
-                }
-                if (!(param.args[0] instanceof Float requested)) {
-                    return;
-                }
-                float amount = Float.isFinite(requested) ? Math.max(0, Math.min(1, requested)) : 0;
-                if (amount <= 0f) {
-                    panelBackdropBlur.removeBlur(view);
-                }
-                if (amount != panel.amount) {
-                    panel.amount = amount;
-                    if (volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT) {
-                        view.invalidate();
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws ReflectiveOperationException {
+                    if (Boolean.TRUE.equals(param.getObjectExtra("suppressVolumePanelBlur"))) {
+                        suppressPanelNativeBlur.remove();
                     }
-                    if (isGlassMode(volumeStyle.getAsInt())) {
-                        invalidatePanelChildren(view, sliders);
-                        invalidatePanelChildren(view, buttons);
+                    if (param.hasThrowable()) {
+                        return;
+                    }
+                    Object host = runtimeHost.get(param.thisObject);
+                    if (!hostType.isInstance(host)) {
+                        return;
+                    }
+                    Object dialogOwner = hostDialog.get(host);
+                    if (dialogOwner == null || !(dialogRoot.get(dialogOwner) instanceof View view)) {
+                        return;
+                    }
+                    Panel panel = panels.get(view);
+                    if (panel == null) {
+                        register.bind(dialogOwner, false);
+                        panel = panels.get(view);
+                    }
+                    if (panel == null || !(param.args[0] instanceof Float requested)) {
+                        return;
+                    }
+                    float amount = Float.isFinite(requested) ? Math.max(0, Math.min(1, requested)) : 0;
+                    if (amount <= 0f) {
+                        panelBackdropBlur.removeBlur(view);
+                    }
+                    if (amount != panel.amount) {
+                        panel.amount = amount;
+                        if (volumeStyle.getAsInt() != VOLUME_STYLE_DEFAULT) {
+                            view.invalidate();
+                        }
+                        if (isGlassMode(volumeStyle.getAsInt())) {
+                            invalidatePanelChildren(view, sliders);
+                            invalidatePanelChildren(view, buttons);
+                        }
                     }
                 }
-            }
-        });
+            });
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+        }
         GlassModule.addHook(hooks, dispatch, new XC_MethodHook() {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
@@ -880,9 +910,8 @@ final class VolumeAppearance {
                 }
                 try {
                     Object owner = panel.owner.get();
-                    float amount = !Float.isFinite(panel.amount)
-                            ? owner != null && expanded.getBoolean(owner) ? 1 : 0
-                            : Math.max(0f, Math.min(1f, panel.amount));
+                    float amount = DialogCompat.resolvePanelAmount(
+                            panel.amount, owner != null && expanded.getBoolean(owner));
                     follow.observeView(view);
                     int alpha = Math.round(255 * amount);
                     if (alpha > 0 && param.args[0] instanceof Canvas canvas) {
@@ -939,6 +968,15 @@ final class VolumeAppearance {
                 child.invalidate();
             }
         }
+    }
+
+    void clearRegistrations() {
+        sliderClass = null;
+        settingsClass = null;
+        accessoryClass = null;
+        activePanelView.clear();
+        List.copyOf(panels.keySet()).forEach(View::invalidate);
+        panels.clear();
     }
 
     void refresh() {

@@ -35,8 +35,8 @@ final class LockScreenShortcuts {
     static final String[] ACTION_LABELS = {"无", "手电筒", "相机", "拨号", "乐划锁屏",
             "录音", "计算器", "微信扫一扫", "微信收付款", "支付宝扫一扫", "支付宝收付款"};
 
-    private static final int START_BUTTON = 0x7f0a0de9;
-    private static final int END_BUTTON = 0x7f0a04eb;
+    private static final String START_BUTTON_NAME = "start_button";
+    private static final String END_BUTTON_NAME = "end_button";
 
     private final LockScreenGlass glass;
     private final Slot start = new Slot();
@@ -251,7 +251,8 @@ final class LockScreenShortcuts {
                 Slot slot = isStart ? start : end;
                 Object alternate = (isStart ? pluginStart : pluginEnd).get(param.thisObject);
                 if (bottom.get(param.thisObject) instanceof View area) {
-                    trackCandidate(area.findViewById(isStart ? START_BUTTON : END_BUTTON), slot);
+                    trackCandidate(ResourceIds.findByName(area, ControlActivity.SYSTEM_UI,
+                            isStart ? START_BUTTON_NAME : END_BUTTON_NAME), slot);
                 }
                 trackCandidate(alternate, slot);
                 trackCandidate(selected, slot);
@@ -318,7 +319,8 @@ final class LockScreenShortcuts {
     }
 
     private boolean applyGlass(View view) {
-        boolean shortcut = view.getId() == START_BUTTON || view.getId() == END_BUTTON
+        boolean shortcut = ResourceIds.matchesId(view, ControlActivity.SYSTEM_UI, START_BUTTON_NAME)
+                || ResourceIds.matchesId(view, ControlActivity.SYSTEM_UI, END_BUTTON_NAME)
                 || candidates.containsKey(view);
         if (!shortcut || isDuplicate(view)) {
             return false;

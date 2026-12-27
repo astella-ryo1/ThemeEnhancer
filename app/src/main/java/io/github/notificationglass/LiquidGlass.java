@@ -87,8 +87,8 @@ final class LiquidGlass {
                 float2 tiltedGrad = safeNormalize(grad + tiltOffset);
 
                 float2 refractedCoord = coord + d * tiltedGrad;
-                float dispersionIntensity = chromaticAberration * ((centeredCoord.x * centeredCoord.y)
-                        / max(halfSize.x * halfSize.y, 1.0));
+                float dispersionIntensity = chromaticAberration * clamp((centeredCoord.x * centeredCoord.y)
+                        / max(halfSize.x * halfSize.y, 1.0), -1.0, 1.0);
                 float2 dispersedCoord = d * tiltedGrad * dispersionIntensity;
 
                 half4 color = half4(0.0);
@@ -411,6 +411,16 @@ final class LiquidGlass {
                 refractionHeightDp, refractionAmountDp, chromaticAberration, alpha, backdropDrawer);
     }
 
+    static int computeLensPad(float blurPx, float amountPx, float dispersion, float tiltX, float tiltY) {
+        // With depthEffect=1 the untilted unit gradient points inward on both axes.
+        // A tilt can turn it outward by at most asin(|tilt|). The outermost red/blue
+        // sample travels (1 + dispersion) times as far as the central ray.
+        float tilt = Math.min(1f, (float) Math.sqrt(tiltX * tiltX + tiltY * tiltY));
+        float spread = Math.abs(dispersion);
+        float outward = Math.max(tilt * (1f + spread), spread - 1f);
+        return (int) Math.ceil(Math.max(0f, blurPx) * 1.25f + Math.abs(amountPx) * outward) + 4;
+    }
+
     private static boolean drawRefractedBackdrop(NodeState state, Canvas canvas, View host, Rect bounds,
             float[] corners, Path clipPath, float blurDp, float refractionHeightDp,
             float refractionAmountDp, float chromaticAberration, int alpha, Backdrop backdropDrawer) {
@@ -434,10 +444,10 @@ final class LiquidGlass {
         float blurPx = effectiveBlurDp * density;
         float heightPx = Math.min(effectiveHeightDp * density, shortSide * .46f);
         float amountPx = Math.min(effectiveAmountDp * density, shortSide * .42f);
-        int pad = (int) Math.ceil(amountPx * (1f + effectiveDispersion) + blurPx + 2f);
         float limit = shortSide * .5f;
         float tiltX = amountPx > 0.001f ? Math.round(state.lightSample.tiltOffsetX * 200f) / 200f : 0f;
         float tiltY = amountPx > 0.001f ? Math.round(state.lightSample.tiltOffsetY * 200f) / 200f : 0f;
+        int pad = computeLensPad(blurPx, amountPx, effectiveDispersion, tiltX, tiltY);
         LensGeometry geometry = new LensGeometry(w, h, pad,
                 Math.min(corners[0], limit), Math.min(corners[1], limit),
                 Math.min(corners[2], limit), Math.min(corners[3], limit),
@@ -445,6 +455,7 @@ final class LiquidGlass {
         try {
             if (state.node == null) {
                 state.node = new RenderNode("Liquid glass backdrop");
+                state.node.setClipToBounds(true);
                 state.lens = new RuntimeShader(LENS);
                 ColorMatrix saturation = new ColorMatrix();
                 saturation.setSaturation(1.5f);
@@ -483,6 +494,7 @@ final class LiquidGlass {
         state.node.setAlpha(alpha / 255f);
         int save = canvas.save();
         try {
+            canvas.clipRect(bounds);
             canvas.translate(state.paddedBounds.left, state.paddedBounds.top);
             canvas.drawRenderNode(state.node);
         } finally {
@@ -730,8 +742,15 @@ final class LiquidGlass {
     }
 
     private static final int GRAIN_SIZE = 64;
-    private static final Paint GRAIN_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static Paint grainPaint;
     private static BitmapShader grainShader;
+
+    private static Paint grainPaint() {
+        if (grainPaint == null) {
+            grainPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        }
+        return grainPaint;
+    }
 
     private static BitmapShader getGrainShader() {
         if (grainShader == null) {
@@ -760,12 +779,13 @@ final class LiquidGlass {
         if (scaledAlpha <= 0) {
             return;
         }
-        GRAIN_PAINT.setShader(getGrainShader());
-        GRAIN_PAINT.setAlpha(scaledAlpha);
+        Paint p = grainPaint();
+        p.setShader(getGrainShader());
+        p.setAlpha(scaledAlpha);
         if (shape != null && !shape.isEmpty()) {
-            canvas.drawPath(shape, GRAIN_PAINT);
+            canvas.drawPath(shape, p);
         } else {
-            canvas.drawRect(bounds, GRAIN_PAINT);
+            canvas.drawRect(bounds, p);
         }
     }
 
@@ -800,6 +820,7 @@ final class LiquidGlass {
                 try {
                     if (state.flatNode == null) {
                         state.flatNode = new RenderNode("Flat glass backdrop");
+                        state.flatNode.setClipToBounds(true);
                     }
                     if (state.roundedMask == null) {
                         state.roundedMask = new RuntimeShader(ROUNDED_MASK);
@@ -858,6 +879,7 @@ final class LiquidGlass {
                 state.flatNode.setAlpha(alpha / 255f);
                 int save = canvas.save();
                 try {
+                    canvas.clipRect(bounds);
                     canvas.translate(state.paddedBounds.left, state.paddedBounds.top);
                     canvas.drawRenderNode(state.flatNode);
                 } finally {
@@ -909,6 +931,7 @@ final class LiquidGlass {
         try {
             if (state.flatNode == null) {
                 state.flatNode = new RenderNode("Flat glass backdrop");
+                state.flatNode.setClipToBounds(true);
             }
             if (state.flatWidth != w || state.flatHeight != h || state.flatPad != pad) {
                 state.flatNode.setPosition(0, 0, w + 2 * pad, h + 2 * pad);
@@ -963,7 +986,13 @@ final class LiquidGlass {
     }
 
     private static final float[] CAPSULE_CORNERS = new float[4];
-    private static final Paint FLAT_GLASS_PAINT = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private static Paint flatGlassPaint;
+    private static Paint flatGlassPaint() {
+        if (flatGlassPaint == null) {
+            flatGlassPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        }
+        return flatGlassPaint;
+    }
     private static int flatGlassGradTop = Integer.MIN_VALUE;
     private static int flatGlassGradBottom = Integer.MIN_VALUE;
     private static int flatGlassTint = Integer.MIN_VALUE;
@@ -1076,36 +1105,37 @@ final class LiquidGlass {
                     },
                     new float[]{0f, .12f, .88f, 1f}, Shader.TileMode.CLAMP);
         }
+        Paint fgPaint = flatGlassPaint();
         try {
             if (tintPct > 0) {
-                FLAT_GLASS_PAINT.setStyle(Paint.Style.FILL);
-                FLAT_GLASS_PAINT.setShader(flatGlassFillShader);
-                FLAT_GLASS_PAINT.setAlpha(alpha);
-                canvas.drawPath(shape, FLAT_GLASS_PAINT);
-                FLAT_GLASS_PAINT.setShader(null);
+                fgPaint.setStyle(Paint.Style.FILL);
+                fgPaint.setShader(flatGlassFillShader);
+                fgPaint.setAlpha(alpha);
+                canvas.drawPath(shape, fgPaint);
+                fgPaint.setShader(null);
             }
             if (pressed) {
-                FLAT_GLASS_PAINT.setStyle(Paint.Style.FILL);
-                FLAT_GLASS_PAINT.setColor(0x18ffffff);
-                FLAT_GLASS_PAINT.setAlpha(0x18 * alpha / 255);
-                canvas.drawPath(shape, FLAT_GLASS_PAINT);
+                fgPaint.setStyle(Paint.Style.FILL);
+                fgPaint.setColor(0x18ffffff);
+                fgPaint.setAlpha(0x18 * alpha / 255);
+                canvas.drawPath(shape, fgPaint);
             }
             drawGlassGrain(canvas, bounds, shape, alpha);
             if (specPct > 0) {
                 int save = canvas.save();
                 try {
                     canvas.clipPath(shape);
-                    FLAT_GLASS_PAINT.setStyle(Paint.Style.STROKE);
-                    FLAT_GLASS_PAINT.setStrokeWidth(2.0f * density);
-                    FLAT_GLASS_PAINT.setShader(flatGlassRimShader);
-                    FLAT_GLASS_PAINT.setAlpha(alpha);
-                    canvas.drawPath(shape, FLAT_GLASS_PAINT);
+                    fgPaint.setStyle(Paint.Style.STROKE);
+                    fgPaint.setStrokeWidth(2.0f * density);
+                    fgPaint.setShader(flatGlassRimShader);
+                    fgPaint.setAlpha(alpha);
+                    canvas.drawPath(shape, fgPaint);
                 } finally {
                     canvas.restoreToCount(save);
                 }
             }
         } finally {
-            FLAT_GLASS_PAINT.setShader(null);
+            fgPaint.setShader(null);
         }
     }
 

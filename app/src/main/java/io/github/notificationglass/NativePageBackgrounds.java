@@ -43,11 +43,13 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 
 final class NativePageBackgrounds {
-    private static final int CONTACT_SECTION = 0x7f0b0340;
-    private static final int NOTICE_COORDINATOR = 0x7f0a01f1;
-    private static final int NOTICE_SECOND_LIST = 0x7f0a05f0;
-    private static final int NOTICE_APP_BAR = 0x7f0a00b7;
-    private static final int MESSAGE_BOTTOM_FADE = 0x7f0a00fd;
+    private static final String CONTACTS = "com.android.contacts";
+    private static final String MMS = "com.android.mms";
+    private static final String CONTACT_SECTION = "header_view";
+    private static final String NOTICE_COORDINATOR = "coordinator";
+    private static final String NOTICE_SECOND_LIST = "second_list";
+    private static final String NOTICE_APP_BAR = "appBarLayout";
+    private static final String MESSAGE_BOTTOM_FADE = "bottom_floating_view_bg";
     private static final int SEARCH_DOCK = 0x7f0b0959;
     private static final int SEARCH_BOTTOM_TOOLBAR = 0x7f0b0230;
     private static final int SEARCH_AI_QUERY = 0x7f0b0167;
@@ -426,13 +428,13 @@ final class NativePageBackgrounds {
     }
 
     private static void applyMessageWallpaper(View root, Class<?> coordinator, PageSurfaces surfaces) {
-        if (!coordinator.isInstance(root) || root.getId() != NOTICE_COORDINATOR) {
+        if (!coordinator.isInstance(root) || !ResourceIds.matchesId(root, MMS, NOTICE_COORDINATOR)) {
             return;
         }
         boolean show = surfaces.wallpaper(root, true);
-        surfaces.clearFill(root.findViewById(NOTICE_SECOND_LIST), show);
+        surfaces.clearFill(ResourceIds.findByName(root, MMS, NOTICE_SECOND_LIST), show);
         surfaces.clearFill(root.findViewById(android.R.id.list), show);
-        surfaces.clearFill(root.findViewById(NOTICE_APP_BAR), show);
+        surfaces.clearFill(ResourceIds.findByName(root, MMS, NOTICE_APP_BAR), show);
     }
 
     private static boolean darkFill(Drawable background) {
@@ -575,7 +577,7 @@ final class NativePageBackgrounds {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 TextView section = (TextView) param.args[0];
-                if (!param.hasThrowable() && section.getId() == CONTACT_SECTION
+                if (!param.hasThrowable() && ResourceIds.matchesId(section, CONTACTS, CONTACT_SECTION)
                         && active.test(section.getContext())) {
                     section.setBackgroundColor(Color.TRANSPARENT);
                 }
@@ -1019,7 +1021,11 @@ final class NativePageBackgrounds {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 View view = (View) param.thisObject;
-                if (view.getId() != MESSAGE_BOTTOM_FADE) {
+                if (!ResourceIds.matchesId(view, MMS, MESSAGE_BOTTOM_FADE)
+                        && !("com.oplus.mms.business.conversationlist.ui.ConversationListNavigationView"
+                                .equals(view.getClass().getName())
+                        && ResourceIds.matchesId(view, MMS, "navigation_tool")
+                        && ResourceIds.resolve(view.getResources(), MMS, "id", MESSAGE_BOTTOM_FADE) == 0)) {
                     return;
                 }
                 LockWallpaper follow = wallpaper.get();
